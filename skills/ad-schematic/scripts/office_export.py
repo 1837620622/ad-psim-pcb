@@ -109,14 +109,15 @@ def _col_index(ref):
 
 
 def _sheet_title(title, used):
-    base = re.sub(r'[\[\]:*?/\\]', '_', str(title)).strip("'") or 'Sheet'
+    cleaned = _clean_text(title)
+    base = re.sub(r'[\[\]:*?/\\]', '_', cleaned).strip("'") or 'Sheet'
     if base.casefold() == 'history':
         base += '_'
-    candidate = base[:31]
+    candidate = base[:31].strip("'") or 'Sheet'
     idx = 2
     while candidate.casefold() in used:
         suffix = f' ({idx})'
-        candidate = base[: 31 - len(suffix)] + suffix
+        candidate = (base[: 31 - len(suffix)].strip("'") or 'Sheet') + suffix
         idx += 1
     used.add(candidate.casefold())
     return candidate
@@ -163,6 +164,9 @@ def write_xlsx(path, sheets):
     - row_styles: 可选每行样式名（'必改'/'建议'/'提示'/'通过'/'default'）
     - freeze_header: 默认 True
     """
+    sheets = list(sheets or [])
+    if not sheets:
+        raise ValueError('XLSX 至少需要包含一个工作表')
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     used_names = set()
@@ -273,19 +277,28 @@ def read_xlsx(path):
         if 'xl/sharedStrings.xml' in names:
             ss_root = ET.fromstring(archive.read('xl/sharedStrings.xml'))
             for si in ss_root.findall(f'{{{XL_NS}}}si'):
-                shared.append(''.join(t.text or '' for t in si.iter(f'{{{XL_NS}}}t')))
+                # 跳过注音节点 <rPh>，仅提取直接子 <t> 与富文本 <r>/<t>
+                chunks = []
+                for child in si:
+                    if child.tag == f'{{{XL_NS}}}t':
+                        chunks.append(child.text or '')
+                    elif child.tag == f'{{{XL_NS}}}r':
+                        t_el = child.find(f'{{{XL_NS}}}t')
+                        if t_el is not None and t_el.text:
+                            chunks.append(t_el.text)
+                shared.append(''.join(chunks))
         book = ET.fromstring(archive.read('xl/workbook.xml'))
         rels = ET.fromstring(archive.read('xl/_rels/workbook.xml.rels'))
         targets = {}
+        import posixpath
+
         for rel in rels:
             rid = rel.get('Id')
-            target = rel.get('Target', '')
+            target = (rel.get('Target') or '').replace('\\', '/')
             if target.startswith('/'):
-                targets[rid] = target.lstrip('/')
-            elif target.startswith('xl/'):
-                targets[rid] = target
+                targets[rid] = posixpath.normpath(target.lstrip('/'))
             else:
-                targets[rid] = f'xl/{target}'
+                targets[rid] = posixpath.normpath(posixpath.join('xl', target))
         sheets_node = book.find(f'{{{XL_NS}}}sheets')
         if sheets_node is None:
             return result
@@ -301,8 +314,11 @@ def read_xlsx(path):
             if data_node is not None:
                 for row_el in data_node.findall(f'{{{XL_NS}}}row'):
                     row_vals = []
+                    prev_col = -1
                     for cell in row_el.findall(f'{{{XL_NS}}}c'):
-                        col = _col_index(cell.get('r', 'A1'))
+                        cell_ref = cell.get('r')
+                        col = _col_index(cell_ref) if cell_ref else prev_col + 1
+                        prev_col = col
                         while len(row_vals) <= col:
                             row_vals.append('')
                         ctype = cell.get('t', 'n')
@@ -357,6 +373,8 @@ def _w_para(
 
 
 def _w_table(headers, rows, row_styles=None):
+    if not headers and not rows:
+        return ''
     tbl_pr = (
         '<w:tblPr><w:tblW w:w="5000" w:type="pct"/>'
         '<w:tblBorders>'

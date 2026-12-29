@@ -26,7 +26,7 @@ Industrial-grade three-skill suite for power electronics and AI coding agents: *
 
 The second row was produced on Linux without AD or PSIM. Compared pixel by pixel with the Windows native exports, dimensions match and 97.8% (AD) / 97.0% (PSIM) of non-background pixels line up within one pixel. See [docs/VALIDATION.md](docs/VALIDATION.md).
 
-## 7kW SiC DC Charger Showcase (v2.2.0 · 100% Native EDA Exports)
+## 7kW SiC DC Charger Showcase (v2.4.0 · 100% Native EDA Exports)
 
 Anchored on **12 × 1200V SiC MOSFETs** (4 totem-pole PFC + 4 CLLC primary + 4 secondary SR), an **11-sheet hierarchical schematic (172 parts, 141 nets, 579 pins)**, and a **PSIM 2026 resonant-stage model**. Every figure below is a **native white-background export** directly from **Altium Designer 26.4.1** or **PSIM 2026.0.0.7209** (no decorative Python stand-in plots):
 
@@ -48,7 +48,7 @@ Anchored on **12 × 1200V SiC MOSFETs** (4 totem-pole PFC + 4 CLLC primary + 4 s
 
 | PSIM 2026 native export · CLLC resonant tank (`text_review: passed`) | Delivery boundary |
 | --- | --- |
-| ![PSIM 2026 7kW CLLC tank](docs/images/psim-7kw-cllc.png) | PCB reviews and 36-point sweeps emit structured JSON / XLSX / DOCX reports for native EDA verification rather than substituting Python mock plots. |
+| ![PSIM 2026 7kW CLLC tank](docs/images/psim-7kw-cllc.png) | `charger-7kw-plan.json` is a simplified resonant-stage reference model (half-bridge SiC + secondary freewheeling diode rectifier for calibration and regression, not a full 12-SiC thermal simulation). PCB reviews and 36-point sweeps emit structured JSON / XLSX / DOCX reports for native EDA verification. |
 
 ## Three-Skill Overview
 
@@ -89,6 +89,8 @@ npx -y github:1837620622/ad-psim-pcb psim env
 python skills/ad-schematic/scripts/native_ad.py preflight skills/ad-schematic/assets/charger-7kw/good-plan.json work/ad-pre --require-bom
 python skills/ad-schematic/scripts/native_ad.py review skills/ad-schematic/assets/charger-7kw/good-plan.json work/ad-rev --params skills/ad-schematic/assets/charger-7kw/params-7kw.json
 python skills/ad-schematic/scripts/native_ad.py review skills/ad-schematic/assets/charger-7kw/charger-7kw-sample.kicad_sch work/kicad-rev
+python skills/ad-schematic/scripts/native_ad.py calc work/calc --spec skills/ad-schematic/assets/charger-7kw/params-7kw.json
+python skills/ad-schematic/scripts/native_ad.py sync-params skills/ad-schematic/assets/charger-7kw/params-7kw.json --psim-out work/synced/params.txt --simulink-out work/synced/params.m
 python skills/ad-schematic/scripts/native_ad.py export proj/Charger_7kW_Module.PrjPcb out/sheets --dpi 35  # Windows + AD single-session batch export
 python skills/ad-pcb/scripts/native_pcb.py rules work/rules.json --copper-oz 2.0 --kicad-dru work/hv.kicad_dru
 python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7kw/pcb-good.json work/pcb-rev --fab jlcpcb-4l-2oz --sch-ir skills/ad-schematic/assets/charger-7kw/good-plan.json

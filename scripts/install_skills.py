@@ -1,4 +1,4 @@
-"""把两项技能安装到各 Agent 的技能目录。
+"""把三项技能安装到各 Agent 的技能目录。
 
 默认复制到 ~/.agents/skills（Codex、Gemini CLI、GitHub Copilot、Cursor、OpenCode 等共用）和
 ~/.claude/skills（Claude Code）。只替换本安装器装过的目录；同名的其他目录保留并报告冲突。
@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -35,6 +36,7 @@ def excluded(relative):
         '__pycache__' in relative.parts
         or relative.suffix == '.pyc'
         or relative.name == MARKER
+        or relative.name in LEGACY_MARKERS
         or relative.parts[:2] in (('references', 'images'), ('references', 'professional'))
     )
 
@@ -48,9 +50,35 @@ def skill_files(directory):
     }
 
 
+def _is_link_or_junction(target):
+    if target.is_symlink():
+        return True
+    if hasattr(os.path, 'isjunction'):
+        try:
+            if os.path.isjunction(target):
+                return True
+        except OSError:
+            pass
+    if os.name == 'nt':
+        try:
+            attrs = getattr(os.lstat(target), 'st_file_attributes', 0)
+            return bool(attrs & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x0400))
+        except OSError:
+            return False
+    return False
+
+
 def ours(target, source):
-    if target.is_symlink() or (os.name == 'nt' and target.is_dir() and target.resolve() != target):
-        return target.resolve() == source.resolve()
+    if _is_link_or_junction(target):
+        try:
+            return target.resolve(strict=True) == source.resolve()
+        except OSError:
+            try:
+                raw_link = os.readlink(target).removeprefix('\\\\?\\')
+                candidate = (target.parent / raw_link).resolve()
+                return os.path.normcase(str(candidate)) == os.path.normcase(str(source.resolve()))
+            except OSError:
+                return False
     return (target / MARKER).is_file() or any((target / m).is_file() for m in LEGACY_MARKERS)
 
 
@@ -69,10 +97,13 @@ def link(target, source):
 
 
 def remove(target):
-    if target.is_symlink() or (os.name == 'nt' and target.resolve() != target):
+    if _is_link_or_junction(target):
         # 链接或目录联接只删入口本身，不动仓库里的文件。
         if os.name == 'nt':
-            os.rmdir(target)
+            try:
+                os.rmdir(target)
+            except OSError:
+                target.unlink()
         else:
             target.unlink()
     else:

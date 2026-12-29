@@ -130,11 +130,17 @@ def import_records(records, name='Imported'):
         for child_idx, child in enumerate(records):
             if child.get('RECORD') == '44' and child.get('OWNERINDEX') == str(index - 1):
                 model_name = ''
+                fallback_fp = ''
                 for grand in records:
                     if grand.get('RECORD') == '45' and grand.get('OWNERINDEX') == str(child_idx - 1):
-                        model_name = str(grand.get('MODELNAME', '') or '').strip()
-                        break
-                footprint_parts.append(model_name)
+                        mtype = str(grand.get('MODELTYPE', '') or '').upper()
+                        mname = str(grand.get('MODELNAME', '') or '').strip()
+                        if mtype == 'PCBLIB' and mname:
+                            if str(grand.get('ISCURRENT', '')).upper() == 'T' or not model_name:
+                                model_name = mname
+                        elif not mtype and mname and not fallback_fp:
+                            fallback_fp = mname
+                footprint_parts.append(model_name or fallback_fp)
         if any(not name for name in footprint_parts):
             others.append({'RECORD': '44', 'reason': '封装模型记录缺少 MODELNAME'})
         footprint = next((name for name in footprint_parts if name), '')
@@ -214,7 +220,7 @@ def import_records(records, name='Imported'):
     width_, height_ = plan['canvas']
     for record in records[2:]:
         kind = record.get('RECORD')
-        if kind == '1' or record.get('OWNERINDEX', '-1') not in ('', '-1'):
+        if kind == '1' or record.get('OWNERINDEX', '-1') not in ('', '-1', '0'):
             continue
         if kind == '27':
             count = int(record.get('LOCATIONCOUNT', 0))

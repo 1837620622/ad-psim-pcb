@@ -117,16 +117,40 @@ def expand_refs(text):
 
 def _match_header(headers):
     mapping = {}
+    used_cols = set()
+    # 第一轮：精确匹配表头
     for col, raw in enumerate(headers):
         norm = re.sub(r'[\s_\-/()（）]+', '', str(raw or '').lower())
+        if not norm:
+            continue
+        for field, aliases in BOM_ALIASES.items():
+            if field in mapping:
+                continue
+            if any(re.sub(r'[\s_\-/()（）]+', '', a.lower()) == norm for a in aliases):
+                mapping[field] = col
+                used_cols.add(col)
+                break
+    # 第二轮：剩余列按最长别名子串匹配，每列仅分配给唯一字段
+    candidates = []
+    for col, raw in enumerate(headers):
+        if col in used_cols:
+            continue
+        norm = re.sub(r'[\s_\-/()（）]+', '', str(raw or '').lower())
+        if not norm:
+            continue
         for field, aliases in BOM_ALIASES.items():
             if field in mapping:
                 continue
             for alias in aliases:
                 anorm = re.sub(r'[\s_\-/()（）]+', '', alias.lower())
-                if norm == anorm or anorm in norm:
-                    mapping[field] = col
+                if anorm and anorm in norm:
+                    candidates.append((-len(anorm), col, field))
                     break
+    for _neg_len, col, field in sorted(candidates):
+        if col in used_cols or field in mapping:
+            continue
+        mapping[field] = col
+        used_cols.add(col)
     return mapping
 
 
@@ -596,8 +620,12 @@ def _extract_schdoc_file(path):
             is_hidden = bool(flags & 4) or str(r.get('ISHIDDEN', '')).upper() == 'T'
             hot = _qpt(*pin_end(r))
             elec = ELECTRICAL_NAMES.get(_parse_int(r.get('ELECTRICAL', 4), 4), 'passive')
+            pnum = r.get('DESIGNATOR', '')
+            # 多部件实例会携带 OWNERPARTID=0 公共引脚副本，同页按 (ref, pin_number) 去重
+            if any(p.get('number') == pnum and p.get('hidden') == is_hidden for p in comp_by_ref[ref]['pins']):
+                continue
             pin_info = {
-                'number': r.get('DESIGNATOR', ''),
+                'number': pnum,
                 'name': r.get('NAME', ''),
                 'electrical': elec,
                 'hot': hot,
@@ -605,7 +633,9 @@ def _extract_schdoc_file(path):
                 'ref': ref,
                 'net': '',
                 'hidden': is_hidden,
-                'hidden_net': (r.get('CONNECTTO') or r.get('NAME') or '').strip() if is_hidden else '',
+                'hidden_net': (
+                    (r.get('HIDDENNETNAME') or r.get('CONNECTTO') or r.get('NAME') or '').strip() if is_hidden else ''
+                ),
             }
             pin_idx = len(all_pins)
             pin_info['_idx'] = pin_idx
@@ -673,13 +703,18 @@ def _extract_schdoc_file(path):
             power_ports.append({'name': rec.get('TEXT', '').strip(), 'at': _qpt(*point(rec))})
         elif kind == '18':
             px, py = point(rec)
-            w = float(rec.get('WIDTH', 60))
+            w = float(rec.get('WIDTH', 60)) + float(rec.get('WIDTH_FRAC', 0) or 0) / _COORD_SCALE
+            style = _parse_int(rec.get('STYLE', 0), 0)
+            if style in (4, 5, 6, 7):
+                p_end = _qpt(px, py + w)
+            else:
+                p_end = _qpt(px + w, py)
             ports.append(
                 {
                     'sheet': sheet_name,
                     'name': rec.get('NAME', '').strip(),
                     'at': _qpt(px, py),
-                    'end': _qpt(px + w, py),
+                    'end': p_end,
                     'io_type': _parse_int(rec.get('IOTYPE', 3), 3),
                 }
             )
@@ -891,25 +926,25 @@ def _extract_schdoc_file(path):
             if item['at'] == tap_pt and not _expand_bus_name(item['name']):
                 bus_branch_members[bus_root].append(('lbl', n))
 
-    # 页内同名标号 / 电源 / 端口 / 离图连接器 / 隐藏引脚合并（跳过总线范围标号，防止不同成员短接）
+    # 页内同名标号 / 电源 / 端口 / 离图连接器 / 隐藏引脚合并（AD 规则大小写不敏感；跳过总线范围标号）
     same_sheet_groups = defaultdict(list)
     for n, item in enumerate(labels):
         if item['name'] and not _expand_bus_name(item['name']):
-            same_sheet_groups[('lbl', item['name'])].append(('lbl', n))
+            same_sheet_groups[('lbl', item['name'].upper())].append(('lbl', n))
     for n, item in enumerate(power_ports):
         if item['name']:
-            same_sheet_groups[('pwr', item['name'])].append(('pwr', n))
+            same_sheet_groups[('pwr', item['name'].upper())].append(('pwr', n))
     for n, item in enumerate(ports):
         if item['name'] and not _expand_bus_name(item['name']):
-            same_sheet_groups[('port', item['name'])].append(('port', n))
+            same_sheet_groups[('port', item['name'].upper())].append(('port', n))
     for n, item in enumerate(off_sheets):
         if item['name'] and not _expand_bus_name(item['name']):
-            same_sheet_groups[('off', item['name'])].append(('off', n))
+            same_sheet_groups[('off', item['name'].upper())].append(('off', n))
     for pin in hidden_pins:
         hnet = pin['hidden_net']
         pkey = ('p', pin['_idx'])
         if hnet:
-            same_sheet_groups[('hidden', hnet)].append(pkey)
+            same_sheet_groups[('hidden', hnet.upper())].append(pkey)
     for members in same_sheet_groups.values():
         for m in members[1:]:
             uf.union(members[0], m)
@@ -1099,12 +1134,12 @@ def ingest_schdoc_or_prj(target, bom_path=None):
             if port['name']:
                 xkey = (sname, port['local_root'])
                 x_uf.find(xkey)
-                ports_by_sheet_name[(sname.upper(), port['name'])].append(xkey)
+                ports_by_sheet_name[(sname.upper(), port['name'].upper())].append(xkey)
         for comp in pg['components']:
             for pin in comp['pins']:
                 x_uf.find((sname, pin['local_root']))
 
-    # 电源端口与隐藏电源脚始终跨页同名合并
+    # 电源端口与隐藏电源脚始终跨页同名合并（大小写不敏感）
     global_power_groups = defaultdict(list)
     global_label_groups = defaultdict(list)
     flat_port_groups = defaultdict(list)
@@ -1112,13 +1147,13 @@ def ingest_schdoc_or_prj(target, bom_path=None):
 
     for xkey, info in node_meta.items():
         for nm in info.get('powers', ()) + info.get('hidden', ()):
-            global_power_groups[nm].append(xkey)
+            global_power_groups[nm.upper()].append(xkey)
         for nm in info.get('labels', ()):
-            global_label_groups[nm].append(xkey)
+            global_label_groups[nm.upper()].append(xkey)
         for nm in info.get('ports', ()):
-            flat_port_groups[nm].append(xkey)
+            flat_port_groups[nm.upper()].append(xkey)
         for nm in info.get('offsheets', ()):
-            offsheet_groups[nm].append(xkey)
+            offsheet_groups[nm.upper()].append(xkey)
 
     # 电源端口与隐藏电源脚始终跨页同名合并；若其他页局部 Label 与已声明的全局电源/隐藏脚同名，按 AD 电源规则并入该电源网
     for nm, members in global_power_groups.items():
@@ -1168,7 +1203,7 @@ def ingest_schdoc_or_prj(target, bom_path=None):
                                     x_uf.union(anchor, (child_sname, cr))
                     else:
                         parent_key = (parent_sname, entry['local_root'])
-                        for child_key in ports_by_sheet_name.get((child_stem, ename), ()):
+                        for child_key in ports_by_sheet_name.get((child_stem, ename.upper()), ()):
                             x_uf.union(parent_key, child_key)
 
     # 汇总每个跨页连通组的候选名
@@ -1215,11 +1250,13 @@ def ingest_schdoc_or_prj(target, bom_path=None):
 
     sheets = []
     components = []
+    comp_merged = {}
     sheet_symbols = []
     all_ports = []
     all_no_erc = []
     all_net_ties = []
     merged_nets = defaultdict(list)
+    net_aliases = defaultdict(set)
 
     for pg in parsed_pages:
         sname = pg['sheet']['name']
@@ -1235,6 +1272,10 @@ def ingest_schdoc_or_prj(target, bom_path=None):
                 pin['net'] = net_name
                 pin.pop('local_root', None)
                 pin.pop('_idx', None)
+                gi = group_info.get(groot)
+                if gi:
+                    for k in ('powers', 'hidden', 'ports', 'offsheets', 'labels'):
+                        net_aliases[net_name].update(gi[k])
                 merged_nets[net_name].append(
                     {
                         'ref': pin['ref'],
@@ -1244,7 +1285,20 @@ def ingest_schdoc_or_prj(target, bom_path=None):
                         'sheet': sname,
                     }
                 )
-            components.append(comp)
+            cref = comp.get('ref', '')
+            if cref and cref in comp_merged:
+                existing = comp_merged[cref]
+                seen_p = {p.get('number') for p in existing['pins']}
+                for pin in comp['pins']:
+                    if pin.get('number') not in seen_p:
+                        existing['pins'].append(pin)
+                        seen_p.add(pin.get('number'))
+                for k, v in (comp.get('params') or {}).items():
+                    existing.setdefault('params', {}).setdefault(k, v)
+            else:
+                if cref:
+                    comp_merged[cref] = comp
+                components.append(comp)
 
     if bom_path:
         bom = parse_bom(bom_path)
@@ -1265,6 +1319,7 @@ def ingest_schdoc_or_prj(target, bom_path=None):
         'sheets': sheets,
         'components': components,
         'nets': dict(merged_nets),
+        'net_aliases': {k: sorted(v) for k, v in net_aliases.items() if len(v) > 1},
         'hierarchy': {'sheet_symbols': sheet_symbols, 'ports': all_ports},
         'no_erc': all_no_erc,
         'net_ties': all_net_ties,

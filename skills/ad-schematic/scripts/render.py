@@ -192,7 +192,20 @@ def _auto_junctions(records):
             points = _points(record)
             wires += [(a, b) for a, b in zip(points, points[1:]) if a != b]
     stored = {point(r) for r in records if r.get('RECORD') == '29'}
-    anchors = [pin_end(r) for r in records if r.get('RECORD') == '2']
+    parts = {str(i - 1): r for i, r in enumerate(records) if r.get('RECORD') == '1'}
+
+    def _pin_visible(rec):
+        if int(float(rec.get('PINCONGLOMERATE', 0) or 0)) & 4 or rec.get('ISHIDDEN') == 'T':
+            return False
+        owner = parts.get(rec.get('OWNERINDEX'))
+        if owner is None:
+            return True
+        pid = str(rec.get('OWNERPARTID', '-1'))
+        if pid not in ('-1', '0', str(owner.get('CURRENTPARTID', '1'))):
+            return False
+        return str(rec.get('OWNERPARTDISPLAYMODE', '0')) == str(owner.get('DISPLAYMODE', '0'))
+
+    anchors = [pin_end(r) for r in records if r.get('RECORD') == '2' and _pin_visible(r)]
     anchors += [point(r) for r in records if r.get('RECORD') == '17']
     anchors += [p for segment in wires for p in segment]
 
@@ -221,12 +234,16 @@ def render_records(records, target, scale=None, zones=True, **canvas_options):
     if zones:
         _zones(canvas, sheet, width, height)
     parts = {str(i - 1): r for i, r in enumerate(records) if r.get('RECORD') == '1'}
-    # 图纸参数（未归属器件的参数记录）只供 =Title 这类引用，不直接绘制。
+    # 图纸参数（未归属器件的参数记录）与器件自身参数映射，供 =Title / =Value / =MPN 引用
     document = {
         r.get('NAME', '').upper(): r.get('TEXT', '')
         for r in records
         if r.get('RECORD') == '41' and 'OWNERINDEX' not in r
     }
+    part_params = {}
+    for r in records:
+        if r.get('RECORD') == '41' and 'OWNERINDEX' in r and r.get('NAME'):
+            part_params.setdefault(r['OWNERINDEX'], {})[r['NAME'].upper()] = r.get('TEXT', '')
 
     def visible(record):
         owner = parts.get(record.get('OWNERINDEX'))
@@ -235,7 +252,7 @@ def render_records(records, target, scale=None, zones=True, **canvas_options):
         if owner is None:
             return True
         part_id = record.get('OWNERPARTID', '-1')
-        if part_id not in ('-1', owner.get('CURRENTPARTID', '1')):
+        if part_id not in ('-1', '0', owner.get('CURRENTPARTID', '1')):
             return False
         return record.get('OWNERPARTDISPLAYMODE', '0') == owner.get('DISPLAYMODE', '0')
 
@@ -360,7 +377,12 @@ def render_records(records, target, scale=None, zones=True, **canvas_options):
     for record in labels:
         value = record.get('TEXT', '')
         if value.startswith('='):
-            value = document.get(value[1:].upper())
+            key_up = value[1:].upper()
+            owner_idx = record.get('OWNERINDEX')
+            local_map = part_params.get(owner_idx, {}) if owner_idx is not None else {}
+            value = local_map.get(key_up)
+            if value is None:
+                value = document.get(key_up)
             if value is None:
                 continue
         x, y = point(record)

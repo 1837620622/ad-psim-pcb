@@ -1,6 +1,6 @@
 """整理交付：客户目录只放模型、图纸和仿真结果，不放 JSON、脚本等过程文件，不打压缩包。
 
-两项技能各带一份相同的副本。只复制，不移动工作目录中的文件；`--clean` 只删除软件会自动重建的缓存。
+三项技能各带一份相同的副本。只复制，不移动工作目录中的文件；`--clean` 只删除软件会自动重建的缓存。
 """
 
 import argparse
@@ -11,12 +11,37 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import sys
 
-# 交给客户：可编辑工程、仿真结果（含波形 CSV/XLSX）、正式图纸、波形曲线与审图/审板/计算书报告 DOCX。
-PROJECT = {'.prjpcb', '.schdoc', '.schlib', '.intlib', '.pcbdoc', '.pcblib', '.outjob', '.psimsch', '.dll'}
+# 交给客户：可编辑工程（AD/KiCad/PSIM）、仿真结果（含波形 CSV/XLSX）、正式图纸、波形曲线与审图/审板/计算书报告 DOCX。
+PROJECT = {
+    '.prjpcb',
+    '.schdoc',
+    '.schlib',
+    '.intlib',
+    '.pcbdoc',
+    '.pcblib',
+    '.outjob',
+    '.psimsch',
+    '.dll',
+    '.kicad_pro',
+    '.kicad_sch',
+    '.kicad_pcb',
+    '.kicad_dru',
+    '.kicad_sym',
+    '.kicad_mod',
+    '.net',
+}
 RESULTS = {'.smv', '.ssf', '.csv', '.xlsx', '.xls'}
 DRAWINGS = {'.pdf', '.png', '.svg', '.emf', '.jpg', '.jpeg'}
+# 正式 PCB 审板标注图允许交付，不被 DRAFT_MARKS 中的 'preview' 误拦。
+ALLOWED_DRAWING_NAMES = {
+    'pcb_review_preview.png',
+    'pcb_review_preview.svg',
+    'pcb_review_annotated.png',
+    'pcb_review_annotated.svg',
+}
 REPORT_DOCS = ('.docx',)
 REPORT_DOC_MARKS = ('review', 'report', 'calc', 'guide', 'bom', '审图', '审板', '计算书', '报告')
 # 硬性规则：计划与报告 JSON、脚本、批处理、日志和压缩包是过程文件，`--include` 也不能把它们放进客户目录。
@@ -63,6 +88,29 @@ def _included(path, include):
     return any(fnmatch.fnmatch(path.as_posix(), pattern) or fnmatch.fnmatch(path.name, pattern) for pattern in include)
 
 
+def _is_link_or_reparse(path):
+    """判定软链接或 Windows NTFS Junction / 重解析点，避免穿透删除或外泄。"""
+    p = Path(path)
+    if p.is_symlink():
+        return True
+    isjunction = getattr(os.path, 'isjunction', None)
+    if isjunction is not None:
+        try:
+            if isjunction(p):
+                return True
+        except OSError:
+            pass
+    try:
+        st = os.lstat(p)
+        attrs = getattr(st, 'st_file_attributes', 0)
+        reparse_flag = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x0400)
+        if attrs & reparse_flag:
+            return True
+    except OSError:
+        pass
+    return False
+
+
 def classify(path, include=()):
     name = path.name.lower()
     if any(fnmatch.fnmatch(name, pattern) for pattern in SKIP_FILES):
@@ -78,7 +126,7 @@ def classify(path, include=()):
         return 'deliver'
     if suffix in REPORT_DOCS and any(mark in name for mark in REPORT_DOC_MARKS):
         return 'deliver'
-    if suffix in DRAWINGS and not any(mark in name for mark in DRAFT_MARKS):
+    if suffix in DRAWINGS and (name in ALLOWED_DRAWING_NAMES or not any(mark in name for mark in DRAFT_MARKS)):
         return 'deliver'
     return 'archive'
 
@@ -99,13 +147,13 @@ def clean(work):
         here = Path(folder)
         for name in sorted(dirs):
             path = here / name
-            if name.lower() in CACHE_DIRS and not path.is_symlink():
+            if name.lower() in CACHE_DIRS and not _is_link_or_reparse(path):
                 shutil.rmtree(path)
                 removed.append(path.relative_to(work).as_posix() + '/')
-        dirs[:] = [d for d in dirs if (here / d).is_dir() and not (here / d).is_symlink()]
+        dirs[:] = [d for d in dirs if (here / d).is_dir() and not _is_link_or_reparse(here / d)]
         for name in sorted(files):
             path = here / name
-            if any(fnmatch.fnmatch(name.lower(), pattern) for pattern in CACHE_FILES) and not path.is_symlink():
+            if any(fnmatch.fnmatch(name.lower(), pattern) for pattern in CACHE_FILES) and not _is_link_or_reparse(path):
                 path.unlink()
                 removed.append(path.relative_to(work).as_posix())
     return removed
@@ -130,11 +178,20 @@ def deliver(work, output, name=None, include=(), dry_run=False, archive=False, c
             raise FileExistsError(f'目录已存在且非空：{folder}')
     plan = {'deliver': [], 'archive': [], 'skip': []}
     warnings = []
-    for path in sorted(work.rglob('*')):
-        relative = path.relative_to(work)
-        if any(part.lower() in SKIP_DIRS for part in relative.parts[:-1]) or not path.is_file():
-            continue
-        plan[classify(relative, include)].append(relative)
+    for folder_str, dirs, files in os.walk(work, followlinks=False):
+        here = Path(folder_str)
+        dirs[:] = [d for d in sorted(dirs) if d.lower() not in SKIP_DIRS and not _is_link_or_reparse(here / d)]
+        for fname in sorted(files):
+            path = here / fname
+            if _is_link_or_reparse(path) or not path.is_file():
+                continue
+            try:
+                if not path.resolve().is_relative_to(work):
+                    continue
+            except OSError:
+                continue
+            relative = path.relative_to(work)
+            plan[classify(relative, include)].append(relative)
     refused = [p.as_posix() for p in plan['archive'] if p.suffix.lower() in PROCESS_SUFFIXES and _included(p, include)]
     if refused:
         warnings.append('过程文件不进客户目录（JSON、脚本、批处理、日志、压缩包）：' + '、'.join(refused))

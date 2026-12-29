@@ -22,8 +22,8 @@ python skills/psim-simulation/scripts/native_psim.py review <plan.json> review_o
 python skills/psim-simulation/scripts/native_psim.py preflight <plan.json> preflight/
 python skills/psim-simulation/scripts/native_psim.py render <plan.json> preview.png
 python skills/psim-simulation/scripts/native_psim.py sweep sweep_out/ --count 36
-python skills/psim-simulation/scripts/native_psim.py calc <params.json> calc_out/
-python skills/psim-simulation/scripts/native_psim.py sync-params <params.json> synced/
+python skills/psim-simulation/scripts/native_psim.py calc calc_out/ --spec <params.json>
+python skills/psim-simulation/scripts/native_psim.py sync-params <params.json> --psim-out synced/params.txt --simulink-out synced/params.m
 python skills/psim-simulation/scripts/analyze_waveform.py native.csv --signal V_OUT --signal V_SW --xlsx wave.xlsx
 ```
 
@@ -60,7 +60,7 @@ npx -y github:1837620622/ad-psim-pcb psim review <plan.json> review_out/
 ## 内置样例
 
 - 基础回归：`assets/rc-filter-plan.json`（10V/100Ω/1μF 零初值阶跃，已真机对照解析解）。
-- 7kW 谐振 CLLC 级：`assets/charger-7kw/charger-7kw-plan.json`（450V 半桥 SiC + `Lr1`/`Cr1` + `T1 4:5` + 副边 `D1/D2` 对称续流复位整流，`check --strict` 0/0，`review` 0 必改，PSIM 2026 真机 5ms 稳态输出 ~548.47V、纹波 0.51%）。
+- 7kW 谐振 CLLC 级：`assets/charger-7kw/charger-7kw-plan.json`（简化谐振级参考模型：450V 半桥 SiC + `Lr1`/`Cr1` + `T1 4:5` + 副边 `D1/D2` 对称续流复位整流，`check --strict` 0/0，`review` 0 必改，PSIM 2026 真机 5ms 稳态输出 ~548.47V、纹波 0.51%；不替代全桥 12 管完整热仿真）。
 - 埋错样例：`assets/charger-7kw/charger-7kw-faulty-plan.json`（6 项典型建模错误全中）。
 
 ## 参考资料

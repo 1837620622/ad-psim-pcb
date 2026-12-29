@@ -78,8 +78,8 @@ def estimate_switch_loss(
     p_sw = (e_on + e_off) * fsw_hz
     p_total_each = p_cond + p_sw
     p_total_all = p_total_each * n_par
-    rth_ja = d['rth_jc_c_w'] + d['rth_cs_c_w'] + rth_sa_c_w
-    tj_est = ta_c + p_total_each * rth_ja
+    # 共享散热器热阻按全部并联管总损耗核算，避免少算热耦合温升
+    tj_est = ta_c + p_total_all * rth_sa_c_w + p_total_each * (d['rth_jc_c_w'] + d['rth_cs_c_w'])
     return {
         'device': d['part'],
         'parallel': n_par,
@@ -136,20 +136,28 @@ def summarize_charger_7kw_losses(
 
     # 输入侧电流（含固定损耗估算迭代）与 CLLC 励磁环流有效值
     i_in_rms = (p_out_w + p_fixed) / (0.965 * sp['pf_est'] * v_ac_rms)
-    i_load_pri_rms = (p_out_w / 0.98) / (v_bus * 0.9) * math.sqrt(1.15)
+    # FHA 基波系数 2*sqrt(2)/pi ≈ 0.9003，无冗余 sqrt(1.15)
+    i_load_pri_rms = (p_out_w / 0.98) / (v_bus * (2.0 * math.sqrt(2.0) / math.pi))
     l_m_h = max(float(sp.get('l_m_h', 85e-6)), 1e-6)
-    i_m_rms = v_bus / (4.0 * math.sqrt(3.0) * max(float(fsw_cllc), 1.0) * l_m_h)
+    i_m_pk = v_bus / (4.0 * max(float(fsw_cllc), 1.0) * l_m_h)
+    i_m_rms = i_m_pk / math.sqrt(3.0)
     i_cllc_pri_rms = math.hypot(i_load_pri_rms, i_m_rms)
     i_out = p_out_w / v_out
     i_sec_rms = i_out * math.pi / (2.0 * math.sqrt(2.0))
 
+    # 图腾柱 CCM PFC 高频臂单管半周正弦等效平均硬开关电流 = sqrt(2)/pi * I_in,rms
     pfc_q = estimate_switch_loss(
-        i_rms_a=i_in_rms / math.sqrt(2), v_sw_v=v_bus, i_sw_a=i_in_rms * math.sqrt(2), fsw_hz=fsw_pfc, zvs_turn_on=False
+        i_rms_a=i_in_rms / math.sqrt(2),
+        v_sw_v=v_bus,
+        i_sw_a=i_in_rms * math.sqrt(2.0) / math.pi,
+        fsw_hz=fsw_pfc,
+        zvs_turn_on=False,
     )
+    # CLLC 原边谐振点真实关断电流 ≈ 励磁电流峰值 i_m_pk
     cllc_pri_q = estimate_switch_loss(
         i_rms_a=i_cllc_pri_rms / math.sqrt(2),
         v_sw_v=v_bus,
-        i_sw_a=i_cllc_pri_rms * 0.5,
+        i_sw_a=i_m_pk,
         fsw_hz=fsw_cllc,
         zvs_turn_on=True,
     )
@@ -177,7 +185,8 @@ def summarize_charger_7kw_losses(
     p_pfc_hf = pfc_q['p_total_w_each'] * 2
     p_pfc_lf = 2.0 * ((i_in_rms / math.sqrt(2.0)) ** 2) * sp['rds_pfc_lf_ohm']
     p_emi_relay = (i_in_rms**2) * sp['r_emi_relay_ohm']
-    i_bus_ripple = 0.55 * i_in_rms
+    # 工频二倍频母线电容纹波电流近似：P_in / (sqrt(2) * V_bus)
+    i_bus_ripple = (p_out_w + p_fixed) / (math.sqrt(2.0) * v_bus)
     p_bus_esr = (i_bus_ripple**2) * sp['r_bus_esr_ohm']
     p_cllc_pri_mos = cllc_pri_q['p_total_w_each'] * 4
     p_mag_cu = (i_cllc_pri_rms**2) * sp['r_mag_cu_pri_ohm'] + (i_sec_rms**2) * sp['r_mag_cu_sec_ohm']

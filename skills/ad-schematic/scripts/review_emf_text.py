@@ -97,9 +97,14 @@ class Mapping:
             self.stack.append(dict(s))
         elif kind == 34:
             level = struct.unpack_from('<i', raw, offset + 8)[0]
-            for _ in range(-level if level < 0 else 1):
-                if self.stack:
-                    self.state = self.stack.pop()
+            if level < 0:
+                for _ in range(-level):
+                    if self.stack:
+                        self.state = self.stack.pop()
+            elif 1 <= level <= len(self.stack):
+                # MS-EMF 规范：正数为 1-based 绝对保存层级
+                self.state = self.stack[level - 1]
+                del self.stack[level - 1 :]
         elif kind == 35:
             s['world'] = struct.unpack_from('<6f', raw, offset + 8)
         elif kind == 36:
@@ -142,6 +147,16 @@ def parse_emf(raw):
         kind, size = struct.unpack_from('<II', raw, offset)
         if size < 8 or size % 4 or offset + size > len(raw):
             raise ValueError(f'EMF 记录大小无效，偏移 {offset}')
+        if kind == 17 and size < 12:
+            raise ValueError(f'EMF MapMode 记录截断，偏移 {offset}')
+        if (kind in (9, 10, 11, 12) and size < 16) or (kind in (31, 32) and size < 24):
+            raise ValueError(f'EMF 视口/窗口记录截断，偏移 {offset}')
+        if kind == 34 and size < 12:
+            raise ValueError(f'EMF RestoreDC 记录截断，偏移 {offset}')
+        if kind == 35 and size < 32:
+            raise ValueError(f'EMF SetWorldTransform 记录截断，偏移 {offset}')
+        if kind == 36 and size < 36:
+            raise ValueError(f'EMF ModifyWorldTransform 记录截断，偏移 {offset}')
         mapping.record(kind, raw, offset)
         if kind == 84:
             if size < 76:
@@ -159,11 +174,17 @@ def parse_emf(raw):
         elif kind in (83, 96, 97, 108):
             unsupported[str(kind)] = unsupported.get(str(kind), 0) + 1
         elif kind in POLY:
+            if size < 28:
+                raise ValueError(f'EMF 折线记录截断，偏移 {offset}')
             short, multi = POLY[kind]
             record_bounds = struct.unpack_from('<4i', raw, offset + 8)
             fmt, width = ('<2h', 4) if short else ('<2i', 8)
             if multi:
+                if size < 32:
+                    raise ValueError(f'EMF 多重折线记录截断，偏移 {offset}')
                 polys, total = struct.unpack_from('<II', raw, offset + 24)
+                if polys > (size - 32) // 4:
+                    raise ValueError(f'EMF 多重折线计数超出记录，偏移 {offset}')
                 counts = struct.unpack_from(f'<{polys}I', raw, offset + 32)
                 start = offset + 32 + 4 * polys
             else:
@@ -195,17 +216,25 @@ def parse_emf(raw):
                 if group:
                     current = group[-1]
         elif kind == 27:
+            if size < 16:
+                raise ValueError(f'EMF MoveToEx 记录截断，偏移 {offset}')
             current = mapping(*struct.unpack_from('<2i', raw, offset + 8))
         elif kind == 54:
+            if size < 16:
+                raise ValueError(f'EMF LineTo 记录截断，偏移 {offset}')
             point = mapping(*struct.unpack_from('<2i', raw, offset + 8))
             if current is not None and current != point:
                 segments.append((current, point, kind))
             current = point
         elif kind in (43, 44):
+            if size < 24:
+                raise ValueError(f'EMF 矩形记录截断，偏移 {offset}')
             x1, y1, x2, y2 = struct.unpack_from('<4i', raw, offset + 8)
             corners = [mapping(x1, y1), mapping(x2, y1), mapping(x2, y2), mapping(x1, y2)]
             segments.extend((a, b, kind) for a, b in zip(corners, corners[1:] + corners[:1]))
         elif kind == 42:
+            if size < 24:
+                raise ValueError(f'EMF 椭圆记录截断，偏移 {offset}')
             box = struct.unpack_from('<4i', raw, offset + 8)
             outline = ellipse_points(box, mapping)
             segments.extend((a, b, kind) for a, b in zip(outline, outline[1:]))
@@ -316,8 +345,8 @@ def main():
         if not 0 < args.overlap_ratio <= 1:
             raise ValueError('overlap-ratio 须在 (0,1] 内')
         border = [float(v) for v in args.border.split(',')] if args.border else None
-        if border is not None and len(border) != 4:
-            raise ValueError('border 须有四个数')
+        if border is not None and (len(border) != 4 or not all(math.isfinite(v) for v in border)):
+            raise ValueError('border 须为四个有限数值')
         if args.output and args.output.resolve() == args.emf.resolve():
             raise ValueError('输出路径不能覆盖输入')
         result = review(args.emf.read_bytes(), border, args.overlap_ratio)

@@ -112,8 +112,13 @@ TOOLS = [
         'description': 'Deterministic layout check of an AD plan before any native step: grid, dangling wires, '
         'floating labels, implicit shorts, predicted netlist vs pin_map, text overlap/text over lines, '
         'wires through parts, sheet density, value notation. Optional draft PNG preview.',
-        'schema': _schema({'plan': PLAN, 'preview': PATH}, ['plan']),
-        'args': lambda a, m: ['check', m(a['plan']), *_optional(a, '--preview', 'preview')],
+        'schema': _schema({'plan': PLAN, 'preview': PATH, 'strict': {'type': 'boolean'}}, ['plan']),
+        'args': lambda a, m: [
+            'check',
+            m(a['plan']),
+            *_optional(a, '--preview', 'preview'),
+            *(['--strict'] if a.get('strict') else []),
+        ],
     },
     {
         'name': 'ad_preflight',

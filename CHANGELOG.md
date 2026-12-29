@@ -1,5 +1,40 @@
 # 更新记录 / Changelog
 
+## [2.4.0] - 2026-12-30
+
+### 第五轮全仓红队深度审计与工业级修复
+
+- **共享模块与跨技能安全加固（三目录 11 脚本逐字节同步 + `ad-pcb/scripts/kicad_ingest.py` 独立副本）**：
+  - `params_sync.py`：`parse_si()` 支持 `μ`、多字符 `Hz`/`ohm`、`4R7`/`0R` 及去尾后缀；`sync_params()` 兼容精简 `params` 不整包覆盖；`_simulink_m()` 清洗换行与单引号防注入；`compare_params_with_design()` 支持 `n=<float>` 与 `A:B`；电容裕量改为动态计算；
+  - `canvas.py`：`Gdi.lines()` `y_up=False` 填充矩形按变换后坐标取 min/max；`Gdi.crop_to_ink()` 钳位 `[0, width]`/`[0, height]` 消除黑边；
+  - `deliver.py`：放行 KiCad 工程文件与 `pcb_review_preview/annotated.png/.svg`；新增 `_is_link_or_reparse()` 阻断 NTFS Junction/软链接穿透删除与外泄；
+  - `office_export.py`：`_sheet_title()` 先 `_clean_text()` 截断再 `.strip("'")`；`write_xlsx()` 拒空表；`read_xlsx()` 规范化 `./`/`../` 路径、跳过 `<rPh>`、缺 `r` 属性按顺序自增列号；`_w_table()` 跳过空表；
+  - `review_emf_text.py`：`EMR_RESTOREDC` 正数恢复 1-based 绝对栈深；`parse_emf()` 增加记录最小长度与 `polys` 边界校验；`--border` 校验有限值；
+  - `native_job.py` / `native_discovery.py` / `compare_results.py` / `capture.py` / `reference_designs.py`：64 位 Python 探测回退、`utf-8-sig` 读 CSV、`InstallLocation` 去引号、`printed_digits >= 5`、`sample_count_mismatch`、`keybd_event` 前台窗口保护；
+  - `mcp_server.py`：协议版本升 **`2.4.0`**；`params:null` 返回 `-32602`、空批处理 `[]` 返回 `-32600`、区分 `_UnknownTool`、子进程加 `PYTHONUTF8=1`、`_find_image_path()` 支持嵌套图片路径。
+- **AD / KiCad 原理图与审图（`ad-schematic`）**：
+  - `schdoc.py`：CFB v3 `size &= 0xFFFFFFFF`、取消迭代栈 `depth > 64` 截断、`encode()` 非 GBK 字符写 `%UTF8%` 双字段并替换 `|` 为 `/`、`pin_end()` 读 `PINLENGTH_FRAC`；
+  - `tidy_wires.py`：按原始端点判定分支避免纯贯穿十字交叉误打 Junction 导致短路（同时保留合法 T/四向支线切分与 `FOUR_WAY_JUNCTION` 告警）、含斜线导线整条原样保留、`OWNERINDEX` 校验数字并同步 `WEIGHT`；
+  - `design_ingest.py`：BOM 表头精确+最长子串互斥匹配（不再吞 `Manufacturer`）、多部件 `OWNERPARTID=0` 去重合并、隐藏引脚优先读 `HIDDENNETNAME`、支持竖向 `RECORD=18` Port、输出 `net_aliases`；
+  - `review_engine.py`：支持 `1/4W` 分数功率、正则词边界排除 `DRV`/`CN`/`LED`/`TP` 前缀误判、新增 `DUPLICATE_DESIGNATOR` 与 `ISOLATION_NET_SHORT`、高压电阻真串联链总降额校验（放行带高阻感测节点的下分压电阻，并联/单颗必报）、DESAT 4 跳任意顺序及 `DRV_SHARED_SUPPLY_COMMON_GND` 降级提示；
+  - `VerifyProject.pas` 先写 `messages.txt` 再写 `Complete` 消除竞态；`ExportProject.pas` 过滤非 `SCH` 文档并移除器件循环 O(N²) 刷盘。
+- **高压 PCB 安规与几何（`ad-pcb`）**：
+  - `pcb_calc.py`：修正 `TABLE_F2[2]` PD2 前 3 档 `0.2mm`、`TABLE_F1` 补 `50/100V`、新增 `AC_IN__LV_CTRL`、统一 `net_classes` 主名与 `export_kicad_dru()` 8 对规则及 `(layer outer)`；
+  - `pcb_review.py`：`AC_L/N` 32A、绕槽爬电校验（短槽可绕行不降级间隙）、OBB SAT 旋转碰撞与 4 顶点出框、`_zone_of_net()` 移除 `DRV` 防止浮地栅极误归 `LV_CTRL`、`PCB_HV_DIVIDER_COPPER` 限定电阻位号防止 `C3M0032120K` 被误判为 3MΩ 电阻、Keepout 反旋+半宽+隔离驱动纳入、区分外/内层载流与实际孔径累加、过孔板边距与出框必改、DFM `<=0` 必改；
+  - 更新 `pcb-good.json`（`DRV_Q1/Q2` 起点移出 `U1`/`U6` 腹部 Keepout）与 `charger-7kw-sample.kicad_pcb`（`HV_BUS_P`/`PGND_PFC` 母排移出 `PS1` 腹部 Keepout）；
+  - `ad-pcb` 内置 `kicad_ingest.py` 副本实现独立运行；修复 `pcb_render.py` 缺 `import re`。
+- **PSIM 物理建模、审阅与扫频（`psim-simulation`）**：
+  - `native_psim.py`：修复 `calc`/`sync-params` 导入名与参数名（同步修复 MCP `psim_calc` 100% 崩溃）、允许同名 `LABEL`、禁零长导线、`_solve` 校验 `is_valid`、补 `--waveforms`/`--limit`/`--params`/`--dry-run`；
+  - `psim_review.py`：保留 `0`、防除零、360° 环形重叠与 `G3/G4` 互补对、恢复 `VP`/`GATING` 悬空与孤立 `LABEL`/二端短接、缺失 `--csv` 报错；
+  - `analyze_waveform.py`：原始非均匀网格分段梯形 DFT + 整数周期 + Nyquist 上限、`detect_zvs` 改看 `idx-1`、DPF 零基波返回 `None`；
+  - `thermal_loss.py` / `sweep.py`：PFC 开关损耗补 `/pi`、CLLC 无 `sqrt(1.15)` 且关断用 `i_m_pk`、动态选 `Vout` 标题、解除 `[75,99]` 效率钳位、真机使用 `Simview=0` 且不伪标、纳入副边 SR 结温；
+  - `presim.py`：`t=0+` 对纯电感割集按 `1/L` 感抗分压消除串联电感梯形积分奇偶振铃（同时保持常规节点 `RC` 阶跃误差 `< 1e-4`）、支持 `LABEL`、拒绝非零初始条件与 `PRINTTIME >= TOTALTIME`。
+- **CLI / MCP / 安装器 / CI 与文档对齐**：
+  - `bin/cli.mjs` 与 `scripts/install_skills.py`：精确判定 NTFS Junction（含悬空链接）、参数缺值与未知选项报错、`mcp` 透传 `PYTHON_ENV`、`home()` 加 `path.sep` 边界、`check`/`uninstall` 对称 `~/.zcode`；
+  - 3 份 `mcp_tools.py`（严格保持 **48** 工具不变）：补齐 `strict`/`fab`/`kicad_dru`/`include`/`archive`/`overwrite`/`dpi`/`count`/`i_in_max`/`params` 等参数，修复 `psim_measure` 传入 `signals: null` 崩溃与单字符串拆分；
+  - `.github/workflows/release.yml` 增加发布前 `ruff` + `unittest` + 本地安装门禁并在打 Tag 前完成验包；`.github/workflows/checks.yml` 的 `beginner` 补齐 `ad-pcb` 全流程与 `psim calc`/`sync-params` 验收；
+  - 统一 5 处版本号为 **`2.4.0`**，修复 `README.md`/`README.en.md`、3 份 `SKILL.md`、3 份 `references/commands.md`、`docs/preview-backends.md` 与 `docs/VALIDATION.md` 失效命令与过时表述。
+
 ## [2.3.2] - 2026-12-30
 
 ### 深度审计收口修复（FRAC 全链路 / PCB 原点与旋转 / PnP 单位 / DNP 一致性 / 版本号对齐）

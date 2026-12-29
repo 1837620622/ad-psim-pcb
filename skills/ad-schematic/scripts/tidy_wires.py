@@ -97,7 +97,8 @@ def _directions(point, segments):
 def tidy(records, warnings=None):
     """整理导线并返回新记录列表；零长度导线段会被安全删除，并在 warnings 列表（若提供）中逐条报告。"""
     groups = defaultdict(list)
-    segments, vertices, junctions = [], set(), set()
+    segments, vertices, diagonal_rows = [], set(), []
+    junctions = set()
     pins = _pin_hot_ends(records)
     zero_length = []
     for row in records:
@@ -106,14 +107,17 @@ def tidy(records, warnings=None):
         if row.get('RECORD') != '27':
             continue
         points = [(_coord(row, f'X{i}'), _coord(row, f'Y{i}')) for i in range(1, int(row['LOCATIONCOUNT']) + 1)]
-        vertices.update(points)
         style = (row.get('LINEWIDTH', '1'), row.get('COLOR', '8388608'))
+        has_diag = any(a != b and a[0] != b[0] and a[1] != b[1] for a, b in zip(points, points[1:]))
+        if has_diag:
+            # 含斜线段的导线整条原样保留，不参与正交合并，避免重复输出或崩溃。
+            diagonal_rows.append(deepcopy(row))
+            continue
+        vertices.update(points)
         for a, b in zip(points, points[1:]):
             if a == b:
                 zero_length.append(a)
                 continue
-            if a[0] != b[0] and a[1] != b[1]:
-                raise ValueError(f'非正交导线：{a} -> {b}')
             segments.append((a, b))
             if a[1] == b[1]:
                 groups[('H', a[1], *style)].append(sorted((a[0], b[0])))
@@ -123,6 +127,8 @@ def tidy(records, warnings=None):
         for spot in zero_length:
             warnings.append(f'已移除零长度导线段：起点与终点重合 ({spot[0] / SCALE:g}, {spot[1] / SCALE:g})')
 
+    # 按原始端点/现有 Junction/引脚热端判定分支：纯贯穿十字交叉的交叉点不在 vertices 中，绝不误打 Junction；
+    # 原始就有端点落在干线上的合法 T/四向支线则保留切分与 Junction。
     branch_points, pin_cuts = set(), set()
     for point in vertices | junctions | set(pins):
         found = _directions(point, segments)
@@ -138,8 +144,9 @@ def tidy(records, warnings=None):
     result = []
     for i in kept:
         row = deepcopy(records[i])
-        if 'OWNERINDEX' in row:
-            owner = int(row['OWNERINDEX']) + 1
+        oi_raw = str(row.get('OWNERINDEX', '')).strip()
+        if oi_raw.isdigit():
+            owner = int(oi_raw) + 1
             if owner in mapping:
                 row['OWNERINDEX'] = str(mapping[owner] - 1)
         result.append(row)
@@ -172,6 +179,7 @@ def tidy(records, warnings=None):
                 row.update(_coord_fields('X2', b[0]))
                 row.update(_coord_fields('Y2', b[1]))
                 result.append(row)
+    result.extend(diagonal_rows)
     for x, y in sorted(branch_points):
         row = {
             'RECORD': '29',
@@ -182,4 +190,6 @@ def tidy(records, warnings=None):
         row.update(_coord_fields('LOCATION.Y', y))
         row['COLOR'] = '8388608'
         result.append(row)
+    if result and 'WEIGHT' in result[0]:
+        result[0]['WEIGHT'] = str(len(result) - 1)
     return result

@@ -15,6 +15,7 @@
 import html
 import math
 from pathlib import Path
+import re
 
 try:
     import PIL  # noqa: F401
@@ -209,7 +210,9 @@ def _build_scene(pcb_ir, review_report, scale):
     slots = pcb_ir.get('slots') or []
     zones = pcb_ir.get('zones') or []
     n_comp, n_tr, n_via, n_slot, n_err = _stats(pcb_ir, review_report)
-    title = str(board.get('name', pcb_ir.get('name', 'PCB Layout Preview')))
+    title = str(
+        board.get('name') or (pcb_ir.get('meta') or {}).get('name') or pcb_ir.get('name') or 'PCB Layout Preview'
+    )
 
     S = float(scale)
     k = max(0.5, S / 5.0)  # 版面元素缩放系数（以 5 px/mm 为基准）
@@ -325,7 +328,7 @@ def _build_scene(pcb_ir, review_report, scale):
                     'text',
                     px,
                     by0 - 12 * k,
-                    f'{gx:.0f}',
+                    f'{origin_x + gx:.0f}',
                     {'size': 9 * k, 'fill': RULER_TEXT, 'anchor': 'middle', 'vcenter': True},
                 )
             )
@@ -341,7 +344,7 @@ def _build_scene(pcb_ir, review_report, scale):
                     'text',
                     bx0 - 8 * k,
                     py,
-                    f'{gy:.0f}',
+                    f'{origin_y + gy:.0f}',
                     {'size': 9 * k, 'fill': RULER_TEXT, 'anchor': 'end', 'vcenter': True},
                 )
             )
@@ -424,8 +427,9 @@ def _build_scene(pcb_ir, review_report, scale):
             )
         )
 
-    # ---------------- 顶边散热冷板安装带示意（大板，TI TIDA-01604 / PMP22650 工业布局规范） ----------------
-    if bw >= 200 and bh >= 80:
+    # ---------------- 顶边散热冷板安装带示意（仅显式声明或含大功率 MOSFET 的 >=200mm 功率板显示） ----------------
+    has_power_mos = any(str(c.get('role', '')).lower() == 'mosfet' for c in comps)
+    if board.get('heatsink_edge') or (bw >= 200 and bh >= 80 and has_power_mos):
         hx1, hy1 = pt(origin_x + 60, origin_y + bh)
         hx2, hy2 = pt(origin_x + min(232.0, bw - 8.0), origin_y + bh - 4.5)
         items.append(
@@ -449,43 +453,55 @@ def _build_scene(pcb_ir, review_report, scale):
             )
         )
 
-    # ---------------- 隔离器件 / 变压器底部 Keepout 禁布带（填色在器件下方，斜纹与边框在器件上方） ----------------
+    # ---------------- 隔离器件 / 变压器底部 Keepout 禁布带（支持任意旋转角） ----------------
     barriers = [c for c in comps if str(c.get('role', '')).lower() in ('isolator', 'transformer')]
-    keepout_hatch = []
+    keepout_polys = []
     for c in barriers:
         cx, cy = float(c.get('x_mm', 0.0)), float(c.get('y_mm', 0.0))
-        cw, ch, _ = _comp_dims(c)
-        kx1, ky1 = pt(cx - cw * 0.25, cy + ch * 0.45)
-        kx2, ky2 = pt(cx + cw * 0.25, cy - ch * 0.45)
-        x1, x2 = min(kx1, kx2), max(kx1, kx2)
-        y1, y2 = min(ky1, ky2), max(ky1, ky2)
-        keepout_hatch.append((x1, y1, x2, y2))
+        cw, ch, rot = _comp_dims(c)
+        rad = math.radians(rot)
+        ca, sa = math.cos(rad), math.sin(rad)
+        kw, kh = cw * 0.25, ch * 0.45
+        poly = [
+            pt(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca)
+            for dx, dy in ((-kw, kh), (kw, kh), (kw, -kh), (-kw, -kh))
+        ]
+        keepout_polys.append(poly)
 
-    # ---------------- 隔离挖槽 ----------------
+    # ---------------- 隔离挖槽（支持垂直、水平与斜向/微倾槽） ----------------
     slot_labels = []
     for slot in slots:
         x1, y1 = pt(slot['x1_mm'], slot['y1_mm'])
         x2, y2 = pt(slot['x2_mm'], slot['y2_mm'])
         sw_mm = float(slot.get('width_mm', 2.5))
         sw = max(6.0 * k, sw_mm * S)
-        if abs(x1 - x2) < 1.0:
-            sx1, sx2 = x1 - sw / 2, x1 + sw / 2
-            sy1, sy2 = min(y1, y2), max(y1, y2)
-            vertical = True
-        else:
-            sx1, sx2 = min(x1, x2), max(x1, x2)
-            sy1, sy2 = y1 - sw / 2, y1 + sw / 2
-            vertical = False
-        items.append(('rect', sx1, sy1, sx2, sy2, {'fill': '#111827', 'stroke': KEEPOUT_EDGE, 'sw': 1.2 * k}))
-        for (ax, ay), (bx, by) in _hatch_segments(sx1 + 1, sy1 + 1, sx2 - 1, sy2 - 1, max(4.0 * k, sw * 0.9)):
-            items.append(('line', ax, ay, bx, by, {'stroke': '#F59E0B', 'sw': 1.4 * k}))
+        sdx, sdy = x2 - x1, y2 - y1
+        slen = math.hypot(sdx, sdy)
+        if slen < 1e-6:
+            continue
+        nx_s, ny_s = -sdy / slen * (sw / 2), sdx / slen * (sw / 2)
+        spoly = [(x1 + nx_s, y1 + ny_s), (x2 + nx_s, y2 + ny_s), (x2 - nx_s, y2 - ny_s), (x1 - nx_s, y1 - ny_s)]
+        ang_deg = math.degrees(math.atan2(sdy, sdx))
+        if abs(ang_deg) > 90:
+            ang_deg -= 180 if ang_deg > 0 else -180
+        items.append(('poly', spoly, {'fill': '#111827', 'stroke': KEEPOUT_EDGE, 'sw': 1.2 * k}))
+        step = max(4.0 * k, sw * 0.9)
+        pos = 0.0
+        ux_s, uy_s = sdx / slen, sdy / slen
+        while pos < slen - 1.0:
+            p_end = min(slen, pos + step * 0.6)
+            ha = (x1 + ux_s * pos - nx_s * 0.85, y1 + uy_s * pos - ny_s * 0.85)
+            hb = (x1 + ux_s * p_end + nx_s * 0.85, y1 + uy_s * p_end + ny_s * 0.85)
+            items.append(('line', ha[0], ha[1], hb[0], hb[1], {'stroke': '#F59E0B', 'sw': 1.4 * k}))
+            pos += step
         label = f'SLOT {sw_mm:g}mm'
-        if vertical:
+        mcx, mcy = (x1 + x2) / 2, (y1 + y2) / 2
+        if abs(sdx) < abs(sdy) * 0.25:
             slot_labels.append(
                 (
                     'rottext',
-                    (sx1 + sx2) / 2,
-                    (sy1 + sy2) / 2,
+                    mcx,
+                    mcy,
                     label,
                     {'size': 9.5 * k, 'fill': '#FDE68A', 'bold': True, 'angle': -90, 'halo_dark': True},
                 )
@@ -494,8 +510,8 @@ def _build_scene(pcb_ir, review_report, scale):
             slot_labels.append(
                 (
                     'text',
-                    (sx1 + sx2) / 2,
-                    (sy1 + sy2) / 2,
+                    mcx,
+                    mcy,
                     label,
                     {
                         'size': 9.5 * k,
@@ -605,11 +621,14 @@ def _build_scene(pcb_ir, review_report, scale):
                         )
                     )
             if min(dw_px, dh_px) >= 9 * k and max(dw_px, dh_px) >= 16 * k:
+                rot_q = int(round(rot / 90.0)) % 4
+                p1x = (lx + dw_px - 3.6 * k) if rot_q in (1, 2) else (lx + 3.6 * k)
+                p1y = (ly + dh_px - 3.6 * k) if rot_q in (2, 3) else (ly + 3.6 * k)
                 items.append(
                     (
                         'circle',
-                        lx + 3.6 * k,
-                        ly + 3.6 * k,
+                        p1x,
+                        p1y,
                         1.9 * k,
                         {'fill': '#F59E0B', 'stroke': '#78350F', 'sw': 0.7 * k},
                     )
@@ -625,18 +644,25 @@ def _build_scene(pcb_ir, review_report, scale):
             box = (min(xs_), min(ys_), max(xs_), max(ys_))
         comp_boxes.append((c, box, ccx, ccy))
 
-    # ---------------- Keepout 半透明填充 + 斜纹 + 边框（器件之上，绝不遮挡） ----------------
-    for x1, y1, x2, y2 in keepout_hatch:
-        items.append(('rect', x1, y1, x2, y2, {'fill': KEEPOUT_FILL, 'opacity': 0.22, 'stroke': None, 'sw': 0}))
-        for (ax, ay), (bx, by) in _hatch_segments(x1, y1, x2, y2, max(5.0 * k, 6 * k)):
-            items.append(('line', ax, ay, bx, by, {'stroke': KEEPOUT_HATCH, 'sw': 1.1 * k}))
-        items.append(
-            ('rect', x1, y1, x2, y2, {'fill': None, 'stroke': KEEPOUT_EDGE, 'sw': 1.1 * k, 'dash': (4 * k, 3 * k)})
-        )
+    # ---------------- Keepout 半透明填充 + 斜纹 + 边框（器件之上，支持旋转多边形） ----------------
+    for poly in keepout_polys:
+        xs_k = [p[0] for p in poly]
+        ys_k = [p[1] for p in poly]
+        x1, y1, x2, y2 = min(xs_k), min(ys_k), max(xs_k), max(ys_k)
+        is_axis_k = abs(poly[0][1] - poly[1][1]) < 1e-3 or abs(poly[0][0] - poly[1][0]) < 1e-3
+        if is_axis_k:
+            items.append(('rect', x1, y1, x2, y2, {'fill': KEEPOUT_FILL, 'opacity': 0.22, 'stroke': None, 'sw': 0}))
+            for (ax, ay), (bx, by) in _hatch_segments(x1, y1, x2, y2, max(5.0 * k, 6 * k)):
+                items.append(('line', ax, ay, bx, by, {'stroke': KEEPOUT_HATCH, 'sw': 1.1 * k}))
+            items.append(
+                ('rect', x1, y1, x2, y2, {'fill': None, 'stroke': KEEPOUT_EDGE, 'sw': 1.1 * k, 'dash': (4 * k, 3 * k)})
+            )
+        else:
+            items.append(('poly', poly, {'fill': KEEPOUT_FILL, 'opacity': 0.22, 'stroke': KEEPOUT_EDGE, 'sw': 1.1 * k}))
 
-    # ---------------- 丝印位号（白色光晕、自动避让、最高 z 序） ----------------
+    # ---------------- 丝印位号（白色光晕、自动避让、最高 z 序，放宽至内图框保留出框器件位号） ----------------
     label_boxes = []
-    limit = (bx0 - 2 * k, by0 - 2 * k, bx0 + bw_px + 2 * k, by0 + bh_px + 2 * k)
+    limit = (fin + 4 * k, fin + 4 * k, page_w - fin - 4 * k, band_top - 4 * k)
     for c, box, ccx, ccy in sorted(comp_boxes, key=lambda t: -(t[1][2] - t[1][0]) * (t[1][3] - t[1][1])):
         ref = str(c.get('ref', ''))
         if not ref:
@@ -755,7 +781,7 @@ def _build_scene(pcb_ir, review_report, scale):
     legend_right = tb_x1 - round(14 * k)
     legend_items = [
         ('line', TOP_COLOR, 'L1 Top Copper'),
-        ('line', BOT_COLOR, 'L4 Bottom Copper'),
+        ('line', BOT_COLOR, f'L{layers} Bottom Copper'),
         ('circle', VIA_RING, 'Plated Via'),
         ('hatch', '#F59E0B', 'Isolation Slot'),
         ('square', KEEPOUT_FILL, 'Keepout Zone'),
@@ -886,7 +912,8 @@ def _build_scene(pcb_ir, review_report, scale):
 
 
 def _esc(text):
-    return html.escape(str(text))
+    cleaned = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', str(text))
+    return html.escape(cleaned)
 
 
 def _render_scene_svg(scene, target):
@@ -944,6 +971,8 @@ def _render_scene_svg(scene, target):
             _, pts, st = prim
             coords = ' '.join(f'{x:.1f},{y:.1f}' for x, y in pts)
             attrs = [f'points="{coords}"', f'fill="{st.get("fill") or "none"}"']
+            if st.get('opacity') is not None:
+                attrs.append(f'fill-opacity="{st["opacity"]:g}"')
             if st.get('stroke'):
                 attrs.append(f'stroke="{st["stroke"]}"')
                 attrs.append(f'stroke-width="{st.get("sw", 1):.2f}"')
@@ -1023,10 +1052,13 @@ def _render_scene_png(scene, target):
             _, x1, y1, x2, y2, st = prim
             box = [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
             fill = st.get('fill')
-            if fill and st.get('opacity') is not None and not st.get('stroke') and not st.get('dash'):
+            has_opacity = bool(fill and st.get('opacity') is not None)
+            if has_opacity:
                 img = _composite_rect(img, box, fill, st['opacity'])
                 dr = ImageDraw.Draw(img)
-                continue
+                fill = None
+                if not st.get('stroke') and not st.get('dash'):
+                    continue
             sw = st.get('sw', 1)
             if st.get('dash'):
                 if fill:

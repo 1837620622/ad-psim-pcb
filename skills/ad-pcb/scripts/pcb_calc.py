@@ -70,6 +70,8 @@ def _interp(x, pts):
 
 # IEC 60664-1:2020 Table F.1：标称系统电压（Vrms/Vdc）× 过电压类别 OVC -> 额定冲击耐压 U_imp (kV)
 IEC_60664_1_TABLE_F1 = [
+    (50.0, {'I': 0.33, 'II': 0.5, 'III': 0.8, 'IV': 1.5}),
+    (100.0, {'I': 0.5, 'II': 0.8, 'III': 1.5, 'IV': 2.5}),
     (150.0, {'I': 0.8, 'II': 1.5, 'III': 2.5, 'IV': 4.0}),
     (300.0, {'I': 1.5, 'II': 2.5, 'III': 4.0, 'IV': 6.0}),
     (600.0, {'I': 2.5, 'II': 4.0, 'III': 6.0, 'IV': 8.0}),
@@ -91,9 +93,9 @@ IEC_60664_1_TABLE_F2 = {
         (12.0, 14.0),
     ],
     2: [
-        (0.33, 0.01),
-        (0.5, 0.04),
-        (0.8, 0.1),
+        (0.33, 0.2),
+        (0.5, 0.2),
+        (0.8, 0.2),
         (1.5, 0.5),
         (2.5, 1.5),
         (4.0, 3.0),
@@ -158,9 +160,12 @@ def clearance_creepage_ref(
     爬电距离由工作电压、污染等级与材料组 CTI 查 Table F.4 插值（加强绝缘 ×2）。
     明确不替代正式安规认证与工程师核定。
     """
+    voltage_v = float(voltage_v)
+    if voltage_v <= 0:
+        raise ValueError(f'工作电压须为正数：{voltage_v}')
     pd = int(pollution_degree)
     if pd not in (1, 2, 3):
-        pd = 2
+        raise ValueError(f'IEC 60664-1 Table F.2/F.4 仅支持污染等级 1/2/3（收到 {pollution_degree}），严禁静默降级')
     cti = str(cti_group or 'IIIA').upper()
     if cti not in ('I', 'II', 'IIIA', 'IIIB'):
         cti = 'IIIA'
@@ -171,10 +176,17 @@ def clearance_creepage_ref(
 
     row_key = (1, 'ALL') if pd == 1 else (pd, cti)
     crp_pts = list(zip(_F4_VOLTS, _F4_ROWS[row_key]))
-    base_crp = _interp(float(voltage_v), crp_pts)
+    base_crp = _interp(voltage_v, crp_pts)
     if reinforced:
         base_crp *= 2.0
     ref_crp = round(max(base_crp, ref_clr), 2)
+    out_of_table = []
+    if voltage_v > 1000.0:
+        out_of_table.append(f'工作电压 {voltage_v:g}V 超出 Table F.4 查表上限 1000V，当前仅按 1000V 估算')
+    if float(altitude_m) > 5000.0:
+        out_of_table.append(f'海拔 {altitude_m}m 超出 Table A.2 查表上限 5000m，当前仅按 5000m 系数估算')
+    if reinforced and u_imp_kv is None and eff_uimp >= 12.0 and voltage_v > 600.0 and str(ovc).upper() == 'IV':
+        out_of_table.append('1000V OVC-IV 加强绝缘超出 _IMPULSE_SERIES_KV 12kV 上限，未继续升档')
     cti_warning = ''
     if pd == 3 and cti == 'IIIB' and voltage_v > 630:
         cti_warning = (
@@ -200,6 +212,8 @@ def clearance_creepage_ref(
     }
     if cti_warning:
         result['cti_warning'] = cti_warning
+    if out_of_table:
+        result['out_of_table_warning'] = '；'.join(out_of_table)
     return result
 
 
@@ -234,6 +248,14 @@ def default_isolation_spacings(pollution_degree=2, altitude_m=2000, cti_group='I
         'AC_IN__SEC_HV': clearance_creepage_ref(
             750, pollution_degree=pollution_degree, altitude_m=altitude_m, cti_group=cti_group, reinforced=True, ovc=ovc
         ),
+        'AC_IN__LV_CTRL': clearance_creepage_ref(
+            264,
+            pollution_degree=pollution_degree,
+            altitude_m=altitude_m,
+            cti_group=cti_group,
+            reinforced=True,
+            ovc='III',
+        ),
         'SEC_HV__PE': clearance_creepage_ref(
             750, pollution_degree=pollution_degree, altitude_m=altitude_m, cti_group=cti_group, reinforced=True, ovc=ovc
         ),
@@ -243,9 +265,9 @@ def default_isolation_spacings(pollution_degree=2, altitude_m=2000, cti_group='I
 def generate_7kw_pcb_plan_and_rules(copper_oz=2.0, delta_t_c=20.0):
     """生成 7kW 充电模块典型 PCB 载流表、安规参考间距表、Net Class 规则 JSON 与叠层建议。"""
     current_specs = [
-        ('HV_AC_IN', '交流输入大电流（176V 满载限幅 32A）', 32.0),
-        ('HV_PFC_BUS', 'PFC 母线直流电流', 18.0),
-        ('HV_SEC_OUT', '副边输出最大电流', 20.0),
+        ('AC_IN', '交流输入大电流（176V 满载限幅 32A）', 32.0),
+        ('PRI_HV', 'PFC 母线直流电流', 18.0),
+        ('SEC_HV', '副边输出最大电流', 20.0),
         ('DRV_ISO', 'SiC 门极峰值/平均驱动走线', 2.0),
         ('LV_CTRL', '低压控制供电', 2.0),
     ]
@@ -260,23 +282,27 @@ def generate_7kw_pcb_plan_and_rules(copper_oz=2.0, delta_t_c=20.0):
     src = default_isolation_spacings()
     spacings = [{'pair': k.replace('__', ' <-> '), **v} for k, v in src.items()]
 
+    # Net Class 主名称与 export_kicad_dru() 严格一一对应，避免 KiCad 9 规则静默失配
     net_classes = [
         {
-            'name': 'HV_AC_IN',
+            'name': 'AC_IN',
+            'alias': 'HV_AC_IN',
             'voltage_v': 374,
-            'isolation_zone': 'PRI_HV',
+            'isolation_zone': 'AC_IN',
             'min_width_mm': 2.0,
             'preferred_width_mm': 6.0,
         },
         {
-            'name': 'HV_PFC_BUS',
+            'name': 'PRI_HV',
+            'alias': 'HV_PFC_BUS',
             'voltage_v': 450,
             'isolation_zone': 'PRI_HV',
             'min_width_mm': 1.5,
             'preferred_width_mm': 5.0,
         },
         {
-            'name': 'HV_SEC_OUT',
+            'name': 'SEC_HV',
+            'alias': 'HV_SEC_OUT',
             'voltage_v': 750,
             'isolation_zone': 'SEC_HV',
             'min_width_mm': 2.0,
@@ -296,7 +322,14 @@ def generate_7kw_pcb_plan_and_rules(copper_oz=2.0, delta_t_c=20.0):
             'min_width_mm': 0.2,
             'preferred_width_mm': 0.3,
         },
-        {'name': 'PE_EARTH', 'voltage_v': 0, 'isolation_zone': 'PE', 'min_width_mm': 2.0, 'preferred_width_mm': 4.0},
+        {
+            'name': 'PE',
+            'alias': 'PE_EARTH',
+            'voltage_v': 0,
+            'isolation_zone': 'PE',
+            'min_width_mm': 2.0,
+            'preferred_width_mm': 4.0,
+        },
     ]
 
     stackup_advice = [
@@ -408,78 +441,40 @@ def export_pcb_calc(calc, folder):
 
 
 def export_kicad_dru(path, *, project_note='7kW SiC DC Charger (KiCad 9+)'):
-    """导出 KiCad 9+ 高压安全自定义规则（.kicad_dru），数值严格来自 IEC 60664-1 唯一数据源。
+    """导出 KiCad 9+ 高压安全自定义规则（.kicad_dru），动态遍历 IEC 60664-1 唯一数据源全部边界。
 
     按行业最佳实践：绝不写入无条件的通用 clearance/edge_clearance 规则，
-    避免静默覆盖板厂最小间距或高压 Net Class 间距！仅针对 HV Net Class 施加加强绝缘约束。
+    避免静默覆盖板厂最小间距或高压 Net Class 间距！仅针对 HV Net Class 施加约束，
+    且 creepage 约束限定 (layer outer) 仅作用于外层表面爬电。
     """
     src = default_isolation_spacings()
-    ps = src['PRI_HV__SEC_HV']
-    pl = src['PRI_HV__LV_CTRL']
-    sl = src['SEC_HV__LV_CTRL']
-    ap = src['AC_IN__PE']
-    asec = src['AC_IN__SEC_HV']
-    spe = src['SEC_HV__PE']
     lines = [
         '(version 1)',
         f'# {project_note} — High-Voltage Creepage & Clearance Custom Rules (KiCad 9+ only)',
         '# Source: IEC 60664-1:2020 Table F.1 / F.2 / F.4 / A.2 (PD2, CTI IIIa, <=2000m).',
         '# NOTE: No unconditional fab-minimum clearance rule is written here so it never overrides',
         '#       Board Setup -> Constraints or Net Class clearances.',
-        '# Required Net Classes: AC_IN, PRI_HV, SEC_HV, LV_CTRL, PE',
+        '# Required Net Classes (matching rules.json): AC_IN, PRI_HV, SEC_HV, LV_CTRL, PE',
         '# Disclaimer: Starting values only. Final creepage/clearance MUST be verified against',
         '#             IEC 61851 / GB/T 18487 / IEC 60664-1 with actual pollution degree & CTI.',
         '',
-        '(rule "HV_AC_IN to PE: basic clearance"',
-        f'\t(constraint clearance (min {ap["ref_clearance_mm"]:g}mm))',
-        "\t(condition \"(A.hasNetclass('AC_IN') && B.hasNetclass('PE')) "
-        "|| (A.hasNetclass('PE') && B.hasNetclass('AC_IN'))\"))",
-        '(rule "HV_AC_IN to PE: basic creepage"',
-        f'\t(constraint creepage (min {ap["ref_creepage_mm"]:g}mm))',
-        "\t(condition \"(A.hasNetclass('AC_IN') && B.hasNetclass('PE')) "
-        "|| (A.hasNetclass('PE') && B.hasNetclass('AC_IN'))\"))",
-        '(rule "PRI_HV to SEC_HV: reinforced clearance"',
-        f'\t(constraint clearance (min {ps["ref_clearance_mm"]:g}mm))',
-        "\t(condition \"(A.hasNetclass('PRI_HV') && B.hasNetclass('SEC_HV')) "
-        "|| (A.hasNetclass('SEC_HV') && B.hasNetclass('PRI_HV'))\"))",
-        '(rule "PRI_HV to SEC_HV: reinforced creepage"',
-        f'\t(constraint creepage (min {ps["ref_creepage_mm"]:g}mm))',
-        "\t(condition \"(A.hasNetclass('PRI_HV') && B.hasNetclass('SEC_HV')) "
-        "|| (A.hasNetclass('SEC_HV') && B.hasNetclass('PRI_HV'))\"))",
-        '(rule "PRI_HV to LV_CTRL: reinforced clearance"',
-        f'\t(constraint clearance (min {pl["ref_clearance_mm"]:g}mm))',
-        "\t(condition \"(A.hasNetclass('PRI_HV') && B.hasNetclass('LV_CTRL')) "
-        "|| (A.hasNetclass('LV_CTRL') && B.hasNetclass('PRI_HV'))\"))",
-        '(rule "PRI_HV to LV_CTRL: reinforced creepage"',
-        f'\t(constraint creepage (min {pl["ref_creepage_mm"]:g}mm))',
-        "\t(condition \"(A.hasNetclass('PRI_HV') && B.hasNetclass('LV_CTRL')) "
-        "|| (A.hasNetclass('LV_CTRL') && B.hasNetclass('PRI_HV'))\"))",
-        '(rule "SEC_HV to LV_CTRL: reinforced clearance"',
-        f'\t(constraint clearance (min {sl["ref_clearance_mm"]:g}mm))',
-        "\t(condition \"(A.hasNetclass('SEC_HV') && B.hasNetclass('LV_CTRL')) "
-        "|| (A.hasNetclass('LV_CTRL') && B.hasNetclass('SEC_HV'))\"))",
-        '(rule "SEC_HV to LV_CTRL: reinforced creepage"',
-        f'\t(constraint creepage (min {sl["ref_creepage_mm"]:g}mm))',
-        "\t(condition \"(A.hasNetclass('SEC_HV') && B.hasNetclass('LV_CTRL')) "
-        "|| (A.hasNetclass('LV_CTRL') && B.hasNetclass('SEC_HV'))\"))",
-        '(rule "AC_IN to SEC_HV: reinforced clearance"',
-        f'\t(constraint clearance (min {asec["ref_clearance_mm"]:g}mm))',
-        "\t(condition \"(A.hasNetclass('AC_IN') && B.hasNetclass('SEC_HV')) "
-        "|| (A.hasNetclass('SEC_HV') && B.hasNetclass('AC_IN'))\"))",
-        '(rule "AC_IN to SEC_HV: reinforced creepage"',
-        f'\t(constraint creepage (min {asec["ref_creepage_mm"]:g}mm))',
-        "\t(condition \"(A.hasNetclass('AC_IN') && B.hasNetclass('SEC_HV')) "
-        "|| (A.hasNetclass('SEC_HV') && B.hasNetclass('AC_IN'))\"))",
-        '(rule "SEC_HV to PE: reinforced clearance"',
-        f'\t(constraint clearance (min {spe["ref_clearance_mm"]:g}mm))',
-        "\t(condition \"(A.hasNetclass('SEC_HV') && B.hasNetclass('PE')) "
-        "|| (A.hasNetclass('PE') && B.hasNetclass('SEC_HV'))\"))",
-        '(rule "SEC_HV to PE: reinforced creepage"',
-        f'\t(constraint creepage (min {spe["ref_creepage_mm"]:g}mm))',
-        "\t(condition \"(A.hasNetclass('SEC_HV') && B.hasNetclass('PE')) "
-        "|| (A.hasNetclass('PE') && B.hasNetclass('SEC_HV'))\"))",
-        '',
     ]
+    for pair_key, info in src.items():
+        za, zb = pair_key.split('__', 1)
+        ins_label = 'reinforced' if info['insulation_type'] == '加强绝缘' else 'basic'
+        cond = f"(A.hasNetclass('{za}') && B.hasNetclass('{zb}')) || (A.hasNetclass('{zb}') && B.hasNetclass('{za}'))"
+        lines.extend(
+            [
+                f'(rule "{za} to {zb}: {ins_label} clearance"',
+                f'\t(constraint clearance (min {info["ref_clearance_mm"]:g}mm))',
+                f'\t(condition "{cond}"))',
+                f'(rule "{za} to {zb}: {ins_label} creepage"',
+                '\t(layer outer)',
+                f'\t(constraint creepage (min {info["ref_creepage_mm"]:g}mm))',
+                f'\t(condition "{cond}"))',
+            ]
+        )
+    lines.append('')
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text('\n'.join(lines), encoding='utf-8')

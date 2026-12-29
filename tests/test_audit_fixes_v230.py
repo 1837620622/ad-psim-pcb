@@ -118,9 +118,14 @@ class PcbSafetyGeometryTests(unittest.TestCase):
             _pcb_ir(tracks, slots=[{'x1_mm': 110, 'y1_mm': 50, 'x2_mm': 110, 'y2_mm': 100, 'width_mm': 2.0}])
         )
         self.assertIn('PCB_ISOLATION_CLEARANCE_FAIL', _codes(parallel))
-        # 真正横跨两条平行走线全长之间的水平隔槽：按电气间隙校验并通过
-        good_slot = pcb_review.review_pcb(
+        # 仅伸出走线端点 2mm 的槽可轻松绕行（绕槽路径 < 15mm），仍按爬电距离校验并报错
+        short_overhang = pcb_review.review_pcb(
             _pcb_ir(tracks, slots=[{'x1_mm': 18, 'y1_mm': 74, 'x2_mm': 202, 'y2_mm': 74, 'width_mm': 2.0}])
+        )
+        self.assertIn('PCB_ISOLATION_CLEARANCE_FAIL', _codes(short_overhang))
+        # 真正横跨两条平行走线且两端留足绕槽爬电距离的水平隔槽：按电气间隙校验并通过
+        good_slot = pcb_review.review_pcb(
+            _pcb_ir(tracks, slots=[{'x1_mm': 12, 'y1_mm': 74, 'x2_mm': 208, 'y2_mm': 74, 'width_mm': 2.0}])
         )
         self.assertNotIn('PCB_ISOLATION_CLEARANCE_FAIL', _codes(good_slot))
         self.assertTrue(

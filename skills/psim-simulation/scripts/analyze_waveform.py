@@ -280,24 +280,52 @@ def storage_term(text):
 
 
 def compute_dft_harmonics(times, values, fundamental_hz, max_harmonic=40):
-    """纯标准库时间加权 DFT，计算基波及 2..max_harmonic 次谐波幅值/RMS 与 THDi (%)。"""
-    duration = times[-1] - times[0]
-    if fundamental_hz <= 0 or duration <= 0 or len(times) < 8:
+    """纯标准库分段梯形时间加权 DFT：截断至整数基波周期，按原始采样网格直接积分并限制 Nyquist 上限，避免混叠与泄漏。"""
+    if fundamental_hz <= 0 or len(times) < 8:
         return None
-    n_samples = min(2048, len(times))
-    dt_u = duration / n_samples
-    # 重采样到等间隔网格（线性插值）
-    uni = [interpolate(times, values, times[0] + (k + 0.5) * dt_u) for k in range(n_samples)]
+    full_dur = times[-1] - times[0]
+    if full_dur <= 0:
+        return None
+    # 截断至最大整数个基波周期（不足 1 周期时返回 None，拒绝频谱泄漏）
+    period = 1.0 / fundamental_hz
+    n_cycles = int(math.floor(full_dur / period + 1e-6))
+    if n_cycles >= 1:
+        t_start = max(times[-1] - n_cycles * period, times[0])
+        t_end = min(t_start + n_cycles * period, times[-1])
+        wt, wv = clip(times, {'s': values}, t_start, t_end)
+        times_use, vals_use = wt, wv['s']
+        duration = times_use[-1] - times_use[0]
+    else:
+        times_use, vals_use = times, values
+        duration = full_dur
+    if duration <= 0 or len(times_use) < 8:
+        return None
+    # 限制谐波上限低于原始采样率 Nyquist，避免开关纹波/高频折叠混叠
+    fs_eff = (len(times_use) - 1) / duration
+    nyquist_h = max(1, int(math.floor(fs_eff / (2.0 * fundamental_hz) - 1e-9)))
+    eff_max_h = min(int(max_harmonic), nyquist_h)
+
     two_pi_f = 2.0 * math.pi * fundamental_hz
+    t0 = times_use[0]
     harmonics = []
     a1 = b1 = 0.0
     h_sq_sum = 0.0
-    for h in range(1, max_harmonic + 1):
+    # 原始采样序列直接梯形积分，杜绝强行降采样到 2048 点造成的混叠
+    n_pts = len(times_use)
+    for h in range(1, eff_max_h + 1):
         omega = two_pi_f * h
-        c_sum = math.fsum(uni[k] * math.cos(omega * ((k + 0.5) * dt_u)) for k in range(n_samples))
-        s_sum = math.fsum(uni[k] * math.sin(omega * ((k + 0.5) * dt_u)) for k in range(n_samples))
-        ah = 2.0 * c_sum / n_samples
-        bh = 2.0 * s_sum / n_samples
+        c_terms = []
+        s_terms = []
+        for k in range(n_pts - 1):
+            dt = times_use[k + 1] - times_use[k]
+            if dt <= 0:
+                continue
+            x0, x1 = times_use[k] - t0, times_use[k + 1] - t0
+            y0, y1 = vals_use[k], vals_use[k + 1]
+            c_terms.append(0.5 * dt * (y0 * math.cos(omega * x0) + y1 * math.cos(omega * x1)))
+            s_terms.append(0.5 * dt * (y0 * math.sin(omega * x0) + y1 * math.sin(omega * x1)))
+        ah = 2.0 * math.fsum(c_terms) / duration
+        bh = 2.0 * math.fsum(s_terms) / duration
         mag_pk = math.hypot(ah, bh)
         mag_rms = mag_pk / math.sqrt(2.0)
         phase_rad = math.atan2(-bh, ah)
@@ -313,27 +341,27 @@ def compute_dft_harmonics(times, values, fundamental_hz, max_harmonic=40):
         'fundamental_rms': fund_rms,
         'fundamental_phase_deg': math.degrees(math.atan2(-b1, a1)),
         'thd_pct': round(thd_pct, 3),
+        'max_harmonic_analyzed': eff_max_h,
+        'cycles_analyzed': n_cycles,
         'harmonics': harmonics,
     }
 
 
-def detect_zvs(times, gate_vals, vds_vals, id_vals=None, threshold=0.5, vds_zvs_ratio=0.15):
-    """判定逐开关开通瞬间的 ZVS 软开关状态（检查 gate 上升沿前/时刻 Vds 是否已接近零）。"""
+def detect_zvs(times, gate_vals, vds_vals, id_vals=None, threshold=0.5, vds_zvs_ratio=0.05):
+    """判定逐开关开通前（死区末期 idx-1，沟道未开启）的 ZVS 软开关状态，避免跨步线性插值误判硬开关。"""
     edges = []
     vds_pk = max((abs(v) for v in vds_vals), default=0.0)
-    vds_lim = max(10.0, vds_pk * vds_zvs_ratio)
+    vds_lim = min(max(2.0, vds_pk * vds_zvs_ratio), 30.0)
     for idx in range(1, len(times)):
         if gate_vals[idx - 1] < threshold <= gate_vals[idx]:
-            t_edge = times[idx - 1] + (threshold - gate_vals[idx - 1]) * (times[idx] - times[idx - 1]) / (
-                gate_vals[idx] - gate_vals[idx - 1]
-            )
-            v_at_on = interpolate(times, vds_vals, t_edge)
-            i_at_on = interpolate(times, id_vals, t_edge) if id_vals is not None else None
-            edges.append({'time': t_edge, 'vds_on': abs(v_at_on), 'id_on': i_at_on, 'zvs': abs(v_at_on) <= vds_lim})
+            # ZVS 判据必须看门极开通前一步的 Vds（避免把单步硬开关跌落插值误判为 ZVS）
+            v_pre = abs(vds_vals[idx - 1])
+            i_pre = id_vals[idx - 1] if id_vals is not None else None
+            edges.append({'time': times[idx - 1], 'vds_on': v_pre, 'id_on': i_pre, 'zvs': v_pre <= vds_lim})
     if not edges:
         return {'status': 'no_turn_on_edges', 'edge_count': 0, 'zvs_achieved': False}
     zvs_hits = sum(1 for e in edges if e['zvs'])
-    return {
+    out = {
         'status': 'measured',
         'edge_count': len(edges),
         'zvs_ratio_pct': round(zvs_hits / len(edges) * 100.0, 1),
@@ -341,6 +369,9 @@ def detect_zvs(times, gate_vals, vds_vals, id_vals=None, threshold=0.5, vds_zvs_
         'vds_threshold_v': round(vds_lim, 2),
         'avg_vds_on_v': round(sum(e['vds_on'] for e in edges) / len(edges), 2),
     }
+    if id_vals is not None:
+        out['avg_id_pre_a'] = round(sum(e['id_on'] for e in edges) / len(edges), 3)
+    return out
 
 
 def _export_waveform_xlsx(result, xlsx_path):
@@ -375,7 +406,7 @@ def _export_waveform_xlsx(result, xlsx_path):
             [h['order'], round(h['rms'], 4), round(h['peak'], 4), round(h['phase_deg'], 2)] for h in result['harmonics']
         ]
         sheets.append(
-            {'title': '谐波分析(2-40次)', 'headers': ['谐波次数', 'RMS', '峰值', '相位(deg)'], 'rows': h_rows}
+            {'title': '谐波分析(1-40次)', 'headers': ['谐波次数', 'RMS', '峰值', '相位(deg)'], 'rows': h_rows}
         )
     if result.get('zvs'):
         z_rows = [
@@ -495,8 +526,8 @@ def main():
                 first_sig = args.signal[0]
                 if first_sig in result['signals'] and abs(result['signals'][first_sig]['mean']) > 1e-6:
                     vst = result['signals'][first_sig]
-                    result['vout_ripple_vpp'] = round(vst['peak_to_peak'], 4)
-                    result['vout_ripple_pct'] = round(abs(vst['peak_to_peak'] / vst['mean']) * 100.0, 3)
+                    result['primary_signal_pp'] = round(vst['peak_to_peak'], 4)
+                    result['primary_signal_pct'] = round(abs(vst['peak_to_peak'] / vst['mean']) * 100.0, 3)
         # 扩展指标：输出纹波、THDi / DPF、逐开关 ZVS
         if args.vout and args.vout in result.get('signals', {}):
             vst = result['signals'][args.vout]
@@ -509,11 +540,15 @@ def main():
             if dft_i:
                 result['thdi_percent'] = dft_i['thd_pct']
                 result['harmonics'] = dft_i['harmonics']
-                if args.vin and args.vin in w_d:
+                if args.vin and args.vin in w_d and dft_i['fundamental_rms'] > 1e-12:
                     dft_v = compute_dft_harmonics(w_t, w_d[args.vin], args.fundamental_hz)
-                    if dft_v:
+                    if dft_v and dft_v['fundamental_rms'] > 1e-12:
                         phi = math.radians(dft_v['fundamental_phase_deg'] - dft_i['fundamental_phase_deg'])
                         result['input_displacement_pf'] = round(math.cos(phi), 4)
+                    else:
+                        result['input_displacement_pf'] = None
+                elif args.vin:
+                    result['input_displacement_pf'] = None
         if sw_specs:
             w_t, w_d = clip(times, data, result['window_s'][0], result['window_s'][1])
             result['zvs'] = {}

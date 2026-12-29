@@ -62,14 +62,26 @@ Agent: ${Object.keys(AGENTS).join(', ')}；默认 ${DEFAULT_AGENTS.join(' + ')}�
 function parse(argv) {
   const options = { agents: [], all: false, project: null, link: false, home: os.homedir(), json: false, pillow: true };
   const rest = [];
+  const needValue = (flag, idx) => {
+    if (idx + 1 >= argv.length || argv[idx + 1].startsWith('-')) {
+      throw new Error(`选项 ${flag} 缺少参数值`);
+    }
+    return argv[idx + 1];
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i];
-    if (value === '--agent') options.agents.push(argv[(i += 1)]);
-    else if (value === '--all') options.all = true;
-    else if (value === '--project') options.project = path.resolve(argv[(i += 1)]);
-    else if (value === '--link') options.link = true;
-    else if (value === '--home') options.home = path.resolve(argv[(i += 1)]);
-    else if (value === '--json') options.json = true;
+    if (value === '--agent') {
+      options.agents.push(needValue('--agent', i));
+      i += 1;
+    } else if (value === '--all') options.all = true;
+    else if (value === '--project') {
+      options.project = path.resolve(needValue('--project', i));
+      i += 1;
+    } else if (value === '--link') options.link = true;
+    else if (value === '--home') {
+      options.home = path.resolve(needValue('--home', i));
+      i += 1;
+    } else if (value === '--json') options.json = true;
     else if (value === '--no-pillow') options.pillow = false;
     else rest.push(value);
   }
@@ -92,7 +104,16 @@ function targets(options) {
 
 function isOurs(target, source) {
   const stat = fs.lstatSync(target);
-  if (stat.isSymbolicLink()) return fs.realpathSync(target) === fs.realpathSync(source);
+  if (stat.isSymbolicLink()) {
+    try {
+      return fs.realpathSync(target) === fs.realpathSync(source);
+    } catch {
+      const linkRaw = fs.readlinkSync(target).replace(/^\\\\\?\\/, '');
+      const resolvedLink = path.resolve(path.dirname(target), linkRaw);
+      const resolvedSrc = fs.existsSync(source) ? fs.realpathSync(source) : path.resolve(source);
+      return resolvedLink.toLowerCase() === resolvedSrc.toLowerCase();
+    }
+  }
   return fs.existsSync(path.join(target, MARKER))
     || LEGACY_MARKERS.some((marker) => fs.existsSync(path.join(target, marker)));
 }
@@ -113,7 +134,9 @@ function remove(target) {
 
 function excluded(relative) {
   const parts = relative.split(path.sep);
-  return parts.includes('__pycache__') || relative.endsWith('.pyc') || parts.at(-1) === MARKER
+  const name = parts.at(-1);
+  return parts.includes('__pycache__') || relative.endsWith('.pyc') || name === MARKER
+    || LEGACY_MARKERS.includes(name)
     || (parts[0] === 'references' && ['images', 'professional'].includes(parts[1]));
 }
 
@@ -182,7 +205,8 @@ function applySkills(action, options) {
 }
 
 function runSkills(action, options) {
-  const { passed, entries } = applySkills(action, options);
+  const effective = action === 'check' || action === 'uninstall' ? setupAgents(options) : options;
+  const { passed, entries } = applySkills(action, effective);
   console.log(JSON.stringify({ passed, entries, next: '重新打开 Agent 会话，或按宿主说明刷新技能列表' }, null, 2));
   return passed ? 0 : 1;
 }
@@ -262,6 +286,9 @@ function runNative(kind, rawArgs) {
 }
 
 function mcp(rest) {
+  const allowed = new Set(['--ad-only', '--pcb-only', '--psim-only']);
+  const unknown = rest.filter((item) => !allowed.has(item));
+  if (unknown.length) throw new Error(`mcp 存在未知参数：${unknown.join(', ')}`);
   const [command, prefix] = requirePython();
   const ad = path.join(ROOT, 'skills', 'ad-schematic', 'scripts');
   const pcb = path.join(ROOT, 'skills', 'ad-pcb', 'scripts');
@@ -271,7 +298,11 @@ function mcp(rest) {
   else if (rest.includes('--pcb-only')) args = [path.join(pcb, 'mcp_server.py')];
   else if (rest.includes('--ad-only')) args = [path.join(ad, 'mcp_server.py')];
   else args = [path.join(ad, 'mcp_server.py'), '--with', pcb, '--with', psim];
-  const child = spawn(command, [...prefix, ...args], { stdio: 'inherit' });
+  const child = spawn(command, [...prefix, ...args], { stdio: 'inherit', env: PYTHON_ENV });
+  child.on('error', (error) => {
+    console.error(JSON.stringify({ error: error.message }));
+    process.exit(1);
+  });
   child.on('exit', (code) => process.exit(code ?? 0));
 }
 
@@ -351,7 +382,11 @@ function setup(options) {
   const say = (line = '') => {
     if (!options.json) console.log(line);
   };
-  const home = (file) => (file.startsWith(options.home) ? `~${file.slice(options.home.length)}` : file);
+  const home = (file) => (
+    file === options.home || file.startsWith(options.home + path.sep)
+      ? `~${file.slice(options.home.length)}`
+      : file
+  );
   const report = { passed: false };
 
   say('AD-PSIM-PCB 安装');
@@ -457,6 +492,9 @@ function main() {
       return 0;
     }
     const { options, rest } = parse(argv);
+    if (command !== 'mcp' && rest.length) {
+      throw new Error(`命令 ${command} 存在未知参数：${rest.join(', ')}`);
+    }
     if (command === 'setup') return setup(options);
     if (command === 'install' || command === 'uninstall' || command === 'check') return runSkills(command, options);
     if (command === 'mcp') return mcp(rest);

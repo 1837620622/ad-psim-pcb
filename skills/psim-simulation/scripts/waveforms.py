@@ -20,7 +20,7 @@ import zipfile
 MAX_ROWS = 1_048_576  # Excel 每张表的行数上限（含表头）
 MAX_COLUMNS = 16_384  # Excel 每张表的列数上限
 MAX_TEXT = 32_767  # Excel 单元格的字符数上限
-NUMBER = re.compile(r'[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?')
+NUMBER = re.compile(r'[+-]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][+-]?\d+)?')
 CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]')  # XML 里不能出现的字符
 MAX_PANELS = 12
 WIDTH, PANEL, GAP, LEFT, RIGHT, TOP, BOTTOM = 1600, 200, 44, 110, 36, 16, 78
@@ -45,7 +45,7 @@ PREFIXES = ((1e9, 'G'), (1e6, 'M'), (1e3, 'k'), (1, ''), (1e-3, 'm'), (1e-6, 'µ
 # ---------------------------------------------------------------- 读取 ----
 def _number(text):
     try:
-        value = float(text)
+        value = float(str(text).strip().replace('D', 'E').replace('d', 'e'))
     except ValueError:
         return None
     return value if math.isfinite(value) else None
@@ -64,9 +64,19 @@ def _encoding(path):
     raise ValueError('CSV 编码无法识别（支持 UTF-8 和 GB18030）')
 
 
+def _csv_dialect(path, encoding='utf-8-sig'):
+    with open(path, encoding=encoding) as probe:
+        sample = probe.read(8192)
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=',;\t')
+    except csv.Error:
+        return csv.excel
+
+
 def _columns(path, signals, encoding='utf-8-sig'):
+    dialect = _csv_dialect(path, encoding)
     with open(path, newline='', encoding=encoding) as stream:
-        header = [name.strip() for name in next(csv.reader(stream), [])]
+        header = [name.strip() for name in next(csv.reader(stream, dialect), [])]
     if len(set(header)) != len(header):
         raise ValueError('CSV 列名重复')
     time = next((i for i, name in enumerate(header) if name.casefold() == 'time'), None)
@@ -87,8 +97,9 @@ def _columns(path, signals, encoding='utf-8-sig'):
 def _rows(path, time, chosen, start, end, encoding='utf-8-sig'):
     """逐行给出 (时间, 各信号值)；跳过时间窗外的行。整个文件的时间都须是有限数值且不递减。"""
     previous = None
+    dialect = _csv_dialect(path, encoding)
     with open(path, newline='', encoding=encoding) as stream:
-        reader = csv.reader(stream)
+        reader = csv.reader(stream, dialect)
         next(reader, None)
         for line, row in enumerate(reader, 2):
             if not row or all(not cell.strip() for cell in row):
@@ -180,8 +191,9 @@ def _as_cell(text, line):
 
 def _csv_cells(path, encoding):
     """CSV 原样逐行给出单元格列表：第 1 行是表头；空行是空列表，在表里也占一行。"""
+    dialect = _csv_dialect(path, encoding)
     with open(path, newline='', encoding=encoding) as stream:
-        for line, row in enumerate(csv.reader(stream), 1):
+        for line, row in enumerate(csv.reader(stream, dialect), 1):
             if len(row) > MAX_COLUMNS:
                 raise ValueError(f'CSV 第 {line} 行超过 Excel 的 {MAX_COLUMNS} 列上限')
             cells = [_as_cell(text, line) for text in row]
@@ -205,7 +217,7 @@ def _titles(stem):
         base += '_'
     for number in itertools.count(1):
         suffix = '' if number == 1 else f' ({number})'
-        yield base[: 31 - len(suffix)] + suffix
+        yield (base[: 31 - len(suffix)].strip("'") or 'Sheet1') + suffix
 
 
 class Workbook:
@@ -393,9 +405,13 @@ def _prefix(largest):
 
 def _labels(ticks, step, suffix=True):
     """同一坐标轴用同一个 SI 词头；小数位刚好表示出刻度间距（2.5 要 1 位）。返回 (文字列表, 词头)。"""
-    factor, prefix = _prefix(max(abs(t) for t in ticks) or step)
+    largest = max(abs(t) for t in ticks) or step
+    factor, prefix = _prefix(largest)
     scaled = step / factor
-    digits = next(d for d in range(13) if abs(round(scaled, d) - scaled) <= scaled * 1e-6)
+    if scaled < 1e-12:
+        texts = ['0' if t == 0 else f'{t:.2e}' for t in ticks]
+        return texts, ''
+    digits = next((d for d in range(13) if abs(round(scaled, d) - scaled) <= scaled * 1e-6), 6)
     texts = ['0' if t == 0 else f'{t / factor:.{digits}f}{prefix if suffix else ""}' for t in ticks]
     return texts, prefix
 

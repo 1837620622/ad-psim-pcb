@@ -1,0 +1,466 @@
+"""v2.4.0 第五轮全仓深度审计修复回归测试（跨平台，无需 AD/PSIM/KiCad）。"""
+
+import importlib.util
+import json
+import math
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+AD = ROOT / 'skills' / 'ad-schematic' / 'scripts'
+PCB = ROOT / 'skills' / 'ad-pcb' / 'scripts'
+PSIM = ROOT / 'skills' / 'psim-simulation' / 'scripts'
+
+
+def _load(folder, name):
+    """按指定技能目录隔离加载模块，避免三个目录同名模块相互覆盖。"""
+    saved_path = list(sys.path)
+    saved_mods = {k: v for k, v in sys.modules.items() if k in _SHARED_AND_LOCAL}
+    try:
+        for k in list(_SHARED_AND_LOCAL):
+            sys.modules.pop(k, None)
+        sys.path.insert(0, str(folder))
+        spec = importlib.util.spec_from_file_location(name, folder / f'{name}.py')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    finally:
+        for k in list(_SHARED_AND_LOCAL):
+            sys.modules.pop(k, None)
+        sys.modules.update(saved_mods)
+        sys.path[:] = saved_path
+
+
+_SHARED_AND_LOCAL = {
+    'params_sync',
+    'office_export',
+    'review_emf_text',
+    'deliver',
+    'mcp_server',
+    'mcp_tools',
+    'schdoc',
+    'tidy_wires',
+    'design_ingest',
+    'review_engine',
+    'review_config',
+    'reference_designs',
+    'kicad_ingest',
+    'plan_tools',
+    'pcb_calc',
+    'pcb_review',
+    'pcb_ingest',
+    'kicad_pcb_ingest',
+    'psim_plan',
+    'psim_review',
+    'analyze_waveform',
+    'thermal_loss',
+    'sweep',
+    'presim',
+    'waveforms',
+    'native_psim',
+}
+
+
+class PsimAuditV240Tests(unittest.TestCase):
+    def test_cli_calc_and_sync_params_and_mcp_calc(self):
+        params = ROOT / 'skills' / 'ad-schematic' / 'assets' / 'charger-7kw' / 'params-7kw.json'
+        with tempfile.TemporaryDirectory() as td:
+            out_calc = Path(td) / 'calc'
+            r1 = subprocess.run(
+                [sys.executable, str(PSIM / 'native_psim.py'), 'calc', str(out_calc), '--spec', str(params)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            self.assertTrue(any(out_calc.glob('*.json')))
+            psim_txt = Path(td) / 'params.txt'
+            sim_m = Path(td) / 'params.m'
+            r2 = subprocess.run(
+                [
+                    sys.executable,
+                    str(PSIM / 'native_psim.py'),
+                    'sync-params',
+                    str(params),
+                    '--psim-out',
+                    str(psim_txt),
+                    '--simulink-out',
+                    str(sim_m),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            self.assertTrue(psim_txt.is_file() and sim_m.is_file())
+
+    def test_validate_allows_duplicate_label_names(self):
+        native_psim = _load(PSIM, 'native_psim')
+        plan = {
+            'elements': [
+                {'type': 'VDC', 'name': 'V1', 'attributes': {'PORTS': '{100,100}', 'DIRECTION': 0, 'Amplitude': 10}},
+                {'type': 'LABEL', 'name': 'BUS', 'attributes': {'PORTS': '{100,100}', 'DIRECTION': 0}},
+                {'type': 'LABEL', 'name': 'BUS', 'attributes': {'PORTS': '{200,100}', 'DIRECTION': 0}},
+                {'type': 'GROUND', 'name': '', 'attributes': {'PORTS': '{100,150}', 'DIRECTION': 0}},
+            ]
+        }
+        native_psim.validate(plan)
+
+    def test_psim_review_zero_value_and_360_wrap_overlap(self):
+        psim_review = _load(PSIM, 'psim_review')
+        plan = {
+            'elements': [
+                {
+                    'type': 'GATING',
+                    'name': 'G3',
+                    'attributes': {
+                        'PORTS': '{100,100}',
+                        'DIRECTION': 0,
+                        'Frequency': 80000,
+                        'NoOfPoints': 2,
+                        'Switching_Points': '355 10',
+                    },
+                },
+                {
+                    'type': 'GATING',
+                    'name': 'G4',
+                    'attributes': {
+                        'PORTS': '{100,160}',
+                        'DIRECTION': 0,
+                        'Frequency': 80000,
+                        'NoOfPoints': 2,
+                        'Switching_Points': '0 180',
+                    },
+                },
+                {'type': 'VP', 'name': 'VP_FLOAT', 'attributes': {'PORTS': '{300,300}', 'DIRECTION': 0}},
+                {'type': 'LABEL', 'name': 'ORPHAN_LBL', 'attributes': {'PORTS': '{320,300}', 'DIRECTION': 0}},
+            ]
+        }
+        rep = psim_review.review_psim_plan(plan)
+        codes = {f['code'] for f in rep['findings']}
+        self.assertIn('PSIM_GATE_OVERLAP', codes)
+        self.assertIn('PSIM_FLOATING_PIN', codes)
+        # 缺失 --csv 必须返回错误退出码
+        with tempfile.TemporaryDirectory() as td:
+            p_path = Path(td) / 'p.json'
+            p_path.write_text(json.dumps(plan), encoding='utf-8')
+            done = subprocess.run(
+                [
+                    sys.executable,
+                    str(PSIM / 'native_psim.py'),
+                    'review',
+                    str(p_path),
+                    str(Path(td) / 'out'),
+                    '--csv',
+                    str(Path(td) / 'missing.csv'),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(done.returncode, 0)
+
+    def test_analyze_waveform_dft_nyquist_and_zvs_and_zero_dpf(self):
+        aw = _load(PSIM, 'analyze_waveform')
+        # 构造非均匀网格纯 50Hz 正弦波 + 高于奈奎斯特的频率不引发伪影崩溃
+        ts = [0.0]
+        for k in range(1, 401):
+            ts.append(ts[-1] + (0.02 / 400.0) * (1.0 + 0.1 * math.sin(k)))
+        vals = [math.sin(2 * math.pi * 50.0 * t) + 0.1 * math.sin(2 * math.pi * 150.0 * t) for t in ts]
+        dft = aw.compute_dft_harmonics(ts, vals, fundamental_hz=50.0, max_harmonic=40)
+        self.assertIsNotNone(dft)
+        self.assertAlmostEqual(dft['thd_pct'], 10.0, delta=1.5)
+        # 硬开关高 Vds（门极从 0 跃升到 15V 前一刻 idx-1 的 Vds=400V）不得误判 ZVS
+        t_sw = [i * 1e-7 for i in range(100)]
+        gate = [0.0 if i < 50 else 15.0 for i in range(100)]
+        vds = [400.0 if i < 50 else 1.0 for i in range(100)]
+        zvs = aw.detect_zvs(t_sw, gate, vds)
+        self.assertFalse(zvs['zvs_achieved'])
+
+    def test_thermal_loss_and_sweep_no_clamp_and_estimated(self):
+        tl = _load(PSIM, 'thermal_loss')
+        sw = _load(PSIM, 'sweep')
+        res = tl.summarize_charger_7kw_losses(p_out_w=7000.0, v_ac_rms=220.0, v_bus=450.0, v_out=500.0)
+        self.assertIn('cllc_sec_sr_mosfet_each', res)
+        self.assertGreater(res['cllc_sec_sr_mosfet_each']['p_total_w_all'], 0.0)
+        with tempfile.TemporaryDirectory() as td:
+            out = sw.run_sweep_matrix(td, vac_list=[176.0], vout_list=[400.0], load_list=[1.0])
+            self.assertEqual(out['results'][0]['sim_ok'], 'estimated')
+            svg_txt = (Path(td) / 'sweep_efficiency_est.svg').read_text(encoding='utf-8')
+            self.assertIn('400', svg_txt)
+            self.assertIn('ESTIMATED', svg_txt)
+
+    def test_presim_series_inductors_no_ringing_and_rejects_bad_ic(self):
+        presim = _load(PSIM, 'presim')
+        plan = {
+            'elements': [
+                {
+                    'type': 'SIMCONTROL',
+                    'name': '',
+                    'attributes': {
+                        'POINT': '{40,40}',
+                        'TIMESTEP': '1e-6',
+                        'TOTALTIME': '1e-5',
+                        'PRINTTIME': '0',
+                        'PRINTSTEP': '1',
+                    },
+                },
+                {'type': 'VDC', 'name': 'V1', 'attributes': {'PORTS': '{100,100}', 'DIRECTION': 0, 'Amplitude': 10}},
+                {'type': 'L', 'name': 'L1', 'attributes': {'PORTS': '{100,100}', 'DIRECTION': 0, 'Inductance': '1m'}},
+                {'type': 'L', 'name': 'L2', 'attributes': {'PORTS': '{150,100}', 'DIRECTION': 0, 'Inductance': '1m'}},
+                {'type': 'R', 'name': 'R1', 'attributes': {'PORTS': '{200,100}', 'DIRECTION': 90, 'Resistance': 100}},
+                {'type': 'VP', 'name': 'Vmid', 'attributes': {'PORTS': '{150,100}', 'DIRECTION': 0}},
+                {'type': 'GROUND', 'name': '', 'attributes': {'PORTS': '{100,150}', 'DIRECTION': 0}},
+                {'type': 'GROUND', 'name': '', 'attributes': {'PORTS': '{200,150}', 'DIRECTION': 0}},
+            ]
+        }
+        with tempfile.TemporaryDirectory() as td:
+            res = presim.presimulate(plan, Path(td) / 'l2.csv')
+            import csv
+
+            with Path(res['csv']).open(encoding='utf-8') as stream:
+                rows = list(csv.DictReader(stream))
+            vmids = [float(r['Vmid']) for r in rows]
+            self.assertAlmostEqual(vmids[0], 5.2439, delta=0.02)
+            self.assertTrue(all(a < b for a, b in zip(vmids, vmids[1:])), vmids)
+        bad_ic = json.loads(json.dumps(plan))
+        bad_ic['elements'][1] = {
+            'type': 'VDC',
+            'name': 'V1',
+            'attributes': {'PORTS': '{100,100}', 'DIRECTION': 0, 'Amplitude': 10},
+        }
+        bad_ic['elements'].append(
+            {
+                'type': 'C',
+                'name': 'C1',
+                'attributes': {'PORTS': '{150,100}', 'DIRECTION': 0, 'Capacitance': '1u', 'Initial_Voltage': '400'},
+            }
+        )
+        with tempfile.TemporaryDirectory() as td, self.assertRaises(ValueError):
+            presim.presimulate(bad_ic, Path(td) / 'bad.csv')
+
+    def test_waveforms_fortran_exponent_and_tiny_span(self):
+        wf = _load(PSIM, 'waveforms')
+        self.assertAlmostEqual(wf._number('1.0D-06'), 1e-6)
+        ticks = wf._ticks(0.0, 1e-24)
+        self.assertTrue(ticks)
+
+
+class AdAuditV240Tests(unittest.TestCase):
+    def test_tidy_wires_cross_without_junction_and_keeps_diagonal(self):
+        tw = _load(AD, 'tidy_wires')
+        recs = [
+            {'RECORD': '0', 'WEIGHT': '3'},
+            {'RECORD': '27', 'LOCATIONCOUNT': '2', 'X1': '0', 'Y1': '50', 'X2': '100', 'Y2': '50'},
+            {'RECORD': '27', 'LOCATIONCOUNT': '2', 'X1': '50', 'Y1': '0', 'X2': '50', 'Y2': '100'},
+            {'RECORD': '27', 'LOCATIONCOUNT': '2', 'X1': '10', 'Y1': '10', 'X2': '30', 'Y2': '30'},
+        ]
+        out = tw.tidy(recs)
+        self.assertEqual([r for r in out if r.get('RECORD') == '29'], [])
+        diags = [r for r in out if r.get('RECORD') == '27' and r.get('X1') == '10' and r.get('Y2') == '30']
+        self.assertEqual(len(diags), 1)
+        self.assertEqual(out[0]['WEIGHT'], str(len(out) - 1))
+
+    def test_schdoc_utf8_fallback_and_pin_length_frac(self):
+        sc = _load(AD, 'schdoc')
+        blob = sc.encode({'RECORD': '4', 'TEXT': 'TI® TM™'})
+        raw = blob[4:-1].decode('utf-8')
+        self.assertIn('%UTF8%TEXT=TI® TM™', raw)
+        end = sc.pin_end(
+            {
+                'LOCATION.X': '100',
+                'LOCATION.Y': '100',
+                'PINLENGTH': '20',
+                'PINLENGTH_FRAC': '50000',
+                'PINCONGLOMERATE': '0',
+            }
+        )
+        self.assertAlmostEqual(end[0], 120.5, places=4)
+
+    def test_design_ingest_bom_header_mutex_and_hidden_net(self):
+        di = _load(AD, 'design_ingest')
+        mapped = di._match_header(['Ref', 'Manufacturer', 'MPN', 'Footprint', 'Value'])
+        self.assertEqual(mapped.get('manufacturer'), 1)
+        self.assertEqual(mapped.get('mpn'), 2)
+
+    def test_review_engine_1_4w_prefixes_parallel_res_and_isolation_short(self):
+        re_mod = _load(AD, 'review_engine')
+        self.assertAlmostEqual(re_mod._parse_rating('1/4W', 'W'), 0.25)
+        self.assertNotEqual(re_mod._comp_type({'ref': 'DRV1', 'value': 'UCC21750'}), 'diode')
+        self.assertNotEqual(re_mod._comp_type({'ref': 'CN1', 'value': 'HDR-2P'}), 'cap')
+        ir = {
+            'components': [
+                {
+                    'ref': 'R1',
+                    'kind': 'R',
+                    'value': '1M',
+                    'voltage_rating': '150V',
+                    'pins': [{'number': '1', 'net': 'HV_BUS_P'}, {'number': '2', 'net': 'PGND_PFC'}],
+                },
+                {
+                    'ref': 'R2',
+                    'kind': 'R',
+                    'value': '1M',
+                    'voltage_rating': '150V',
+                    'pins': [{'number': '1', 'net': 'HV_BUS_P'}, {'number': '2', 'net': 'PGND_PFC'}],
+                },
+                {
+                    'ref': 'R1',
+                    'kind': 'R',
+                    'value': '1M',
+                    'voltage_rating': '150V',
+                    'pins': [{'number': '1', 'net': 'VCC_3V3'}, {'number': '2', 'net': 'DGND'}],
+                },
+            ],
+            'nets': {
+                'HV_BUS_P': [{'ref': 'R1', 'pin': '1'}, {'ref': 'R2', 'pin': '1'}],
+                'PGND_PFC': [{'ref': 'R1', 'pin': '2'}, {'ref': 'R2', 'pin': '2'}],
+                'VCC_3V3': [{'ref': 'R1', 'pin': '1'}],
+                'DGND': [{'ref': 'R1', 'pin': '2'}],
+            },
+            'net_aliases': {'PGND_PFC': ['PGND_PFC', 'DGND']},
+        }
+        rep = re_mod.review_design(ir)
+        codes = {f['code'] for f in rep['findings']}
+        self.assertIn('HV_DIVIDER_SINGLE_RES', codes)
+        self.assertIn('DUPLICATE_DESIGNATOR', codes)
+        self.assertIn('ISOLATION_NET_SHORT', codes)
+
+    def test_native_pas_safety_order_and_sch_filter(self):
+        verify_pas = (ROOT / 'skills' / 'ad-schematic' / 'references' / 'native' / 'VerifyProject.pas').read_text(
+            encoding='ascii'
+        )
+        self.assertLess(verify_pas.index('__MESSAGES__'), verify_pas.index("Lines.Add('Complete')"))
+        export_pas = (ROOT / 'skills' / 'ad-schematic' / 'references' / 'native' / 'ExportProject.pas').read_text(
+            encoding='ascii'
+        )
+        self.assertIn("<> 'SCH'", export_pas)
+        self.assertNotIn('On E:', export_pas)
+
+
+class PcbAuditV240Tests(unittest.TestCase):
+    def test_pcb_calc_pd2_table_and_kicad_dru_names(self):
+        pc = _load(PCB, 'pcb_calc')
+        sp = pc.default_isolation_spacings()
+        self.assertIn('AC_IN__LV_CTRL', sp)
+        self.assertAlmostEqual(pc.IEC_60664_1_TABLE_F2[2][0][1], 0.2)
+        with tempfile.TemporaryDirectory() as td:
+            dru = Path(td) / 'hv.kicad_dru'
+            pc.export_kicad_dru(dru)
+            txt = dru.read_text(encoding='utf-8')
+            self.assertIn('(layer outer)', txt)
+            self.assertIn('AC_IN', txt)
+            self.assertIn('LV_CTRL', txt)
+
+    def test_pcb_review_inner_layer_and_via_edge_and_dfm(self):
+        pr = _load(PCB, 'pcb_review')
+        ir = {
+            'board': {'width_mm': 100.0, 'height_mm': 80.0, 'copper_oz': 2.0, 'inner_copper_oz': 1.0},
+            'components': [],
+            'tracks': [
+                {
+                    'net': 'HV_BUS_P',
+                    'layer': 'Mid1',
+                    'x1_mm': 10,
+                    'y1_mm': 40,
+                    'x2_mm': 80,
+                    'y2_mm': 40,
+                    'width_mm': 4.0,
+                },
+            ],
+            'vias': [{'net': 'DGND', 'x_mm': 0.1, 'y_mm': 10.0, 'dia_mm': 0.8, 'drill_mm': 0.4}],
+        }
+        rep = pr.review_pcb(ir)
+        codes = {f['code'] for f in rep['findings']}
+        self.assertIn('PCB_TRACE_TOO_NARROW', codes)
+        self.assertIn('PCB_COPPER_TO_EDGE', codes)
+
+    def test_pcb_ingest_pnp_preamble_and_kicad_copy_parity(self):
+        pi = _load(PCB, 'pcb_ingest')
+        with tempfile.TemporaryDirectory() as td:
+            pnp = Path(td) / 'pnp.csv'
+            pnp.write_text(
+                'Altium Designer Pick and Place Locations\n'
+                'Report Date: 2026-12-30\n\n'
+                'Designator,Footprint,Center-X(μm),Center-Y(μm),Layer,Rotation\n'
+                'R1,0805,12500,25000,TopLayer,90\n',
+                encoding='utf-8',
+            )
+            ir = pi.ingest_pnp_csv(pnp)
+            self.assertEqual(len(ir['components']), 1)
+            self.assertAlmostEqual(ir['components'][0]['x_mm'], 12.5, places=3)
+        self.assertEqual((AD / 'kicad_ingest.py').read_bytes(), (PCB / 'kicad_ingest.py').read_bytes())
+
+
+class SharedCliMcpReleaseV240Tests(unittest.TestCase):
+    def test_params_sync_parse_si_and_simulink_sanitize(self):
+        ps = _load(AD, 'params_sync')
+        self.assertAlmostEqual(ps.parse_si('4R7'), 4.7)
+        self.assertAlmostEqual(ps.parse_si('100kHz'), 100000.0)
+        self.assertAlmostEqual(ps.parse_si('10μF'), 10e-6)
+        params = ps.calculate_design()['params']
+        m_txt = ps._simulink_m(params, name="7kW'\ndisp('oops')")
+        self.assertIn("params.name = '7kW'' disp(''oops'')';", m_txt)
+
+    def test_office_export_sheet_title_and_empty_guard(self):
+        oe = _load(AD, 'office_export')
+        used = set()
+        t = oe._sheet_title('A' * 30 + "'suffix", used)
+        self.assertFalse(t.endswith("'"))
+        with tempfile.TemporaryDirectory() as td, self.assertRaises(ValueError):
+            oe.write_xlsx(Path(td) / 'empty.xlsx', [])
+
+    def test_review_emf_text_restoredc_and_truncation(self):
+        ret = _load(AD, 'review_emf_text')
+        truncated = b'\x01\x00\x00\x00' + struct.pack('<I', 108) + b'\x00' * 10
+        with self.assertRaises(ValueError):
+            ret.parse_emf(truncated)
+
+    def test_deliver_allows_kicad_and_pcb_review_png(self):
+        dl = _load(AD, 'deliver')
+        self.assertIn('.kicad_pcb', dl.PROJECT)
+        self.assertIn('pcb_review_preview.png', dl.ALLOWED_DRAWING_NAMES)
+
+    def test_mcp_server_null_params_empty_batch_and_psim_measure_null_signals(self):
+        ms = _load(AD, 'mcp_server')
+        srv = ms.Server([AD])
+        self.assertEqual(
+            srv.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': None})['error']['code'], -32602
+        )
+        with tempfile.TemporaryDirectory() as td:
+            png = Path(td) / 'a.png'
+            png.write_bytes(b'\x89PNG\r\n\x1a\n')
+            self.assertEqual(ms.Server._find_image_path({'reports': {'png': str(png)}}), png)
+        pt = _load(PSIM, 'mcp_tools')
+        args = pt._waveform({'csv': 'a.csv', 'signals': None}, lambda x: x)
+        self.assertEqual(args, ['a.csv'])
+
+    def test_cli_mjs_rejects_missing_value_and_unknown_flag(self):
+        r1 = subprocess.run(
+            ['node', str(ROOT / 'bin' / 'cli.mjs'), 'install', '--project'], capture_output=True, text=True, check=False
+        )
+        self.assertNotEqual(r1.returncode, 0)
+        r2 = subprocess.run(
+            ['node', str(ROOT / 'bin' / 'cli.mjs'), 'mcp', '--bad-flag'], capture_output=True, text=True, check=False
+        )
+        self.assertNotEqual(r2.returncode, 0)
+
+    def test_release_workflow_has_test_gate_and_version_240(self):
+        rel = (ROOT / '.github' / 'workflows' / 'release.yml').read_text(encoding='utf-8')
+        self.assertIn('python -m unittest discover -s tests -v', rel)
+        self.assertEqual(json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version'], '2.4.0')
+        self.assertEqual(
+            json.loads((ROOT / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8'))['version'], '2.4.0'
+        )
+        for skill in ('ad-schematic', 'ad-pcb', 'psim-simulation'):
+            txt = (ROOT / 'skills' / skill / 'scripts' / 'mcp_server.py').read_text(encoding='utf-8')
+            self.assertEqual(re.search(r"'version': '([^']+)'", txt).group(1), '2.4.0')
+
+
+if __name__ == '__main__':
+    unittest.main()

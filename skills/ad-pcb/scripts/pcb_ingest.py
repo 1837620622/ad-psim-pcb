@@ -33,6 +33,20 @@ def ingest_pcb_plan(path):
     }
 
 
+def _norm_pcb_layer(raw):
+    s = str(raw or '').strip()
+    low = s.lower()
+    if low in ('b', 'bot', 'bottom', 'b.cu', 'bottomlayer', 'bottom layer', '底层'):
+        return 'Bottom'
+    if low in ('t', 'top', 'f.cu', 'toplayer', 'top layer', '顶层') or not low:
+        return 'Top'
+    if 'bottom' in low or low.startswith('b.'):
+        return 'Bottom'
+    if 'top' in low or low.startswith('f.'):
+        return 'Top'
+    return s
+
+
 def ingest_pcb_dump(path):
     """解析 ExportPcb.pas 导出的 UTF-16 结构化 PCB 数据（含 COPPER 铜厚与 ORIGIN 板框原点行）。"""
     text = _decode_text(path)
@@ -59,23 +73,25 @@ def ingest_pcb_dump(path):
         elif tag == 'ORIGIN' and len(p) >= 3:
             origin_um = (float(p[1]), float(p[2]))
         elif tag == 'COMP' and len(p) >= 7:
+            cw = float(p[7]) if len(p) > 7 and p[7].strip() else 5.0
+            ch = float(p[8]) if len(p) > 8 and p[8].strip() else 5.0
             components.append(
                 {
                     'ref': p[1],
                     'footprint': p[2],
-                    'layer': p[3],
+                    'layer': _norm_pcb_layer(p[3]),
                     'x_mm': float(p[4]),
                     'y_mm': float(p[5]),
                     'rotation': float(p[6]),
-                    'width_mm': float(p[7]) if len(p) > 7 else 5.0,
-                    'height_mm': float(p[8]) if len(p) > 8 else 5.0,
+                    'width_mm': cw if cw > 0 else 5.0,
+                    'height_mm': ch if ch > 0 else 5.0,
                 }
             )
         elif tag == 'TRACK' and len(p) >= 8:
             tracks.append(
                 {
                     'net': p[1],
-                    'layer': p[2],
+                    'layer': _norm_pcb_layer(p[2]),
                     'x1_mm': float(p[3]),
                     'y1_mm': float(p[4]),
                     'x2_mm': float(p[5]),
@@ -94,7 +110,15 @@ def ingest_pcb_dump(path):
                 }
             )
         elif tag == 'SLOT' and len(p) >= 5:
-            slots.append({'x1_mm': float(p[1]), 'y1_mm': float(p[2]), 'x2_mm': float(p[3]), 'y2_mm': float(p[4])})
+            slot_obj = {
+                'x1_mm': float(p[1]),
+                'y1_mm': float(p[2]),
+                'x2_mm': float(p[3]),
+                'y2_mm': float(p[4]),
+            }
+            if len(p) >= 6 and p[5].strip():
+                slot_obj['width_mm'] = float(p[5])
+            slots.append(slot_obj)
         elif tag == 'DRC' and len(p) >= 4:
             drc.append({'rule': p[1], 'level': p[2], 'detail': '|'.join(p[3:])})
     if copper_um is not None and copper_um > 0:
@@ -145,7 +169,7 @@ def ingest_pnp_csv(path):
     mm/mil/in 单位换算。表头无法识别或坐标无法解析时显式报错/告警，绝不静默归零为 (0,0)。
     """
     text = _decode_text(path)
-    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith('Altium')]
+    raw_lines = [ln for ln in text.splitlines() if ln.strip()]
     empty = {
         'meta': {'source': 'pnp_csv'},
         'board': {},
@@ -157,23 +181,51 @@ def ingest_pnp_csv(path):
         'net_zones': {},
         'drc_violations': [],
     }
-    if not lines:
+    if not raw_lines:
         return empty
 
-    delimiter = _detect_delimiter(lines[0])
-    decimal_comma = delimiter != ','
-    rows = list(csv.reader(lines, delimiter=delimiter))
-    if not rows:
-        return empty
-    raw_header = [h.strip() for h in rows[0]]
+    # 从 AD 多行头元数据中提取默认单位（如 "Units used: mil"）并定位真正表头行
+    default_unit = ''
+    header_line_idx = 0
+    delimiter = ','
     cols = {}
     units = {}
-    for idx, cell in enumerate(raw_header):
-        name, unit = _normalize_header(cell)
-        key = _match_pnp_column(name)
-        if key and key not in cols:
-            cols[key] = idx
-            units[key] = unit
+    raw_header = []
+    for li, ln in enumerate(raw_lines[:30]):
+        mu = re.search(r'units?\s*(?:used)?\s*[:=]\s*(mm|mil|mils|inch|in|um|[µμ]m?)', ln, re.I)
+        if mu:
+            default_unit = mu.group(1).lower().replace('μ', 'u').replace('µ', 'u')
+        d_cand = _detect_delimiter(ln)
+        r_cand = next(csv.reader([ln], delimiter=d_cand), [])
+        c_try = {}
+        u_try = {}
+        for idx, cell in enumerate(r_cand):
+            name, unit = _normalize_header(cell)
+            key = _match_pnp_column(name)
+            if key and key not in c_try:
+                c_try[key] = idx
+                u_try[key] = unit or default_unit
+        if {'ref', 'x', 'y'} <= set(c_try):
+            header_line_idx = li
+            delimiter = d_cand
+            raw_header = [h.strip() for h in r_cand]
+            cols, units = c_try, u_try
+            break
+
+    decimal_comma = delimiter != ','
+    if not cols:
+        delimiter = _detect_delimiter(raw_lines[0])
+        decimal_comma = delimiter != ','
+        raw_header = [h.strip() for h in next(csv.reader([raw_lines[0]], delimiter=delimiter), [])]
+        for idx, cell in enumerate(raw_header):
+            name, unit = _normalize_header(cell)
+            key = _match_pnp_column(name)
+            if key and key not in cols:
+                cols[key] = idx
+                units[key] = unit or default_unit
+    rows = list(csv.reader(raw_lines[header_line_idx:], delimiter=delimiter))
+    if not rows:
+        return empty
     missing = [
         label
         for key, label in (
@@ -207,20 +259,15 @@ def ingest_pnp_csv(path):
             warnings.append(f'第 {line_no} 行 {ref}: 坐标无法解析（X={x_raw!r}, Y={y_raw!r}），已跳过而非归零')
             continue
         if 'rotation' in cols:
-            rotation = _parse_angle(cell(row, 'rotation'), decimal_comma)
+            rot_raw = cell(row, 'rotation')
+            rotation = _parse_angle(rot_raw, decimal_comma)
             if rotation is None:
-                warnings.append(f'第 {line_no} 行 {ref}: 旋转角无法解析，按 0° 处理')
+                warnings.append(f'第 {line_no} 行 {ref}: 旋转角 {rot_raw!r} 无法解析，按 0° 处理')
                 rotation = 0.0
         else:
             rotation = 0.0
         layer_raw = cell(row, 'layer') if 'layer' in cols else ''
-        low_layer = layer_raw.lower()
-        if 'bot' in low_layer:
-            layer = 'Bottom'
-        elif 'top' in low_layer or not layer_raw:
-            layer = 'Top'
-        else:
-            layer = layer_raw
+        layer = _norm_pcb_layer(layer_raw)
         comps.append(
             {
                 'ref': ref,
@@ -241,7 +288,7 @@ def ingest_pnp_csv(path):
         meta['warnings'] = warnings
     return {
         'meta': meta,
-        'board': {'width_mm': 240.0, 'height_mm': 140.0, 'layers': 4, 'copper_oz': 2.0},
+        'board': {'width_mm': 240.0, 'height_mm': 140.0, 'layers': 4, 'copper_oz': 2.0, 'copper_oz_assumed': True},
         'zones': [],
         'slots': [],
         'components': comps,
@@ -288,9 +335,11 @@ def _detect_delimiter(line):
 def _normalize_header(cell):
     s = str(cell or '').strip().lower()
     unit = ''
-    m = re.search(r'[\(\[]\s*(mm|mil|mils|inch|in|um|µm|μ)\s*[\)\]]', s)
+    m = re.search(r'[\(\[]\s*(mm|mil|mils|inch|in|um|[µμ]m?)\s*[\)\]]', s)
     if m:
         unit = m.group(1).replace('μ', 'u').replace('µ', 'u')
+        if unit == 'u':
+            unit = 'um'
         s = (s[: m.start()] + s[m.end() :]).strip()
     s = re.sub(r'[\s_\-]+', '', s)
     return s, unit
@@ -323,8 +372,10 @@ def _parse_length_mm(raw, header_unit='', decimal_comma=False):
 
 def _parse_angle(raw, decimal_comma=False):
     s = str(raw or '').strip()
-    if s.lower() in _BAD_TOKENS:
+    if not s:
         return 0.0
+    if s.lower() in _BAD_TOKENS:
+        return None
     if decimal_comma and ',' in s and '.' not in s:
         s = s.replace(',', '.')
     m = re.fullmatch(r'([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(?:°|deg)?', s, re.I)

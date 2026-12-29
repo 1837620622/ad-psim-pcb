@@ -11,7 +11,7 @@
 | `review <input> <out_dir> [--fab <preset>] [--sch-ir <sch>] [--config <cfg.json>]` | 全平台 | 执行 12 维审板与原理图↔PCB 一致性核查（`--sch-ir` 支持 AD 计划 JSON、`.kicad_sch`、`.net`），导出 JSON/XLSX/DOCX/SVG/PNG |
 | `render <input> <out.png\|out.svg> [--review-json <report.json>]` | 全平台 | 生成高对比 PCB 布局预览（PNG 需 Pillow，缺省退回 SVG） |
 | `export-pcb <board.PcbDoc> <out_dir>` | Windows + AD | 通过 `ExportPcb.pas` 导出原生 `.PcbDoc` 为 `pcb-ir.json`（尚未在客户板实机跑通） |
-| `deliver <work_dir> <out_dir> [--name <名>] [--clean]` | 全平台 | 整理干净客户交付目录 |
+| `deliver <work_dir> <out_dir> [--name <名>] [--include <通配符>] [--archive] [--dry-run] [--clean]` | 全平台 | 整理干净客户交付目录 |
 
 支持的 `--fab` 工艺预设：`hv-industrial-2oz`（默认）、`jlcpcb-4l-2oz`、`jlcpcb-2l`、`pcbway-2oz`。
 

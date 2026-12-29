@@ -12,7 +12,7 @@ Begin
         Status.Free;
         Exit;
     End;
-    { 实际规则导入建议在 AD Design -> Rules 中核对导入，本脚本确认当前板可用 }
+    { Placeholder: verify active PCB document. Import rules manually via Design -> Rules. }
     Status.Add('Complete');
     Status.SaveToFile('__STATUS__');
     Status.Free;

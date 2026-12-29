@@ -21,7 +21,7 @@ This records the checks actually performed; it is not a guarantee for every desi
 | 附加参数导入重建 | AD，同上环境 | 隐藏 Tolerance=1% 参数保留；重建图纸原生编译、逐引脚网表通过 |
 | 原生出图失败传播 | AD / PSIM，同上环境 | 故意重叠位号和数值，两个 export 均返回 1；PSIM 批处理返回失败，不再打印 Done |
 | 自动发现与窗口截图 | 自定义盘符安装，同上环境 | 卸载注册表发现 X2.EXE 和 PSIM；实际打开 RC 文档并截到真实软件窗口 |
-| 技能发现 | Codex | 两项技能都被发现 |
+| 技能发现 | Codex | 三项技能（`ad-schematic`、`ad-pcb`、`psim-simulation`）均被发现 |
 
 当前示例的原生导出：[AD](images/ad-native-rc.png)、[PSIM](images/psim-native-rc.png)。AD 的 4 条封装 warning 不属于 PCB 制造验收通过。
 
@@ -117,11 +117,20 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 
 ### 明确未在原生环境验证的项 / Explicitly Unverified Items
 
-- **`ExportProject.pas`**：在 AD 26.4.1 实机两次运行仍超时无 `status.txt` 产出（疑似 DelphiScript 属性兼容或内部弹窗阻塞），暂未跑通；当前审图请优先使用离线二进制 `.SchDoc`/`.PrjPcb`、Protel 网表或 KiCad 零依赖解析路径（已在 v2.1.0 修复并在 AD 26.4.1 真机跑通，见顶部最新验证表）。
+- **`ExportProject.pas`**：v2.0.0 阶段在 AD 26.4.1 实机运行曾超时无 `status.txt`；**已在 v2.1.0–v2.2.0 修复并在 AD 26.4.1 真机跑通**（见顶部最新验证表：11 页 / 172 器件 / 141 展平网 / 0 ERC）。
 - **`ExportPcb.pas` / `ApplyPcbRules.pas`**：尚未在真实客户 `.PcbDoc` 工程上完成 AD 实机导出与规则写回验证。
 - **PSIM `DEVICE_MOSFET1` 原生热模块**：尚未在 PSIM 原生环境中跑通热网表损耗仿真；当前 `thermal_loss.py` 为基于器件手册参数的解析损耗估算。
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
 - **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
+
+## v2.4.0 第五轮全仓深度审计与 AD26.4.1 真机复验
+
+- **本地门禁全绿**：`ruff format --check`（115 文件）、`ruff check`（0 告警）、`node --check bin/cli.mjs`、**`278` 项单元测试全部通过**（`277 ok / 1 skipped`，含新增 `tests/test_audit_fixes_v240.py` 22 项回归测试）、11 份共享脚本三目录 SHA-256 逐字节一致、`skills/ad-pcb/scripts/kicad_ingest.py` 与 `ad-schematic` 版本一致、`npm pack --dry-run` 143 文件白名单校验通过、`markdownlint-cli2` 33 个文件 0 问题、5 条 CI 预检命令全部通过、`RC_Filter.SchDoc` SHA-256 严格保持 `bd8a32b1df5075a3ebedfcc4c89ce5359bd79a0842b54bbfa27505f85180cedc`。
+- **Altium Designer 26.4.1 真机复验（新版 `VerifyProject.pas` + `ExportProject.pas`，13 秒完成）**：
+  - `create` 7kW 11 页层次工程：172 器件、47 唯一料号 BOM、`hierarchy_check: 0 error / 0 warning`；
+  - `verify --expected`（修复 `messages.txt` 写入竞态与 `NetLines.Free` Use-After-Free）：**`errors: 0, warnings: 0, compile_return_true: true, topology.match: true`（579/579 引脚 0 漏 / 0 多 / 0 差异）**、`passed: true`；
+  - `export-project`（移除器件循环 O(N²) 刷盘、过滤非 `SCH` 文档、移除 `On E:`）：**`sheet_count: 11, component_count: 172, net_count: 141, erc_count: 0, native_verified: true`**。
+- **本轮仍明确未在真机验证项**：`ExportPcb.pas` 与 `ApplyPcbRules.pas` 尚未在真实客户 `.PcbDoc` 实测；PSIM `DEVICE_MOSFET1` 原生热模块与 `kicad-cli` 原生 ERC/DRC 仍未实测；`charger-7kw-plan.json` 为简化谐振级参考模型；所有编译/预检/审查通过均不构成可投板或安规认证结论。
 
 ## v2.3.0–v2.3.2 深度审计收口 / Audit Hardening
 

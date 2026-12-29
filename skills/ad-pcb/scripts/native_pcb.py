@@ -40,11 +40,18 @@ def find_ad(explicit=None):
 
 
 def environment(ad_exe=None):
+    try:
+        import PIL
+
+        pillow = PIL.__version__
+    except ImportError:
+        pillow = None
     exe = find_ad(ad_exe)
     kicad_cli = shutil.which('kicad-cli')
     return {
         'os': platform.system(),
         'python': platform.python_version(),
+        'pillow': pillow,
         'ad_exe': str(exe) if exe else None,
         'native_available': os.name == 'nt' and exe is not None,
         'kicad_cli': kicad_cli,
@@ -74,44 +81,52 @@ def export_pcb_native(ad_exe, pcb_path, folder, timeout=180.0):
     folder.mkdir(parents=True, exist_ok=True)
     job = Path(tempfile.mkdtemp(prefix='ad_pcb_'))
     if not str(job).isascii():
+        shutil.rmtree(job, ignore_errors=True)
         raise ValueError('原生脚本需要 ASCII 临时目录，请把 TMP/TEMP 设为英文路径')
-    staged = job / 'board.PcbDoc'
-    shutil.copy2(pcb_path, staged)
-    (job / 'inputs.txt').write_text(str(staged), encoding='utf-16')
-    pas = job / 'ExportPcb.pas'
-    pas.write_text(export_pcb_script(job), encoding='ascii')
-    proj = job / 'Job.PrjScr'
-    proj.write_text('[Design]\nVersion=1.0\n[Document1]\nDocumentPath=ExportPcb.pas\n', encoding='ascii')
-    arg = f'-RScriptingSystem:RunScript(ProjectName="{proj}"|ProcName="ExportPcb.pas>ExportPcb")'
-    subprocess.Popen(
-        f'"{ad_exe}" {arg}',
-        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    deadline, status = time.monotonic() + timeout, job / 'status.txt'
-    while time.monotonic() < deadline:
-        if status.exists():
-            txt = status.read_text(encoding='utf-8-sig', errors='replace')
-            if 'Failed=' in txt:
-                raise RuntimeError('AD PCB 原生脚本失败：' + txt.strip())
-            if 'Complete' in txt:
-                break
-        time.sleep(0.25)
-    else:
-        raise TimeoutError('等待 AD PCB 导出超时')
-    dump = folder / 'pcb-dump.txt'
-    shutil.copy2(job / 'dump.txt', dump)
-    ir = ingest_pcb_dump(dump)
-    ir_path = folder / 'pcb-ir.json'
-    ir_path.write_text(json.dumps(ir, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    return {
-        'dump': str(dump),
-        'pcb_ir': str(ir_path),
-        'components': len(ir['components']),
-        'tracks': len(ir['tracks']),
-        'vias': len(ir['vias']),
-    }
+    try:
+        staged = job / 'board.PcbDoc'
+        shutil.copy2(pcb_path, staged)
+        (job / 'inputs.txt').write_text(str(staged), encoding='utf-16')
+        pas = job / 'ExportPcb.pas'
+        pas.write_text(export_pcb_script(job), encoding='ascii')
+        proj = job / 'Job.PrjScr'
+        proj.write_text('[Design]\nVersion=1.0\n[Document1]\nDocumentPath=ExportPcb.pas\n', encoding='ascii')
+        arg = f'-RScriptingSystem:RunScript(ProjectName="{proj}"|ProcName="ExportPcb.pas>ExportPcb")'
+        proc = subprocess.Popen(
+            f'"{ad_exe}" {arg}',
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        deadline, status = time.monotonic() + timeout, job / 'status.txt'
+        while time.monotonic() < deadline:
+            if status.exists():
+                txt = status.read_text(encoding='utf-8-sig', errors='replace')
+                if re.search(r'(?m)^Failed=', txt):
+                    raise RuntimeError('AD PCB 原生脚本失败：' + txt.strip())
+                if re.search(r'(?m)^Complete\r?$', txt):
+                    break
+            if proc.poll() is not None and not status.exists():
+                time.sleep(0.5)
+                if not status.exists():
+                    raise RuntimeError(f'AD 进程已提前退出（exit={proc.returncode}），未写出 status.txt')
+            time.sleep(0.25)
+        else:
+            raise TimeoutError('等待 AD PCB 导出超时')
+        dump = folder / 'pcb-dump.txt'
+        shutil.copy2(job / 'dump.txt', dump)
+        ir = ingest_pcb_dump(dump)
+        ir_path = folder / 'pcb-ir.json'
+        ir_path.write_text(json.dumps(ir, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        return {
+            'dump': str(dump),
+            'pcb_ir': str(ir_path),
+            'components': len(ir['components']),
+            'tracks': len(ir['tracks']),
+            'vias': len(ir['vias']),
+        }
+    finally:
+        shutil.rmtree(job, ignore_errors=True)
 
 
 def main():
@@ -155,6 +170,9 @@ def main():
     p.add_argument('work', type=Path)
     p.add_argument('output', type=Path)
     p.add_argument('--name')
+    p.add_argument('--include', action='append', default=[])
+    p.add_argument('--archive', action='store_true', help='过程文件另存 <名称>-archive/')
+    p.add_argument('--dry-run', action='store_true', help='仅演练列出将交付的文件，不实际复制')
     p.add_argument('--clean', action='store_true')
 
     args = parser.parse_args()
@@ -198,12 +216,19 @@ def main():
             if args.sch_ir:
                 sfx = args.sch_ir.suffix.lower()
                 if sfx in ('.kicad_sch', '.kicad_pro', '.net'):
-                    sch_scripts = HERE.parents[1] / 'ad-schematic' / 'scripts'
-                    if str(sch_scripts) not in sys.path:
-                        sys.path.insert(0, str(sch_scripts))
-                    from design_ingest import ingest_auto
+                    if sfx == '.net' or sfx in ('.kicad_sch', '.kicad_pro'):
+                        # 优先使用本技能目录内的 kicad_ingest（支持独立部署），再回退 ad-schematic
+                        try:
+                            from kicad_ingest import ingest_kicad_net, ingest_kicad_sch
 
-                    sch_data = ingest_auto(args.sch_ir)
+                            sch_data = ingest_kicad_net(args.sch_ir) if sfx == '.net' else ingest_kicad_sch(args.sch_ir)
+                        except ImportError:
+                            sch_scripts = HERE.parents[1] / 'ad-schematic' / 'scripts'
+                            if str(sch_scripts) not in sys.path:
+                                sys.path.insert(0, str(sch_scripts))
+                            from design_ingest import ingest_auto
+
+                            sch_data = ingest_auto(args.sch_ir)
                 else:
                     sch_data = json.loads(args.sch_ir.read_text(encoding='utf-8-sig'))
                 if 'components' in sch_data:
@@ -235,7 +260,15 @@ def main():
         elif cmd == 'deliver':
             from deliver import deliver
 
-            res = deliver(args.work, args.output, args.name, clean_cache=args.clean)
+            res = deliver(
+                args.work,
+                args.output,
+                args.name,
+                args.include,
+                dry_run=args.dry_run,
+                archive=args.archive,
+                clean_cache=args.clean,
+            )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1 if failed else 0
     except Exception as error:

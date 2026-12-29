@@ -2,7 +2,7 @@
 
 用法：python mcp_server.py [--with 另一个技能的 scripts 目录 ...]
 默认提供同目录 mcp_tools.py 中的工具；加 --with 可在一个服务器里同时提供 AD 与 PSIM 工具。
-每次调用都在子进程里运行对应技能的命令行，两项技能的同名模块互不干扰。两项技能各带一份相同的副本。
+每次调用都在子进程里运行对应技能的命令行，三项技能的同名模块互不干扰。三项技能各带一份相同的副本。
 """
 
 import argparse
@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 
-SERVER = {'name': 'ad-psim-pcb', 'version': '2.3.2'}
+SERVER = {'name': 'ad-psim-pcb', 'version': '2.4.0'}
 PROTOCOLS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 INSTRUCTIONS = (
     'Tools for Altium Designer schematics (ad_*), PCB layout/rules/review (pcb_*) and PSIM simulation (psim_*). '
@@ -27,7 +27,7 @@ INSTRUCTIONS = (
     'Fix every layout-check error before native steps. Renders are previews, not native exports. '
     'Compile 0 error or check pass never guarantees fabrication readiness.'
 )
-IMAGE_KEYS = ('screenshot', 'render', 'preview', 'compact_png', 'png')
+IMAGE_KEYS = ('screenshot', 'render', 'preview', 'compact_png', 'png', 'plot')
 # 部分客户端即使服务器没声明也会询问资源和提示词，回复空列表即可。
 EMPTY_LISTS = {
     'resources/list': 'resources',
@@ -35,6 +35,10 @@ EMPTY_LISTS = {
     'prompts/list': 'prompts',
 }
 MAX_IMAGE_BYTES = 4 << 20
+
+
+class _UnknownTool(Exception):
+    pass
 
 
 def load_tools(directory):
@@ -62,8 +66,10 @@ class Server:
     def call(self, name, arguments):
         tool = self.tools.get(name)
         if tool is None:
-            raise KeyError(name)
-        missing = [k for k in tool['schema'].get('required', []) if k not in arguments]
+            raise _UnknownTool(name)
+        if not isinstance(arguments, dict):
+            return self.result({'error': '工具参数 arguments 须为对象'}, True)
+        missing = [k for k in tool['schema'].get('required', []) if k not in arguments or arguments[k] is None]
         if missing:
             return self.result({'error': f'缺少参数：{", ".join(missing)}'}, True)
         with tempfile.TemporaryDirectory(prefix='mcp_') as scratch:
@@ -80,15 +86,15 @@ class Server:
                 return str(value)
 
             try:
-                argv = [sys.executable, str(tool['script']), *tool['args'](arguments, materialize)]
-            except ValueError as error:
-                return self.result({'error': f'参数不是有效的 JSON：{error}'}, True)
+                argv = [sys.executable, str(tool['script']), *map(str, tool['args'](arguments, materialize))]
+            except (ValueError, KeyError, TypeError) as error:
+                return self.result({'error': f'参数无效：{error}'}, True)
             try:
                 done = subprocess.run(
                     argv,
                     capture_output=True,
                     timeout=self.timeout,
-                    env=dict(os.environ, PYTHONIOENCODING='utf-8'),
+                    env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1'),
                     check=False,
                 )
             except subprocess.TimeoutExpired:
@@ -112,21 +118,43 @@ class Server:
         return self.result(payload, done.returncode != 0)
 
     @staticmethod
+    def _find_image_path(payload):
+        if not isinstance(payload, dict):
+            return None
+        candidates = []
+        for key in IMAGE_KEYS:
+            candidates.append(payload.get(key))
+        # 支持嵌套产物路径（如 pcb_review reports.png、psim_simulate waveforms.plot、多页 previews/sheets）
+        for container_key in ('reports', 'waveforms'):
+            sub = payload.get(container_key)
+            if isinstance(sub, dict):
+                for key in IMAGE_KEYS:
+                    candidates.append(sub.get(key))
+        previews = payload.get('previews')
+        if isinstance(previews, list) and previews:
+            candidates.append(previews[0])
+        sheets = payload.get('sheets')
+        if isinstance(sheets, list) and sheets and isinstance(sheets[0], dict):
+            candidates.append(sheets[0].get('png'))
+        for value in candidates:
+            if isinstance(value, str) and value.lower().endswith('.png'):
+                path = Path(value)
+                if path.is_file() and path.stat().st_size <= MAX_IMAGE_BYTES:
+                    return path
+        return None
+
+    @staticmethod
     def result(payload, failed):
         content = [{'type': 'text', 'text': json.dumps(payload, ensure_ascii=False, indent=2)}]
-        if isinstance(payload, dict):
-            for key in IMAGE_KEYS:
-                value = payload.get(key)
-                path = Path(value) if isinstance(value, str) and value.lower().endswith('.png') else None
-                if path and path.is_file() and path.stat().st_size <= MAX_IMAGE_BYTES:
-                    content.append(
-                        {
-                            'type': 'image',
-                            'mimeType': 'image/png',
-                            'data': base64.b64encode(path.read_bytes()).decode('ascii'),
-                        }
-                    )
-                    break
+        path = Server._find_image_path(payload)
+        if path is not None:
+            content.append(
+                {
+                    'type': 'image',
+                    'mimeType': 'image/png',
+                    'data': base64.b64encode(path.read_bytes()).decode('ascii'),
+                }
+            )
         return {'content': content, 'isError': bool(failed)}
 
     def handle(self, message):
@@ -139,7 +167,9 @@ class Server:
             return None  # 通知（如 notifications/initialized）不需要回复
         try:
             if method == 'initialize':
-                requested = message.get('params', {}).get('protocolVersion')
+                raw_params = message.get('params')
+                params = raw_params if isinstance(raw_params, dict) else {}
+                requested = params.get('protocolVersion')
                 result = {
                     'protocolVersion': requested if requested in PROTOCOLS else PROTOCOLS[0],
                     'capabilities': {'tools': {'listChanged': False}},
@@ -151,13 +181,15 @@ class Server:
             elif method == 'tools/list':
                 result = {'tools': self.describe()}
             elif method == 'tools/call':
-                params = message.get('params', {})
-                result = self.call(params.get('name'), params.get('arguments') or {})
+                raw_params = message.get('params')
+                if not isinstance(raw_params, dict):
+                    return {'jsonrpc': '2.0', 'id': ident, 'error': {'code': -32602, 'message': 'params 必须是对象'}}
+                result = self.call(raw_params.get('name'), raw_params.get('arguments') or {})
             elif method in EMPTY_LISTS:
                 result = {EMPTY_LISTS[method]: []}
             else:
                 return {'jsonrpc': '2.0', 'id': ident, 'error': {'code': -32601, 'message': f'未知方法：{method}'}}
-        except KeyError as error:
+        except _UnknownTool as error:
             return {'jsonrpc': '2.0', 'id': ident, 'error': {'code': -32602, 'message': f'未知工具：{error}'}}
         except Exception as error:  # 服务器不能因单次调用失败而退出
             return {'jsonrpc': '2.0', 'id': ident, 'error': {'code': -32603, 'message': str(error)}}
@@ -176,7 +208,14 @@ class Server:
                 reply = {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': 'JSON 解析失败'}}
             else:
                 if isinstance(message, list):
-                    reply = [r for r in (self.handle(m) for m in message) if r is not None] or None
+                    if not message:
+                        reply = {
+                            'jsonrpc': '2.0',
+                            'id': None,
+                            'error': {'code': -32600, 'message': '批处理不能为空数组'},
+                        }
+                    else:
+                        reply = [r for r in (self.handle(m) for m in message) if r is not None] or None
                 else:
                     reply = self.handle(message)
             if reply is not None:

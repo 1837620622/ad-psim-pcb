@@ -1,4 +1,4 @@
-"""渲染画布：SVG 使用标准库；PNG 可选 resvg-py 或 Pillow。两项技能各带一份相同的副本。"""
+"""渲染画布：SVG 使用标准库；PNG 可选 resvg-py 或 Pillow。三项技能各带一份相同的副本。"""
 
 import hashlib
 import html
@@ -336,9 +336,10 @@ class Gdi(Svg):
         if closed and fill:
             xs, ys = {q[0] for q in points}, {q[1] for q in points}
             if len(points) == 4 and len(xs) == 2 and len(ys) == 2:
-                (x1, y1), (x2, y2) = self.p(min(xs), max(ys)), self.p(max(xs), min(ys))
-                left, right = self.span(x1, x2)
-                top, bottom = self.span(y1, y2)
+                x1, y1 = self.p(min(xs), min(ys))
+                x2, y2 = self.p(max(xs), max(ys))
+                left, right = self.span(min(x1, x2), max(x1, x2))
+                top, bottom = self.span(min(y1, y2), max(y1, y2))
                 self.draw.rectangle((left, top, right, bottom), fill=fill)
             else:
                 self.draw.polygon([(u - 0.5, v - 0.5) for u, v in (self.p(*q) for q in points)], fill=fill)
@@ -415,7 +416,10 @@ class Gdi(Svg):
         ).getbbox()
         if box:
             left, top, right, bottom = box
-            self.image = self.image.crop((left - margin, top - margin, right + margin, bottom + margin))
+            w, h = self.image.size
+            self.image = self.image.crop(
+                (max(0, left - margin), max(0, top - margin), min(w, right + margin), min(h, bottom + margin))
+            )
             self.size = self.image.size
 
     def save(self, path, background):

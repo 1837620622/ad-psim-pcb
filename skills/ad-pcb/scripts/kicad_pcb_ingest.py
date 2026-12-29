@@ -83,22 +83,73 @@ def _norm_layer(kicad_layer):
     return s
 
 
-def _fp_role(ref, fp_name):
+def _fp_role(ref, fp_name, val=''):
     u_ref = str(ref or '').upper()
     u_fp = str(fp_name or '').upper()
-    if u_ref.startswith('T') and not u_ref.startswith('TP'):
+    u_val = str(val or '').upper()
+    if u_ref.startswith('T') and not u_ref.startswith(('TP', 'TVS')):
         return 'transformer'
     if u_ref.startswith('Q'):
         return 'mosfet'
-    if u_ref.startswith('D'):
+    if u_ref.startswith('D') and not u_ref.startswith('DRV'):
         return 'diode'
-    if any(k in u_fp for k in ('DW-16', 'SOIC-8W', 'SO-4')) or u_ref in ('U1', 'U2', 'U3', 'U5', 'U6', 'U7'):
+    iso_keys = (
+        'DW-16',
+        'SOIC-8W',
+        'SOIC-16W',
+        'SO-4',
+        'SIP-7-ISO',
+        'UCC21',
+        '1ED',
+        'ISO58',
+        'ISO7',
+        'AMC13',
+        'ADUM',
+        'TLP',
+        'PC817',
+        'SI82',
+    )
+    if any(k in u_fp or k in u_val for k in iso_keys):
         return 'isolator'
     return ''
 
 
+def _closed_line_loops(lines, tol=0.05):
+    """将 Edge.Cuts 线段拼合为闭合环路，返回 [(minx, miny, maxx, maxy), ...]。"""
+    unused = list(lines)
+    loops = []
+
+    def close(p, q):
+        return abs(p[0] - q[0]) <= tol and abs(p[1] - q[1]) <= tol
+
+    while unused:
+        x1, y1, x2, y2 = unused.pop(0)
+        chain = [(x1, y1), (x2, y2)]
+        progressed = True
+        while progressed and not close(chain[0], chain[-1]):
+            progressed = False
+            for idx, (ax, ay, bx, by) in enumerate(unused):
+                if close(chain[-1], (ax, ay)):
+                    chain.append((bx, by))
+                    unused.pop(idx)
+                    progressed = True
+                    break
+                if close(chain[-1], (bx, by)):
+                    chain.append((ax, ay))
+                    unused.pop(idx)
+                    progressed = True
+                    break
+        if len(chain) >= 4 and close(chain[0], chain[-1]):
+            xs = [pt[0] for pt in chain]
+            ys = [pt[1] for pt in chain]
+            loops.append((min(xs), min(ys), max(xs), max(ys)))
+    return loops
+
+
 def ingest_kicad_pcb(path):
     """读取 .kicad_pcb 文件为标准 pcb-ir.json 字典。"""
+    import math
+
     p = Path(path)
     tree = parse_sexpr(p.read_text(encoding='utf-8-sig', errors='replace'))
     if not tree or tree[0] != 'kicad_pcb':
@@ -109,7 +160,7 @@ def ingest_kicad_pcb(path):
         if len(n) >= 3:
             net_map[str(n[1])] = str(n[2])
 
-    # 解析板框与内部隔离槽
+    # 解析板框与内部隔离槽（兼容 gr_rect、gr_poly、gr_arc、gr_circle 与闭合 gr_line 环路）
     edge_xs, edge_ys = [], []
     edge_rects = []
     edge_lines = []
@@ -124,6 +175,17 @@ def ingest_kicad_pcb(path):
                 edge_rects.append((min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)))
                 edge_xs.extend([x1, x2])
                 edge_ys.extend([y1, y2])
+    for gp in _find_all(tree, 'gr_poly'):
+        lay = _find_one(gp, 'layer')
+        if lay and len(lay) >= 2 and lay[1] == 'Edge.Cuts':
+            pts_node = _find_one(gp, 'pts')
+            pts = [(float(pt[1]), float(pt[2])) for pt in _find_all(pts_node or [], 'xy') if len(pt) >= 3]
+            if pts:
+                xs = [pt[0] for pt in pts]
+                ys = [pt[1] for pt in pts]
+                edge_rects.append((min(xs), min(ys), max(xs), max(ys)))
+                edge_xs.extend(xs)
+                edge_ys.extend(ys)
     for gl in _find_all(tree, 'gr_line'):
         lay = _find_one(gl, 'layer')
         if lay and len(lay) >= 2 and lay[1] == 'Edge.Cuts':
@@ -135,11 +197,33 @@ def ingest_kicad_pcb(path):
                 edge_lines.append((x1, y1, x2, y2))
                 edge_xs.extend([x1, x2])
                 edge_ys.extend([y1, y2])
+    for ga in _find_all(tree, 'gr_arc'):
+        lay = _find_one(ga, 'layer')
+        if lay and len(lay) >= 2 and lay[1] == 'Edge.Cuts':
+            for tag in ('start', 'mid', 'end'):
+                pt = _find_one(ga, tag)
+                if pt and len(pt) >= 3:
+                    edge_xs.append(float(pt[1]))
+                    edge_ys.append(float(pt[2]))
+    for gc in _find_all(tree, 'gr_circle'):
+        lay = _find_one(gc, 'layer')
+        if lay and len(lay) >= 2 and lay[1] == 'Edge.Cuts':
+            ct = _find_one(gc, 'center')
+            ed = _find_one(gc, 'end')
+            if ct and ed and len(ct) >= 3 and len(ed) >= 3:
+                cx, cy = float(ct[1]), float(ct[2])
+                r = math.hypot(float(ed[1]) - cx, float(ed[2]) - cy)
+                edge_xs.extend([cx - r, cx + r])
+                edge_ys.extend([cy - r, cy + r])
 
-    min_x = min(edge_xs) if edge_xs else 0.0
-    min_y = min(edge_ys) if edge_ys else 0.0
-    max_x = max(edge_xs) if edge_xs else 240.0
-    max_y = max(edge_ys) if edge_ys else 140.0
+    line_loops = _closed_line_loops(edge_lines)
+    all_shapes = edge_rects + line_loops
+    # 最大包围矩形作为外板框，其余细长内环识别为机械隔离槽
+    outer_box = max(all_shapes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])) if all_shapes else None
+    min_x = outer_box[0] if outer_box else (min(edge_xs) if edge_xs else 0.0)
+    min_y = outer_box[1] if outer_box else (min(edge_ys) if edge_ys else 0.0)
+    max_x = outer_box[2] if outer_box else (max(edge_xs) if edge_xs else 240.0)
+    max_y = outer_box[3] if outer_box else (max(edge_ys) if edge_ys else 140.0)
     bw = round(max_x - min_x, 2) if max_x > min_x else 240.0
     bh = round(max_y - min_y, 2) if max_y > min_y else 140.0
 
@@ -151,8 +235,9 @@ def ingest_kicad_pcb(path):
         return round(bh - (float(y) - min_y), 3)
 
     slots = []
-    # 识别 Edge.Cuts 内明显小于板框的细长矩形作为机械隔离槽
-    for rx1, ry1, rx2, ry2 in edge_rects:
+    for rx1, ry1, rx2, ry2 in all_shapes:
+        if outer_box is not None and (rx1, ry1, rx2, ry2) == outer_box:
+            continue
         w, h = rx2 - rx1, ry2 - ry1
         if w < bw * 0.9 or h < bh * 0.9:
             if w <= 8.0 and h >= 10.0:
@@ -162,7 +247,7 @@ def ingest_kicad_pcb(path):
                 cy = ty((ry1 + ry2) / 2)
                 slots.append({'x1_mm': tx(rx1), 'y1_mm': cy, 'x2_mm': tx(rx2), 'y2_mm': cy, 'width_mm': round(h, 2)})
 
-    # 封装器件
+    # 封装器件（含 Pin-1 原点偏移修正与 CrtYd 优先）
     components = []
     for fp in _find_all(tree, 'footprint'):
         fp_name = str(fp[1]) if len(fp) > 1 else ''
@@ -174,7 +259,6 @@ def ingest_kicad_pcb(path):
         rot = float(at[3]) if at and len(at) >= 4 else 0.0
         ref = ''
         val = ''
-        # 兼容 KiCad 6/7 (fp_text reference ...) 与 KiCad 8/9 (property "Reference" ...)
         for prop in _find_all(fp, 'property'):
             if len(prop) >= 3:
                 if prop[1] == 'Reference':
@@ -188,18 +272,43 @@ def ingest_kicad_pcb(path):
                         ref = str(ft[2])
                     elif ft[1] == 'value' and not val:
                         val = str(ft[2])
-        # 通过 courtyard 或 pad 估算外形尺寸
-        pxs, pys = [], []
-        for pad in _find_all(fp, 'pad'):
-            pat = _find_one(pad, 'at')
-            psz = _find_one(pad, 'size')
-            if pat and len(pat) >= 3:
-                pw = float(psz[1]) if psz and len(psz) >= 3 else 1.5
-                ph = float(psz[2]) if psz and len(psz) >= 3 else pw
-                pxs.extend([float(pat[1]) - pw / 2, float(pat[1]) + pw / 2])
-                pys.extend([float(pat[2]) - ph / 2, float(pat[2]) + ph / 2])
-        w_mm = round(max(4.0, max(pxs) - min(pxs)), 2) if pxs else 6.0
-        h_mm = round(max(4.0, max(pys) - min(pys)), 2) if pys else 6.0
+        # 优先读取 CrtYd，否则从焊盘包围盒估算并叠加旋转中心偏移
+        cxs, cys = [], []
+        for tag in ('fp_rect', 'fp_line'):
+            for item in _find_all(fp, tag):
+                il = _find_one(item, 'layer')
+                if il and len(il) >= 2 and str(il[1]).endswith('.CrtYd'):
+                    for end_tag in ('start', 'end'):
+                        pt = _find_one(item, end_tag)
+                        if pt and len(pt) >= 3:
+                            cxs.append(float(pt[1]))
+                            cys.append(float(pt[2]))
+        if not cxs:
+            for pad in _find_all(fp, 'pad'):
+                pat = _find_one(pad, 'at')
+                psz = _find_one(pad, 'size')
+                if pat and len(pat) >= 3:
+                    px_l, py_l = float(pat[1]), float(pat[2])
+                    pad_rot = float(pat[3]) if len(pat) >= 4 else 0.0
+                    pw = float(psz[1]) if psz and len(psz) >= 3 else 1.5
+                    ph = float(psz[2]) if psz and len(psz) >= 3 else pw
+                    rel_rad = math.radians(pad_rot - rot)
+                    eff_w = abs(pw * math.cos(rel_rad)) + abs(ph * math.sin(rel_rad))
+                    eff_h = abs(pw * math.sin(rel_rad)) + abs(ph * math.cos(rel_rad))
+                    cxs.extend([px_l - eff_w / 2, px_l + eff_w / 2])
+                    cys.extend([py_l - eff_h / 2, py_l + eff_h / 2])
+        w_mm = round(max(4.0, max(cxs) - min(cxs)), 2) if cxs else 6.0
+        h_mm = round(max(4.0, max(cys) - min(cys)), 2) if cys else 6.0
+        # Pin-1 原点偏移修正：把局部包围盒中心按封装旋转角叠加到世界坐标（KiCad 逆时针为正、Y 向下）
+        if cxs and cys:
+            cx_loc = (min(cxs) + max(cxs)) / 2.0
+            cy_loc = (min(cys) + max(cys)) / 2.0
+            if abs(cx_loc) > 0.05 or abs(cy_loc) > 0.05:
+                rad = math.radians(-rot)
+                wx_off = cx_loc * math.cos(rad) - cy_loc * math.sin(rad)
+                wy_off = cx_loc * math.sin(rad) + cy_loc * math.cos(rad)
+                x = round(x + wx_off, 3)
+                y = round(y - wy_off, 3)
         if ref:
             components.append(
                 {
@@ -212,11 +321,11 @@ def ingest_kicad_pcb(path):
                     'rotation': rot,
                     'width_mm': w_mm,
                     'height_mm': h_mm,
-                    'role': _fp_role(ref, fp_name),
+                    'role': _fp_role(ref, fp_name, val),
                 }
             )
 
-    # 走线
+    # 走线（含 segment 与 arc 离散段）
     tracks = []
     for seg in _find_all(tree, 'segment'):
         st = _find_one(seg, 'start')
@@ -235,6 +344,47 @@ def ingest_kicad_pcb(path):
                     'x2_mm': tx(ed[1]),
                     'y2_mm': ty(ed[2]),
                     'width_mm': float(wd[1]),
+                }
+            )
+    for arc in _find_all(tree, 'arc'):
+        st = _find_one(arc, 'start')
+        md = _find_one(arc, 'mid')
+        ed = _find_one(arc, 'end')
+        wd = _find_one(arc, 'width')
+        lay = _find_one(arc, 'layer')
+        nt = _find_one(arc, 'net')
+        if st and md and ed and wd:
+            net_id = str(nt[1]) if nt and len(nt) >= 2 else '0'
+            pts_a = [(tx(st[1]), ty(st[2])), (tx(md[1]), ty(md[2])), (tx(ed[1]), ty(ed[2]))]
+            for a_pt, b_pt in zip(pts_a, pts_a[1:]):
+                tracks.append(
+                    {
+                        'net': net_map.get(net_id, net_id),
+                        'layer': _norm_layer(lay[1] if lay and len(lay) >= 2 else 'F.Cu'),
+                        'x1_mm': a_pt[0],
+                        'y1_mm': a_pt[1],
+                        'x2_mm': b_pt[0],
+                        'y2_mm': b_pt[1],
+                        'width_mm': float(wd[1]),
+                    }
+                )
+
+    # 覆铜 Zone 外包络信息
+    zones = []
+    for z in _find_all(tree, 'zone'):
+        zn_name = _find_one(z, 'net_name')
+        zlay = _find_one(z, 'layer')
+        fp_poly = _find_one(z, 'filled_polygon') or _find_one(z, 'polygon')
+        pts_node = _find_one(fp_poly or [], 'pts')
+        pts = [(tx(pt[1]), ty(pt[2])) for pt in _find_all(pts_node or [], 'xy') if len(pt) >= 3]
+        if pts:
+            xs = [pt[0] for pt in pts]
+            ys = [pt[1] for pt in pts]
+            zones.append(
+                {
+                    'net': str(zn_name[1]) if zn_name and len(zn_name) >= 2 else '',
+                    'layer': _norm_layer(zlay[1] if zlay and len(zlay) >= 2 else 'F.Cu'),
+                    'bbox_mm': [min(xs), min(ys), max(xs), max(ys)],
                 }
             )
 
@@ -257,7 +407,7 @@ def ingest_kicad_pcb(path):
                 }
             )
 
-    # 铜层数统计
+    # 铜层数与 stackup 铜厚读取
     layers_node = _find_one(tree, 'layers')
     cu_layers = 0
     if layers_node:
@@ -265,16 +415,42 @@ def ingest_kicad_pcb(path):
             if isinstance(item, list) and len(item) >= 2 and str(item[1]).endswith('.Cu'):
                 cu_layers += 1
 
+    copper_oz = None
+    inner_copper_oz = None
+    setup_node = _find_one(tree, 'setup')
+    stackup = _find_one(setup_node or [], 'stackup')
+    for sl in _find_all(stackup or [], 'layer'):
+        if len(sl) < 2:
+            continue
+        lname = str(sl[1])
+        th = _find_one(sl, 'thickness')
+        if th and len(th) >= 2 and lname.endswith('.Cu'):
+            try:
+                th_mm = float(th[1])
+                oz = round(th_mm / 0.035, 2)
+                if lname in ('F.Cu', 'B.Cu') and copper_oz is None:
+                    copper_oz = oz
+                elif lname not in ('F.Cu', 'B.Cu') and inner_copper_oz is None:
+                    inner_copper_oz = oz
+            except ValueError:
+                pass
+
+    board_info = {
+        'name': f'{p.stem} (KiCad PCB)',
+        'width_mm': bw,
+        'height_mm': bh,
+        'layers': cu_layers or 4,
+        'copper_oz': copper_oz if copper_oz is not None else 2.0,
+    }
+    if copper_oz is None:
+        board_info['copper_oz_assumed'] = True
+    if inner_copper_oz is not None:
+        board_info['inner_copper_oz'] = inner_copper_oz
+
     return {
         'meta': {'source': 'kicad_pcb', 'name': p.stem, 'path': str(p)},
-        'board': {
-            'name': f'{p.stem} (KiCad PCB)',
-            'width_mm': bw,
-            'height_mm': bh,
-            'layers': cu_layers or 4,
-            'copper_oz': 2.0,
-        },
-        'zones': [],
+        'board': board_info,
+        'zones': zones,
         'slots': slots,
         'components': components,
         'tracks': tracks,

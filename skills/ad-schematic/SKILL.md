@@ -23,8 +23,8 @@ python skills/ad-schematic/scripts/native_ad.py create <plan.json> out/
 python skills/ad-schematic/scripts/native_ad.py export <project.PrjPcb|sheet.SchDoc> sheets_out/ --dpi 35
 python skills/ad-schematic/scripts/native_ad.py review <plan.json|SchDoc|net|.kicad_sch> review_out/ --params <params.json> --annotate-dir annotated/
 python skills/ad-schematic/scripts/native_ad.py bom <plan.json|SchDoc> bom.xlsx
-python skills/ad-schematic/scripts/native_ad.py calc <params.json> calc_out/
-python skills/ad-schematic/scripts/native_ad.py sync-params <params.json> synced/
+python skills/ad-schematic/scripts/native_ad.py calc calc_out/ --spec <params.json>
+python skills/ad-schematic/scripts/native_ad.py sync-params <params.json> --psim-out synced/params.txt --simulink-out synced/params.m
 ```
 
 通过 `npx` 同样可以无状态透传：

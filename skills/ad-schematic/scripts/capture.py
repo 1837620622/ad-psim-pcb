@@ -1,10 +1,11 @@
 """软件窗口截图：Windows 上打开原生软件并截取其窗口，保存为 PNG（只用标准库）。
 
-两项技能各带一份相同的副本。没有原生软件的系统由调用方改用 render.py 的便携渲染。
+三项技能各带一份相同的副本。没有原生软件的系统由调用方改用 render.py 的便携渲染。
 """
 
 import argparse
 import ctypes
+import ctypes.wintypes
 import json
 import os
 from pathlib import Path
@@ -130,10 +131,19 @@ class _Windows:
         rgb[0::3], rgb[1::3], rgb[2::3] = bgra[2::4], bgra[1::4], bgra[0::4]
         return width, height, bytes(rgb)
 
-    def fit_document(self):
-        """发送 Ctrl+PageDown（AD 的“适合文档”快捷键）。"""
+    def fit_document(self, hwnd=None):
+        """发送 Ctrl+PageDown（AD 的“适合文档”快捷键），仅在目标窗口处于前台时发送。"""
+        if hwnd is not None and self.user.GetForegroundWindow() != hwnd:
+            return False
+        self.user.keybd_event.argtypes = [
+            ctypes.c_ubyte,
+            ctypes.c_ubyte,
+            ctypes.wintypes.DWORD,
+            ctypes.c_size_t,
+        ]
         for key, flags in ((0x11, 0), (0x22, 0), (0x22, 2), (0x11, 2)):
             self.user.keybd_event(key, 0, flags, 0)
+        return True
 
 
 def screenshot(
@@ -164,7 +174,7 @@ def screenshot(
     api.user.SetForegroundWindow(chosen['hwnd'])
     time.sleep(settle)
     if fit_keys:
-        api.fit_document()
+        api.fit_document(chosen['hwnd'])
         time.sleep(2)
     width, height, rgb = api.capture(chosen['hwnd'])
     write_png(target, width, height, rgb)

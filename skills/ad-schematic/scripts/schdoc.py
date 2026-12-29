@@ -71,6 +71,7 @@ def read_compound(source):
         raise ValueError('不是复合文档（CFB）')
     sector_size = 1 << struct.unpack_from('<H', raw, 30)[0]
     mini_size = 1 << struct.unpack_from('<H', raw, 32)[0]
+    major_version = struct.unpack_from('<H', raw, 26)[0]
     fat_count, dir_start = struct.unpack_from('<II', raw, 44)[0], struct.unpack_from('<I', raw, 48)[0]
     cutoff, minifat_start, minifat_count = struct.unpack_from('<III', raw, 56)
     difat_start, difat_count = struct.unpack_from('<II', raw, 68)
@@ -117,6 +118,9 @@ def read_compound(source):
         kind = item[66]
         left, right, child = struct.unpack_from('<III', item, 68)
         start, size = struct.unpack_from('<IQ', item, 116)
+        if major_version == 3:
+            # MS-CFB 2.6.1：v3 目录项高 32 位为未定义保留值，必须屏蔽
+            size &= 0xFFFFFFFF
         entries.append(
             {'name': name, 'kind': kind, 'left': left, 'right': right, 'child': child, 'start': start, 'size': size}
         )
@@ -138,20 +142,21 @@ def read_compound(source):
         return read_chain(entry['start'], entry['size'])
 
     streams = {}
-
-    def walk(index, prefix, depth=0):
-        if index == FREE or index >= len(entries) or depth > 64:
-            return
+    visited = set()
+    stack = [(root['child'], '')]
+    while stack:
+        index, prefix = stack.pop()
+        if index == FREE or index >= len(entries) or index in visited:
+            continue
+        visited.add(index)
         entry = entries[index]
-        walk(entry['left'], prefix, depth + 1)
-        walk(entry['right'], prefix, depth + 1)
+        stack.append((entry['right'], prefix))
+        stack.append((entry['left'], prefix))
         path = prefix + entry['name']
         if entry['kind'] == 2:
             streams[path] = stream(entry)
         elif entry['kind'] == 1:
-            walk(entry['child'], path + '/', depth + 1)
-
-    walk(root['child'], '')
+            stack.append((entry['child'], path + '/'))
     return streams
 
 
@@ -254,9 +259,20 @@ def write_compound(path, streams):
 
 
 def encode(record):
-    """把一条属性记录编码为文本记录（长度前缀 + GBK 文本 + 结尾 0）。"""
-    text = '|' + '|'.join(f'{k}={v}' for k, v in record.items())
-    raw = text.encode('gbk') + b'\x00'
+    """把一条属性记录编码为文本记录（长度前缀 + GBK 文本 + 结尾 0）；非 GBK 字符写入 %UTF8% 双字段。"""
+    fields = []
+    for k, v in record.items():
+        s = str(v).replace('|', '/')
+        try:
+            s.encode('gbk')
+        except UnicodeEncodeError:
+            fields.append(f'{k}={s.encode("gbk", errors="replace").decode("gbk")}')
+            fields.append(f'%UTF8%{k}={s}')
+        else:
+            fields.append(f'{k}={s}')
+    text = '|' + '|'.join(fields)
+    use_utf8 = any(f.startswith('%UTF8%') for f in fields)
+    raw = text.encode('utf-8') + b'\x00' if use_utf8 else text.encode('gbk') + b'\x00'
     return struct.pack('<I', len(raw)) + raw
 
 
@@ -380,7 +396,7 @@ def point(record, prefix='LOCATION'):
 def pin_end(record):
     x, y = point(record)
     dx, dy = DIRECTIONS[int(record['PINCONGLOMERATE']) & 3]
-    size = float(record.get('PINLENGTH', 0))
+    size = float(record.get('PINLENGTH', 0)) + float(record.get('PINLENGTH_FRAC', 0)) / 100000
     return x + dx * size, y + dy * size
 
 

@@ -20,8 +20,8 @@
 | `export-project PRJPCB DIR` | 调用 `ExportProject.pas` 导出原生工程 JSON（已在 AD26.4.1 真机跑通 `RC_Filter` 及 11 页 172 器件 7kW 工程，`0 ERC`；无 AD 时用离线 `.SchDoc`/`.PrjPcb` 或网表） | Windows + AD |
 | `review INPUT DIR [--params JSON] [--config JSON] [--bom FILE] [--annotate-dir DIR]` | 工业级审图：支持计划 JSON、`.SchDoc`、Protel 网表、KiCad `.kicad_sch`/`.kicad_pro`/`.net`；导出 JSON/XLSX/DOCX 报告，可选在副本写入 `RECORD=209` Note 批注 | 任何 |
 | `bom INPUT OUT.xlsx` | 导出带 Footprint/MPN/厂家/耐压/电流功率的 Excel BOM | 任何 |
-| `calc PARAMS_OR_SPEC OUT_DIR` | 输出 7kW PFC 电感、母线电容、CLLC 谐振参数、驱动功率与采样分压计算书 | 任何 |
-| `sync-params PARAMS OUT_DIR` | 单一参数源同步生成 AD 器件值、PSIM 参数与 Simulink `.m` | 任何 |
+| `calc OUT_DIR [--spec FILE]` | 输出 7kW PFC 电感、母线电容、CLLC 谐振参数、驱动功率与采样分压计算书 | 任何 |
+| `sync-params PARAMS [--ad-in P] [--ad-out P] [--psim-out P] [--simulink-out P]` | 单一参数源同步生成 AD 器件值、PSIM 参数与 Simulink `.m` | 任何 |
 | `run-script PAS PROCEDURE` | 运行本地 DelphiScript | Windows + AD |
 | `deliver WORK OUT [--name N] [--include 通配符] [--clean] [--archive] [--dry-run]` | 生成客户目录：只放工程和正式图纸，JSON、脚本、批处理、日志和压缩包一律不放；`--clean` 交付后删除缓存，`--archive` 另写过程归档和 SHA-256 清单 | 任何 |
 | `handoff PLAN DIR [--name N] [--include 文件]` | 准备可交给 Windows 原生执行的完整任务 | 任何 |
@@ -66,7 +66,7 @@ AD 程序按顺序查找：`--ad-exe`、环境变量 `AD_EXE`、Windows 卸载�
 
 示例计划见 [rc-filter-plan.json](../assets/rc-filter-plan.json)：常规接插件比例、就近地符号，预检 0 error、0 warning。
 
-基础生成器只画矩形符号器件和 R/C/L/Y。运放、MOSFET 等需要专用图形和模型的器件，用本机核实过的原生库和 AD API 完成，不要都画成方框。
+基础生成器已内置 R/C/L/Y、矩形符号器件与 10 类电力电子符号（SiC MOSFET 四脚开尔文源、二极管、多绕组变压器同名端、继电器/接触器、保险丝、压敏、霍尔传感器、隔离驱动、光耦等）。厂里原生库（SchLib/IntLib/PcbLib）存在时仍优先引用原生库符号和封装。
 
 ## 编辑操作
 
@@ -74,7 +74,7 @@ AD 程序按顺序查找：`--ad-exe`、环境变量 `AD_EXE`、Windows 卸载�
 
 | 操作 | 参数 | 说明 |
 | --- | --- | --- |
-| `move` | `ref`，`dx`/`dy` 或 `to` | 器件和它的文字一起移动；引用其引脚的导线自动正交重连 |
+| `move` | `ref`，`dx`/`dy` 或 `to` | 器件和它的文字一起移动；以引脚名（如 `"R1.1"`）锚定的导线端点跟随引脚，自由坐标导线端点保持不变 |
 | `set_value` | `ref`、`value` | 改参数 |
 | `move_text` | `ref`、`field`（designator/comment）、`at` | 改文字位置 |
 | `rename` | `ref`、`to` | 改位号，导线、标号、`pin_map` 一起更新 |

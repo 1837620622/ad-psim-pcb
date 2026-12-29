@@ -160,7 +160,7 @@ def compare_subcircuits(components, findings=()):
         add(
             '全桥 CLLC',
             '开关频率与谐振腔对称性',
-            '项目规格为 80kHz 谐振变频（200~750V 宽范围输出）',
+            '参考 7kW 规格为 80kHz 谐振变频（200~750V 宽范围输出，实际工程按 params.json 参数核对）',
             'TI TIDM-02002 采用 100~300kHz+ 高频化磁集成设计（6.6kW OBC）',
             'TI-TIDM-02002',
             '有差异',

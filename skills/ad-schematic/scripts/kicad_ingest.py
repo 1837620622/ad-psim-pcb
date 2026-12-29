@@ -157,6 +157,7 @@ def ingest_kicad_net(path):
     for n in _find_all(nets_node, 'net'):
         nm_n = _find_one(n, 'name')
         net_name = str(nm_n[1]).lstrip('/') if nm_n and len(nm_n) >= 2 else ''
+        is_unconnected = net_name.lower().startswith('unconnected-(')
         for nd in _find_all(n, 'node'):
             rn = _find_one(nd, 'ref')
             pn = _find_one(nd, 'pin')
@@ -166,23 +167,25 @@ def ingest_kicad_net(path):
                 ref, pin_no = str(rn[1]), str(pn[1])
                 pin_name = str(pf[1]) if pf and len(pf) >= 2 else pin_no
                 elec = str(pt[1]) if pt and len(pt) >= 2 else 'passive'
-                nets[net_name].append(
-                    {
-                        'ref': ref,
-                        'pin': pin_no,
-                        'pin_name': pin_name,
-                        'electrical': elec,
-                        'sheet': comp_map.get(ref, {}).get('sheet', ''),
-                    }
-                )
+                actual_net = '' if is_unconnected else net_name
+                if actual_net:
+                    nets[actual_net].append(
+                        {
+                            'ref': ref,
+                            'pin': pin_no,
+                            'pin_name': pin_name,
+                            'electrical': elec,
+                            'sheet': comp_map.get(ref, {}).get('sheet', ''),
+                        }
+                    )
                 if ref in comp_map:
                     comp_map[ref]['pins'].append(
-                        {'number': pin_no, 'name': pin_name, 'net': net_name, 'electrical': elec}
+                        {'number': pin_no, 'name': pin_name, 'net': actual_net, 'electrical': elec}
                     )
 
     return {
         'meta': {'source': 'kicad_netlist', 'project_name': p.stem, 'path': str(p)},
-        'sheets': sorted({c['sheet'] or 'Root' for c in comp_map.values()}),
+        'sheets': [{'name': s, 'filename': s} for s in sorted({c['sheet'] or 'Root' for c in comp_map.values()})],
         'components': list(comp_map.values()),
         'nets': dict(nets),
         'hierarchy': {'sheet_symbols': [], 'ports': []},
@@ -244,8 +247,8 @@ def ingest_kicad_sch(path):
             sheet_symbols.append(
                 {
                     'sheet': stem,
-                    'name': pr.get('Sheetname', ''),
-                    'filename': pr.get('Sheetfile', ''),
+                    'name': pr.get('Sheetname') or pr.get('Sheet name', ''),
+                    'filename': pr.get('Sheetfile') or pr.get('Sheet file', ''),
                     'entries': entries,
                 }
             )
@@ -302,9 +305,23 @@ def ingest_kicad_sch(path):
                         nets[pnet].append(
                             {'ref': ref, 'pin': pnum, 'pin_name': pname, 'electrical': 'passive', 'sheet': stem}
                         )
-            comp = _norm_comp(ref, stem, str(lib_n[1]), fp, val, pr, pin_entries)
-            comp['location'] = loc
-            comp_map[ref] = comp
+            dnp_node = _find_one(sym, 'dnp')
+            is_dnp = bool(dnp_node and len(dnp_node) >= 2 and str(dnp_node[1]).lower() == 'yes')
+            if ref in comp_map:
+                existing = comp_map[ref]
+                seen_p = {str(p.get('number', '')) for p in existing['pins']}
+                for pe in pin_entries:
+                    if str(pe['number']) not in seen_p:
+                        existing['pins'].append(pe)
+                        seen_p.add(str(pe['number']))
+                if is_dnp:
+                    existing['dnp'] = True
+            else:
+                comp = _norm_comp(ref, stem, str(lib_n[1]), fp, val, pr, pin_entries)
+                comp['location'] = loc
+                if is_dnp:
+                    comp['dnp'] = True
+                comp_map[ref] = comp
 
     ingest_warnings = []
     if not nets and connectivity_elements:

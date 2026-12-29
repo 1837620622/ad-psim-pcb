@@ -194,14 +194,18 @@ def validate(plan):
         kind, name, attrs = element['type'], element.get('name', ''), element.get('attributes', {})
         if not isinstance(kind, str) or not isinstance(name, str) or not isinstance(attrs, dict):
             raise ValueError('元件的 type、name、attributes 类型错误')
-        if kind.upper() not in ('WIRE', 'TEXT', 'TEXTLINK', 'GROUND', 'SIMCONTROL'):
+        if kind.upper() not in ('WIRE', 'TEXT', 'TEXTLINK', 'GROUND', 'SIMCONTROL', 'LABEL'):
             if not name or name in seen:
                 raise ValueError(f'元件名称为空或重复：{name!r}')
             seen.add(name)
+        elif kind.upper() == 'LABEL' and not name:
+            raise ValueError('LABEL 网络标签名称不能为空')
         if any('\n' in str(k) or '\n' in str(v) for k, v in attrs.items()):
             raise ValueError('创建参数不能含换行；多行参数文件用原生专用接口')
         if kind.upper() == 'WIRE':
             x1, y1, x2, y2 = (float(attrs[k]) for k in ('X1', 'Y1', 'X2', 'Y2'))
+            if x1 == x2 and y1 == y2:
+                raise ValueError(f'WIRE 不能为零长度线段：({x1}, {y1})')
             if x1 != x2 and y1 != y2:
                 raise ValueError('WIRE 须为水平或竖直线段')
         for label in element.get('textlinks', []):
@@ -304,11 +308,21 @@ def _solve(psim, source, folder, parameters):
         writer = csv.writer(stream, lineterminator='\r\n')
         writer.writerow(names)
         for i in range(counts[0]):
-            row = [float(c.Values[i]) for c in curves]
+            if hasattr(c_time := curves[time_index], 'is_valid') and not c_time.is_valid(i):
+                continue
+            invalid_pt = False
+            row = []
+            for c in curves:
+                if hasattr(c, 'is_valid') and not c.is_valid(i):
+                    invalid_pt = True
+                    break
+                row.append(float(c.Values[i]))
+            if invalid_pt:
+                continue
             if any(not math.isfinite(v) for v in row):
                 raise RuntimeError('原生波形含非有限值')
-            if previous is not None and row[time_index] <= previous:
-                raise RuntimeError('Time 没有严格递增')
+            if previous is not None and row[time_index] < previous:
+                raise RuntimeError('Time 出现倒退')
             previous = row[time_index]
             writer.writerow(row)
     if not graph.is_file() or not graph.stat().st_size:
@@ -477,48 +491,57 @@ def export(psim, source, target, dpi=120):
             user.DestroyWindow(host)
         sch.free()
     raw = target.read_bytes()
-    if len(raw) < 88:
-        raise RuntimeError('原生 EMF 不完整')
-    bounds, device = struct.unpack_from('<4i', raw, 8), struct.unpack_from('<4i', raw, 72)
-    if min(device) <= 0:
-        raise RuntimeError('EMF 设备信息无效')
-    data = bytearray(raw)
-    frame = [round(bounds[i] * device[2 + i % 2] * 100 / device[i % 2]) for i in range(4)]
-    struct.pack_into('<4i', data, 24, *frame)
-    target.write_bytes(data)
-    result = {
-        'emf': str(target),
-        'native_device_bounds': list(bounds),
-        'bytes': len(data),
-        'graphics_unchanged': data[:24] == raw[:24] and data[40:] == raw[40:],
-        'text_review': text_review(bytes(data)),
-    }
     try:
-        from PIL import Image, ImageChops
+        if len(raw) < 88:
+            raise RuntimeError('原生 EMF 不完整')
+        bounds, device = struct.unpack_from('<4i', raw, 8), struct.unpack_from('<4i', raw, 72)
+        if min(device) <= 0:
+            raise RuntimeError('EMF 设备信息无效')
+        data = bytearray(raw)
+        frame = [round(bounds[i] * device[2 + i % 2] * 100 / device[i % 2]) for i in range(4)]
+        struct.pack_into('<4i', data, 24, *frame)
+        target.write_bytes(data)
+        result = {
+            'emf': str(target),
+            'native_device_bounds': list(bounds),
+            'bytes': len(data),
+            'graphics_unchanged': data[:24] == raw[:24] and data[40:] == raw[40:],
+            'text_review': text_review(bytes(data)),
+        }
+        try:
+            from PIL import Image, ImageChops
 
-        with Image.open(target) as emf:
-            emf.load(dpi=dpi)
-            picture = emf.convert('RGB')
-        full = target.with_suffix('.png')
-        picture.save(full)
-        box = ImageChops.difference(picture, Image.new('RGB', picture.size, 'white')).getbbox()
-        if not box:
-            raise RuntimeError('原生导出为空白')
-        margin = max(20, round(dpi / 4))
-        box = (
-            max(0, box[0] - margin),
-            max(0, box[1] - margin),
-            min(picture.width, box[2] + margin),
-            min(picture.height, box[3] + margin),
-        )
-        compact = target.with_name(f'{target.stem}-compact.png')
-        picture.crop(box).save(compact)
-        result.update(
-            png=str(full), compact_png=str(compact), pixel_size=list(picture.size), blank_crop_bounds=list(box)
-        )
-    except ImportError:
-        result['png_status'] = '需要 Pillow 才能转 PNG；原生 EMF 已保留'
-    return result
+            with Image.open(target) as emf:
+                emf.load(dpi=dpi)
+                picture = emf.convert('RGB')
+            full = target.with_suffix('.png')
+            picture.save(full)
+            box = ImageChops.difference(picture, Image.new('RGB', picture.size, 'white')).getbbox()
+            if not box:
+                raise RuntimeError('原生导出为空白')
+            margin = max(20, round(dpi / 4))
+            box = (
+                max(0, box[0] - margin),
+                max(0, box[1] - margin),
+                min(picture.width, box[2] + margin),
+                min(picture.height, box[3] + margin),
+            )
+            compact = target.with_name(f'{target.stem}-compact.png')
+            picture.crop(box).save(compact)
+            result.update(
+                png=str(full), compact_png=str(compact), pixel_size=list(picture.size), blank_crop_bounds=list(box)
+            )
+        except ImportError:
+            result['png_status'] = '需要 Pillow 才能转 PNG；原生 EMF 已保留'
+        return result
+    except Exception:
+        for leftover in (target, target.with_suffix('.png'), target.with_name(f'{target.stem}-compact.png')):
+            try:
+                if leftover.is_file():
+                    leftover.unlink()
+            except OSError:
+                pass
+        raise
 
 
 # ------------------------------------------------------------- 跨系统功能 ----
@@ -528,9 +551,12 @@ rem Run on a Windows PC with PSIM: PSIM writes the native model, solves it, expo
 rem Pure ASCII on purpose; the model name is read from kit.json.
 setlocal
 cd /d "%~dp0"
-set "PY=py -3"
-%PY% --version >nul 2>&1 || set "PY=python"
-%PY% -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>&1 || goto :nopython
+set "PY="
+set "CHK=import struct,sys; sys.exit(sys.version_info < (3, 10) or struct.calcsize('P') != 8)"
+for %%C in ("py -3-64" "py -3" "python") do (
+  if not defined PY %%~C -c "%CHK%" >nul 2>&1 && set "PY=%%~C"
+)
+if not defined PY goto :nopython
 rem PSIM_DIR is read by Python itself; passing it here would break on a trailing backslash.
 %PY% tools\native_psim.py build . || goto :fail
 exit /b 0
@@ -672,8 +698,8 @@ def package(plan_path, folder, name=None, reference=None):
         from render import render_plan
 
         render_plan(plan, folder / 'preview.render.png')
-    except ImportError:
-        pass  # 没有可选 PNG 后端时不生成预览，构建包本身不受影响
+    except (ImportError, RuntimeError):
+        pass  # 没有可选 PNG 后端或无系统字体时不生成预览，构建包本身不受影响
     return {
         'package': str(folder),
         'name': name,
@@ -755,12 +781,17 @@ def environment(psim_dir=None):
         'psim_dir': str(directory) if directory else None,
         'native_available': os.name == 'nt' and directory is not None,
         'portable_commands': [
+            'env',
             'check',
             'preflight',
             'plan-edit',
             'render',
             'presim',
             'waveforms',
+            'review',
+            'sweep',
+            'calc',
+            'sync-params',
             'package',
             'handoff',
             'receive',
@@ -774,6 +805,7 @@ def environment(psim_dir=None):
             'edit',
             'simulate',
             'export',
+            'build',
             'to-python',
             'open',
             'screenshot（窗口）',
@@ -853,17 +885,19 @@ def main():
     item.add_argument('--include', action='append', default=[])
     item.add_argument('--archive', action='store_true', help='过程文件另存 <名称>-archive/')
     item.add_argument('--clean', action='store_true', help='交付后删除工作目录里的缓存')
+    item.add_argument('--dry-run', action='store_true', help='仅演练列出将交付的文件，不实际复制')
     item = sub.add_parser('review', help='自动电气审阅 PSIM 模型与可选波形 CSV，输出 JSON/XLSX/DOCX')
     item.add_argument('plan', type=Path)
     item.add_argument('folder', type=Path)
-    item.add_argument('--csv', type=Path, help='可选：联动审阅仿真波形 CSV')
+    item.add_argument('--csv', '--waveforms', dest='csv', type=Path, help='可选：联动审阅仿真波形 CSV')
     item.add_argument('--fsw-hz', type=float, default=120000.0)
     item = sub.add_parser('sweep', help='批量扫工况（默认 7kW 36 工况），输出 sweep_summary.xlsx')
     item.add_argument('folder', type=Path)
     item.add_argument('--vac', help='逗号分隔输入电压，如 176,220,264')
     item.add_argument('--vout', help='逗号分隔输出电压，如 200,350,500,750')
     item.add_argument('--load', help='逗号分隔负载系数，如 0.2,0.5,1.0')
-    item.add_argument('--max-cases', '--count', dest='max_cases', type=int, help='限制运行工况数量')
+    item.add_argument('--max-cases', '--count', '--limit', dest='max_cases', type=int, help='限制运行工况数量')
+    item.add_argument('--params', type=Path, help='可选：损耗与系统参数 JSON')
     item.add_argument('--i-in-max', type=float, default=32.0, help='单相输入电流限幅（A），默认 32')
     item.add_argument('--schematic', type=Path, help='可选：Windows + PSIM 真机仿真目标 .psimsch')
     item = sub.add_parser('calc', help='生成 7kW 图腾柱 PFC + CLLC 设计计算书')
@@ -973,7 +1007,13 @@ def main():
             from deliver import deliver
 
             data = deliver(
-                args.work, args.output, args.name, args.include, archive=args.archive, clean_cache=args.clean
+                args.work,
+                args.output,
+                args.name,
+                args.include,
+                dry_run=args.dry_run,
+                archive=args.archive,
+                clean_cache=args.clean,
             )
         elif command == 'handoff':
             from native_job import prepare
@@ -996,6 +1036,7 @@ def main():
             vacs = [float(x) for x in args.vac.split(',')] if args.vac else (176.0, 220.0, 264.0)
             vouts = [float(x) for x in args.vout.split(',')] if args.vout else (200.0, 350.0, 500.0, 750.0)
             loads = [float(x) for x in args.load.split(',')] if args.load else (0.2, 0.5, 1.0)
+            loss_params = read_json(args.params) if args.params else None
             data = run_sweep_matrix(
                 args.folder,
                 vac_list=vacs,
@@ -1004,21 +1045,26 @@ def main():
                 max_cases=args.max_cases,
                 schematic_path=args.schematic,
                 psim_dir=args.psim_dir,
+                loss_params=loss_params,
                 i_in_max_a=args.i_in_max,
             )
         elif command == 'calc':
-            from params_sync import calculate_design, export_calc_reports
+            from params_sync import calculate_design, export_calc_report
 
             spec = read_json(args.spec) if args.spec else None
             calc = calculate_design(spec)
-            data = {'written': export_calc_reports(calc, args.output), 'params': calc['params']}
+            data = {
+                'written': export_calc_report(calc, args.output),
+                'params': calc['params'],
+                'disclaimer': calc['disclaimer'],
+            }
         elif command == 'sync-params':
-            from params_sync import sync_all_targets
+            from params_sync import sync_params
 
-            data = sync_all_targets(
+            data = sync_params(
                 read_json(args.params),
-                psim_out=args.psim_out,
-                simulink_out=args.simulink_out,
+                psim_txt_out=args.psim_out,
+                simulink_m_out=args.simulink_out,
             )
         else:
             plan = read_json(args.plan) if command == 'create' else None

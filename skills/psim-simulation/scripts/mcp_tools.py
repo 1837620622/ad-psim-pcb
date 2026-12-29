@@ -59,12 +59,20 @@ def _waveform(a, m):
         'fundamental_hz',
         'cycles',
         'threshold',
+        'xlsx',
+        'time',
+        'encoding',
+        'output',
     ):
         args += _optional(a, '--' + key.replace('_', '-'), key)
-    for signal in a.get('signals', []):
-        args += ['--signal', signal]
+    args += _repeat(a, '--signal', 'signals')
+    args += _repeat(a, '--switch', 'switch')
+    args += _repeat(a, '--capacitor', 'capacitor')
+    args += _repeat(a, '--inductor', 'inductor')
     if a.get('steady'):
         args.append('--steady')
+    if a.get('ac_input'):
+        args.append('--ac-input')
     return args
 
 
@@ -142,8 +150,8 @@ TOOLS = [
         'name': 'psim_check',
         'description': 'Layout check of a PSIM plan: orthogonal wires, grid, text overlap, text on symbols or '
         'wires, wires through symbols, simulation-control placement, font size and value notation.',
-        'schema': _schema({'plan': PLAN}, ['plan']),
-        'args': lambda a, m: ['check', m(a['plan'])],
+        'schema': _schema({'plan': PLAN, 'strict': {'type': 'boolean'}}, ['plan']),
+        'args': lambda a, m: ['check', m(a['plan']), *(['--strict'] if a.get('strict') else [])],
     },
     {
         'name': 'psim_preflight',
@@ -219,8 +227,8 @@ TOOLS = [
     {
         'name': 'psim_create',
         'description': 'Windows + PSIM: create the native psimsch from a plan through the PSIM API.',
-        'schema': _schema({'plan': PLAN, 'target': PATH}, ['plan', 'target']),
-        'args': lambda a, m: ['create', m(a['plan']), a['target']],
+        'schema': _schema({'plan': PLAN, 'target': PATH, 'overwrite': {'type': 'boolean'}}, ['plan', 'target']),
+        'args': lambda a, m: ['create', m(a['plan']), a['target'], *(['--overwrite'] if a.get('overwrite') else [])],
     },
     {
         'name': 'psim_inspect',
@@ -233,10 +241,21 @@ TOOLS = [
         'description': 'Windows + PSIM: change parameters of a native psimsch and save a copy. changes: '
         '[{"type":"R","name":"R1","parameters":{"Resistance":"200"}}].',
         'schema': _schema(
-            {'source': PATH, 'changes': {'type': 'string', 'description': 'JSON 文本或文件路径'}, 'target': PATH},
+            {
+                'source': PATH,
+                'changes': {'type': 'string', 'description': 'JSON 文本或文件路径'},
+                'target': PATH,
+                'overwrite': {'type': 'boolean'},
+            },
             ['source', 'changes', 'target'],
         ),
-        'args': lambda a, m: ['edit', a['source'], m(a['changes']), a['target']],
+        'args': lambda a, m: [
+            'edit',
+            a['source'],
+            m(a['changes']),
+            a['target'],
+            *(['--overwrite'] if a.get('overwrite') else []),
+        ],
     },
     {
         'name': 'psim_simulate',
@@ -265,9 +284,14 @@ TOOLS = [
         'name': 'psim_export',
         'description': 'Windows + PSIM: native EMF/PNG export with a text overlap/clipping/text-over-line review.',
         'schema': _schema(
-            {'source': PATH, 'target': {'type': 'string', 'description': '输出 .emf 路径'}}, ['source', 'target']
+            {
+                'source': PATH,
+                'target': {'type': 'string', 'description': '输出 .emf 路径'},
+                'dpi': {'type': 'integer'},
+            },
+            ['source', 'target'],
         ),
-        'args': lambda a, m: ['export', a['source'], a['target']],
+        'args': lambda a, m: ['export', a['source'], a['target'], *_optional(a, '--dpi', 'dpi')],
     },
     {
         'name': 'psim_measure',
@@ -290,6 +314,14 @@ TOOLS = [
                 'cycles': {'type': 'integer'},
                 'threshold': {'type': 'number'},
                 'steady': {'type': 'boolean'},
+                'ac_input': {'type': 'boolean'},
+                'switch': {'type': 'array', 'items': {'type': 'string'}},
+                'capacitor': {'type': 'array', 'items': {'type': 'string'}},
+                'inductor': {'type': 'array', 'items': {'type': 'string'}},
+                'xlsx': PATH,
+                'time': {'type': 'string'},
+                'encoding': {'type': 'string'},
+                'output': PATH,
             },
             ['csv'],
         ),
@@ -380,7 +412,10 @@ TOOLS = [
                 'vac': {'type': 'string'},
                 'vout': {'type': 'string'},
                 'load': {'type': 'string'},
+                'count': {'type': 'integer'},
                 'max_cases': {'type': 'integer'},
+                'i_in_max': {'type': 'number'},
+                'params': PATH,
                 'schematic': PATH,
             },
             ['folder'],
@@ -391,7 +426,10 @@ TOOLS = [
             *_optional(a, '--vac', 'vac'),
             *_optional(a, '--vout', 'vout'),
             *_optional(a, '--load', 'load'),
+            *_optional(a, '--count', 'count'),
             *_optional(a, '--max-cases', 'max_cases'),
+            *_optional(a, '--i-in-max', 'i_in_max'),
+            *_optional(a, '--params', 'params'),
             *_optional(a, '--schematic', 'schematic'),
         ],
     },

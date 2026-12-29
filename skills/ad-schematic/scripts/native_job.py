@@ -22,9 +22,13 @@ RESULT = 'native-result.json'
 RUN_BAT = r"""@echo off
 setlocal
 cd /d "%~dp0"
-set "PY=py -3"
-%PY% --version >nul 2>&1 || set "PY=python"
-%PY% -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1 || goto :nopython
+set "PY="
+for %%C in ("py -3-64" "py -3" "python") do (
+  if not defined PY (
+    %%~C -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1 && set "PY=%%~C"
+  )
+)
+if not defined PY goto :nopython
 %PY% tool\scripts\native_job.py run . || goto :fail
 exit /b 0
 :nopython
@@ -327,9 +331,13 @@ def run(job, *, ad_exe=None, psim_dir=None, timeout=180):
             raise RuntimeError('未找到原生软件；请在 Windows 上设置 AD_EXE 或 PSIM_DIR')
         if tool == 'ad':
             stage('create', ['create', plan, project])
-            schematic = project / f'{name}.SchDoc'
-            if digest(schematic) != digest(job / f'prepared/{name}.SchDoc'):
-                raise RuntimeError('Windows 生成的 SchDoc 与准备端生成的文件字节不一致')
+            prep_schs = sorted(p.name for p in (job / 'prepared').glob('*.SchDoc'))
+            proj_schs = sorted(p.name for p in project.glob('*.SchDoc'))
+            if not prep_schs or prep_schs != proj_schs:
+                raise RuntimeError(f'Windows 生成的 SchDoc 集合与准备端不一致：{proj_schs} vs {prep_schs}')
+            for sname in prep_schs:
+                if digest(project / sname) != digest(job / 'prepared' / sname):
+                    raise RuntimeError(f'Windows 生成的 {sname} 与准备端字节不一致')
             report['prepared_schdoc_byte_identical'] = True
             expected = project / 'expected.json'
             verified = stage(
@@ -341,7 +349,8 @@ def run(job, *, ad_exe=None, psim_dir=None, timeout=180):
                     *(['--expected', expected] if expected.is_file() else []),
                 ],
             )
-            picture = stage('export', ['export', schematic, output / 'drawing'])
+            export_target = project / f'{name}.PrjPcb' if len(prep_schs) > 1 else project / prep_schs[0]
+            picture = stage('export', ['export', export_target, output / 'drawing'])
             report['forecast'] = _forecast_ad(request, verified)
         else:
             report['solver'] = stage('version', ['version'])
@@ -356,11 +365,22 @@ def run(job, *, ad_exe=None, psim_dir=None, timeout=180):
             picture = stage('export', ['export', schematic, output / f'drawing/{name}.emf'])
         if not picture.get('text_review', {}).get('passed'):
             raise RuntimeError('原生文字审查未通过')
-        png = Path(picture.get('png', ''))
-        if not png.is_file():
+        png_paths = []
+        if picture.get('png'):
+            png_paths.append(Path(picture['png']))
+        elif isinstance(picture.get('sheets'), list):
+            for sh in picture['sheets']:
+                if isinstance(sh, dict) and sh.get('png'):
+                    png_paths.append(Path(sh['png']))
+        if not png_paths or not all(p.is_file() for p in png_paths):
             raise RuntimeError('Windows 执行端需要 Pillow 生成原生 PNG；EMF 已保留')
-        relative = png.relative_to(output).as_posix()
-        report.update(passed=True, native_preview={'path': relative, 'source': 'native_export', 'sha256': digest(png)})
+        previews = [
+            {'path': p.relative_to(output).as_posix(), 'source': 'native_export', 'sha256': digest(p)}
+            for p in png_paths
+        ]
+        report.update(passed=True, native_preview=previews[0])
+        if len(previews) > 1:
+            report['native_previews'] = previews
     except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
         report['error'] = str(error)
     report['files'] = inventory(output)
@@ -387,8 +407,8 @@ def _forecast_psim(presim, simulated):
     try:
         from compare_results import compare_waveforms
 
-        with presim.open(encoding='utf-8') as stream:
-            columns = stream.readline().strip().split(',')
+        with presim.open(encoding='utf-8-sig') as stream:
+            columns = [c.strip() for c in stream.readline().strip().split(',')]
         common = [c for c in columns if c != 'Time' and c in simulated.get('columns', [])]
         if not common:
             return {'status': 'no_common_columns', 'presim_columns': columns}

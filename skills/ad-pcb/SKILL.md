@@ -2,7 +2,7 @@
 name: ad-pcb
 description: Review and plan Altium Designer PCBs (.PcbDoc) and KiCad 6-9 PCBs (.kicad_pcb) for high-voltage power electronics (e.g. 7kW SiC PFC + CLLC DC chargers). Computes IPC-2152 trace widths and via arrays, exports Net Class JSON and KiCad 9+ .kicad_dru rules, supports 4 fab presets (hv-industrial-2oz, jlcpcb-4l-2oz, jlcpcb-2l, pcbway-2oz), compares schematic and PCB bidirectionally, runs 12-dimension HV isolation/Keepout/gate-loop/DFM checks, renders engineering-drawing-style SVG/PNG review previews (frame, zones, title block, board-size callouts, keepout bands and must-fix markers), and exports JSON/XLSX/DOCX reports. CLI-first with zero idle memory; optional MCP tools available.
 license: Proprietary commercial authorization required. See LICENSE.
-compatibility: Python 3.10+ (standard library) for calculations, offline AD/KiCad ingestion, 12-dimension PCB review, SVG rendering, .kicad_dru export and XLSX/DOCX reports on any OS. PNG rendering uses Pillow or resvg-py. Native .PcbDoc export requires Windows with Altium Designer.
+compatibility: Python 3.10+ (standard library) for calculations, offline AD/KiCad ingestion, 12-dimension PCB review, SVG rendering, .kicad_dru export and XLSX/DOCX reports on any OS. PNG rendering uses Pillow. Native .PcbDoc export requires Windows with Altium Designer.
 ---
 
 # AD / KiCad PCB（工业级高压电源规划、12 维审板与预览）

@@ -179,6 +179,20 @@ jobs:
           files = sorted(p.name for p in pathlib.Path('delivery/RC').rglob('*') if p.is_file())
           assert files == ['RC_Filter.PrjPcb', 'RC_Filter.SchDoc'], files
           "
+      - name: PCB guide with the installed skill
+        working-directory: ${{ runner.temp }}/work
+        run: |
+          pcb="$SKILLS_HOME/.claude/skills/ad-pcb/scripts/native_pcb.py"
+          mkdir -p pcb/work && cd pcb
+          "$PY" "$pcb" rules work/rules.json --copper-oz 2.0 --kicad-dru work/hv.kicad_dru > rules.json
+          "$PY" "$pcb" review "$SKILLS_HOME/.claude/skills/ad-pcb/assets/charger-7kw/pcb-good.json" work/rev --fab jlcpcb-4l-2oz --sch-ir "$SKILLS_HOME/.claude/skills/ad-schematic/assets/charger-7kw/good-plan.json" > rev.json
+          "$PY" "$pcb" deliver work/rev delivery/ --name PCB --clean > deliver.json
+          "$PY" -c "
+          import json, pathlib
+          load = lambda name: json.loads(pathlib.Path(name).read_text(encoding='utf-8'))
+          assert pathlib.Path('work/hv.kicad_dru').is_file()
+          assert load('rev.json')['summary']['passed'] is True
+          "
       - name: PSIM guide with the installed skill
         working-directory: ${{ runner.temp }}/work
         run: |
@@ -193,6 +207,8 @@ jobs:
           "$PY" "$psim" render work/plan2.json "view.$ext" > render.json
           "$PY" "$psim" preflight work/plan2.json preflight/ > preflight.json
           "$PY" "$psim" presim work/plan2.json work/presim.csv > presim.json
+          "$PY" "$psim" calc work/calc --spec "$SKILLS_HOME/.claude/skills/ad-schematic/assets/charger-7kw/params-7kw.json" > calc.json
+          "$PY" "$psim" sync-params "$SKILLS_HOME/.claude/skills/ad-schematic/assets/charger-7kw/params-7kw.json" --psim-out work/synced/params.txt --simulink-out work/synced/params.m > sync.json
           "$PY" "$psim" waveforms work/presim.csv work/ > waveforms.json
           test -f work/presim-waveforms.xlsx && test -f "work/presim-waveforms.$ext"
           cp work/presim.csv work/original.csv

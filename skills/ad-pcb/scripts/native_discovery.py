@@ -32,6 +32,8 @@ def installed_locations(product):
                                     if field == 'DisplayIcon':
                                         match = re.match(r'^"([^"]+)"', value)
                                         value = match.group(1) if match else re.sub(r',-?\d+$', '', value)
+                                    else:
+                                        value = value.strip('"')
                                     if not value:
                                         continue
                                     path = Path(os.path.expandvars(value))

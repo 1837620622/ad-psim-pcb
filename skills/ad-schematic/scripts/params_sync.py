@@ -94,8 +94,11 @@ UNIT_SCALE = {
     'n': 1e-9,
     'u': 1e-6,
     'µ': 1e-6,
+    'μ': 1e-6,
     'm': 1e-3,
     '': 1.0,
+    'R': 1.0,
+    'r': 1.0,
     'k': 1e3,
     'K': 1e3,
     'M': 1e6,
@@ -104,21 +107,27 @@ UNIT_SCALE = {
 
 
 def parse_si(text):
-    """解析工程值字符串（如 '220uH', '4.7k', '470uF/450V', '0.1u', '100nF'）为 SI 数值。"""
+    """解析工程值字符串（如 '220uH', '4.7k', '4R7', '0R', '470μF/450V', '2.2nF Y1'）为 SI 数值。"""
     if isinstance(text, (int, float)) and not isinstance(text, bool):
         return float(text)
     s = str(text or '').strip()
     if not s:
         return None
-    # 去掉末尾斜杠后的耐压描述（如 470uF/450V）
+    # 去掉斜杠后的耐压描述及括号/空格后的精度、材质、安规后缀
     s = s.split('/', 1)[0].strip()
-    match = re.match(r'^([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*([pnuµmkKMG]?)\s*(?:[FHΩohmHzVA]|Ohm|OHM)?$', s)
+    s = re.split(r'[\s,(]', s, maxsplit=1)[0].strip()
+    if not s:
+        return None
+    # 处理 4k7、2u2、4R7、0R01、1m5 这种缩写写法
+    m2 = re.fullmatch(r'(\d+)([pnuµμmRrKkMG])(\d+)(?:Hz|HZ|Ohm|OHM|ohm|[FHΩΩVA])?', s)
+    if m2:
+        val = float(f'{m2.group(1)}.{m2.group(3)}')
+        return val * UNIT_SCALE[m2.group(2)]
+    match = re.fullmatch(
+        r'([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*([pnuµμmRrKkMG]?)\s*(?:Hz|HZ|hz|Ohm|OHM|ohm|[FHΩfhrRVA])?',
+        s,
+    )
     if not match:
-        # 处理 4k7、2u2 这种缩写写法
-        m2 = re.match(r'^(\d+)([pnuµmkKMG])(\d+)\s*[FHΩohmHz]?$', s)
-        if m2:
-            val = float(f'{m2.group(1)}.{m2.group(3)}')
-            return val * UNIT_SCALE[m2.group(2)]
         return None
     return float(match.group(1)) * UNIT_SCALE.get(match.group(2), 1.0)
 
@@ -251,7 +260,9 @@ def calculate_design(spec=None):
         f'{n_cbus} 颗 {unit_uf:.0f}uF/{pfc["cbus_unit_v"]:.0f}V 并联 (总 {n_cbus * unit_uf:.0f}uF)',
         f'工频二倍频纹波电流约 {i_cbus_lf_rms:.1f}A_rms；'
         '须再就近并联 450V~630V 薄膜吸收电容（如 2~4.7uF）吸收高频脉动；'
-        f'注：450V 电容在 400V 母线下仅余 11% 裕量，建议评估 500V 额定或两串均压（降额 0.8 需 >=500V）',
+        f'注：{pfc["cbus_unit_v"]:.0f}V 电容在 {vbus_nom:.0f}V 母线下裕量 '
+        f'{((float(pfc["cbus_unit_v"]) - vbus_nom) / float(pfc["cbus_unit_v"]) * 100.0):.1f}%'
+        f'（按 0.8 降额建议 >= {vbus_nom / 0.8:.0f}V）',
     )
 
     # 4. CLLC 谐振腔
@@ -546,10 +557,12 @@ def _psim_txt(params):
 
 
 def _simulink_m(params, name='charger_7kw'):
+    safe_name = re.sub(r'[\r\n]+', ' ', str(name)).strip()
+    m_name = safe_name.replace("'", "''")
     lines = [
-        f'%% {name} 参数初始化脚本（由单一参数源 params.json 自动生成，请勿手工分别修改）',
+        f'%% {safe_name} 参数初始化脚本（由单一参数源 params.json 自动生成，请勿手工分别修改）',
         'clear params;',
-        f"params.name = '{name}';",
+        f"params.name = '{m_name}';",
         f'params.P_rated = {params["P_rated"]:.6g};        % 额定输出功率 [W]',
         f'params.V_ac_min = {params["V_ac_min"]:.6g};      % 最低输入电压 [Vrms]',
         f'params.V_ac_nom = {params["V_ac_nom"]:.6g};      % 标称输入电压 [Vrms]',
@@ -636,10 +649,12 @@ def _apply_to_ad_plan(plan, value_map, binding):
 
 def sync_params(params_doc, *, ad_plan_in=None, ad_plan_out=None, psim_txt_out=None, simulink_m_out=None):
     """根据同一份 params JSON 同步生成 AD 器件值、PSIM 参数文件与 Simulink .m 文件。"""
-    if 'params' in params_doc and 'spec' in params_doc:
-        params = params_doc['params']
-        binding = params_doc['spec'].get('binding', DEFAULT_SPEC['binding'])
-        name = params_doc.get('project_name', 'charger_7kw')
+    if 'params' in params_doc:
+        base_calc = calculate_design(params_doc.get('spec'))
+        params = dict(base_calc['params'])
+        params.update(params_doc['params'])
+        binding = (params_doc.get('spec') or {}).get('binding', DEFAULT_SPEC['binding'])
+        name = params_doc.get('project_name', base_calc['project_name'])
     else:
         calc = calculate_design(params_doc)
         params = calc['params']
@@ -735,9 +750,14 @@ def compare_params_with_design(params_doc, components, tol_pct=5.0):
         ref = comp['ref']
         text = str(comp.get('value', '')) + ' ' + str(comp.get('params', {}).get('TurnsRatio', ''))
         m = re.search(r'(?:n\s*=\s*)?(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)', text)
+        m_n = None if m else re.search(r'\bn\s*=\s*(\d+(?:\.\d+)?)', text, re.I)
         expected_n = params.get('n_turn')
-        if m and expected_n:
+        actual_n = None
+        if m:
             actual_n = float(m.group(1)) / max(float(m.group(2)), 1e-9)
+        elif m_n:
+            actual_n = float(m_n.group(1))
+        if actual_n is not None and expected_n:
             err = abs(actual_n - expected_n) / expected_n * 100.0
             if err > tol_pct:
                 mismatches.append(

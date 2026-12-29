@@ -267,6 +267,15 @@ def parse(records):
         location = (coord(r, 'LOCATION.X'), coord(r, 'LOCATION.Y'))
         if kind == '2' and owner is not None:
             flags = int(num(r, 'PINCONGLOMERATE'))
+            # 跳过隐藏引脚与非当前部件/显示模式的引脚
+            p_part = str(r.get('OWNERPARTID', '-1'))
+            p_mode = str(r.get('OWNERPARTDISPLAYMODE', '0'))
+            o_part = str(owner.get('part_id', '1'))
+            o_mode = str(owner.get('display_mode', '0'))
+            if (flags & 4) or r.get('ISHIDDEN') == 'T':
+                continue
+            if p_part not in ('-1', '0', o_part) or p_mode != o_mode:
+                continue
             direction = flags & 3
             length = coord(r, 'PINLENGTH')
             dx, dy = DIRS[direction]
@@ -664,11 +673,6 @@ def check_records(records, pin_map=None, grid=10):
         endpoints.add(sp['at'])
         endpoints.add(sp['end'])
     for sym in model.get('sheet_symbols', []):
-        bx1, by1, bx2, by2 = sym['box']
-        for seg in wires:
-            for p in seg:
-                if bx1 <= p[0] <= bx2 and by1 <= p[1] <= by2:
-                    endpoints.add(p)
         for entry in sym.get('entries', []):
             if 'at' in entry:
                 endpoints.add(entry['at'])
@@ -1216,7 +1220,12 @@ def check_plan(plan, preview=None, scale=4.0):
         sheet_results = {}
         all_findings = list(hier['findings'])
         for s in plan['sheets']:
-            one = dict(s, units=s.get('units', plan.get('units', '10mil')), grid=s.get('grid', plan.get('grid', 10)))
+            one = dict(
+                s,
+                units=s.get('units', plan.get('units', '10mil')),
+                grid=s.get('grid', plan.get('grid', 10)),
+                libraries=s.get('libraries', plan.get('libraries', [])),
+            )
             sh = build(one)
             r, _, _ = check_records(sh.records, one.get('pin_map'), grid=one['grid'])
             sheet_results[s['name']] = r['summary']
@@ -1262,7 +1271,7 @@ def main():
         if args.output:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(text + '\n', encoding='utf-8')
-        brief = {k: result[k] for k in ('summary', 'metrics')}
+        brief = {k: result[k] for k in ('summary', 'metrics', 'sheets', 'hierarchy') if k in result}
         brief['findings'] = [f for f in result['findings'] if f['severity'] != 'info'] or result['findings']
         if 'preview' in result:
             brief['preview'] = result['preview']

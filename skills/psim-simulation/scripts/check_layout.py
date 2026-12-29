@@ -98,15 +98,19 @@ def check_plan(plan, grid=10):
         if kind == 'SIMCONTROL':
             if box:
                 clocks.append(box)
-        elif 'PORTS' in attrs:
-            start = element_ports(e)[0]
-            ports.extend(element_ports(e))
+        elif 'PORTS' in attrs or ('POINT' in attrs and kind != 'TEXT'):
+            if 'PORTS' in attrs:
+                start = element_ports(e)[0]
+            else:
+                start = tuple(float(v) for v in re.findall(r'-?\d+(?:\.\d+)?', str(attrs['POINT']))[:2])
+            if 'PORTS' in attrs:
+                ports.extend(element_ports(e))
             if box:
                 symbols.append((name or kind, box))
                 parts.extend((name or kind, part) for part in symbol_parts(e))
             if kind not in SYMBOLS or SYMBOLS[kind].get('calibrated') is False:
                 uncalibrated.add(kind)
-            if any(abs(v / grid - round(v / grid)) > 1e-9 for v in start):
+            if len(start) == 2 and any(abs(v / grid - round(v / grid)) > 1e-9 for v in start):
                 add(
                     'warning',
                     'PORT_OFF_GRID',

@@ -2022,7 +2022,7 @@
       "net": "DRV_Q1_G",
       "layer": "Top",
       "x1_mm": 68,
-      "y1_mm": 120,
+      "y1_mm": 121,
       "x2_mm": 68,
       "y2_mm": 128,
       "width_mm": 0.8
@@ -2031,7 +2031,7 @@
       "net": "DRV_Q1_KS",
       "layer": "Top",
       "x1_mm": 72,
-      "y1_mm": 120,
+      "y1_mm": 121,
       "x2_mm": 72,
       "y2_mm": 128,
       "width_mm": 0.8
@@ -2040,7 +2040,7 @@
       "net": "DRV_Q2_G",
       "layer": "Top",
       "x1_mm": 82,
-      "y1_mm": 120,
+      "y1_mm": 121,
       "x2_mm": 82,
       "y2_mm": 128,
       "width_mm": 0.8
@@ -2049,7 +2049,7 @@
       "net": "DRV_Q2_KS",
       "layer": "Top",
       "x1_mm": 86,
-      "y1_mm": 120,
+      "y1_mm": 121,
       "x2_mm": 86,
       "y2_mm": 128,
       "width_mm": 0.8

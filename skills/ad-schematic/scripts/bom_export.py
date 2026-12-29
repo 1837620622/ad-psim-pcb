@@ -28,7 +28,17 @@ def _is_dnp(part):
     value = part.get('dnp')
     if isinstance(value, bool):
         return value
-    return str(value or '').strip().lower() in ('1', 'true', 'yes', 'y', 'dnp')
+    if str(value or '').strip().lower() in ('1', 'true', 'yes', 'y', 'dnp', 'dni'):
+        return True
+    params = part.get('params') or {}
+    for k, v in params.items():
+        ku = str(k).strip().upper()
+        vu = str(v or '').strip().lower()
+        if ku in ('DNP', 'DNI') and vu in ('1', 'true', 'yes', 'y', 'dnp', 'dni'):
+            return True
+        if ku in ('FITTED', 'POPULATE') and vu in ('0', 'false', 'no', 'n', 'not fitted'):
+            return True
+    return False
 
 
 def check_bom_completeness(parts):
@@ -40,6 +50,19 @@ def check_bom_completeness(parts):
     refs = defaultdict(list)
     for part in parts:
         ref = str(part.get('ref', '') or '').strip()
+        if not ref:
+            errors.append(
+                {
+                    'severity': 'error',
+                    'code': 'BOM_REF_MISSING',
+                    'ref': '?',
+                    'sheet': part.get('sheet', ''),
+                    'missing': ['Ref/位号'],
+                    'message': '存在缺少位号的器件记录',
+                    'hint': '为每个器件补齐唯一位号后再导出 BOM。',
+                }
+            )
+            continue
         refs[ref].append(part.get('sheet', ''))
         if _is_dnp(part):
             continue
@@ -110,14 +133,14 @@ def export_bom_xlsx(parts, path):
         groups[key].append(part)
 
     summary_rows = []
-    for idx, (key, members) in enumerate(sorted(groups.items(), key=lambda kv: kv[1][0].get('ref', '')), 1):
-        refs = ', '.join(sorted(m.get('ref', '') for m in members))
+    for idx, (key, members) in enumerate(sorted(groups.items(), key=lambda kv: str(kv[1][0].get('ref') or '')), 1):
+        refs = ', '.join(sorted(str(m.get('ref') or '') for m in members))
         val, fp, mpn, mfg, vr, cr, pr, desc = key
-        sheets = ', '.join(sorted({m.get('sheet', '') for m in members if m.get('sheet')}))
+        sheets = ', '.join(sorted({str(m.get('sheet') or '') for m in members if m.get('sheet')}))
         summary_rows.append([idx, refs, len(members), val, fp, mpn, mfg, vr, cr, pr, desc, sheets])
 
     detail_rows = []
-    for idx, part in enumerate(sorted(parts, key=lambda p: (p.get('sheet', ''), p.get('ref', ''))), 1):
+    for idx, part in enumerate(sorted(parts, key=lambda p: (str(p.get('sheet') or ''), str(p.get('ref') or ''))), 1):
         detail_rows.append(
             [
                 idx,

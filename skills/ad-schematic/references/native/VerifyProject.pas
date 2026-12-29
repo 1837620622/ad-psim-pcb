@@ -79,7 +79,6 @@ Begin
                 End;
             End;
             NetLines.SaveToFile('__NETS__');
-            NetLines.Free;
             For J := 0 To Project.DM_ViolationCount - 1 Do
             Begin
                 Violation := Project.DM_Violations(J);
@@ -92,17 +91,22 @@ Begin
             If Ok Then Lines.Add('DM_Compile_return=True')
             Else Lines.Add('DM_Compile_return=False');
             If Cancelled Then Lines.Add('Cancelled=True') Else Lines.Add('Cancelled=False');
+            NetLines.Clear;
+            Messages := Workspace.DM_MessagesManager;
+            If Messages <> Nil Then
+            Begin
+                For J := 0 To Messages.MessagesCount - 1 Do
+                Begin
+                    Item := Messages.Messages(J);
+                    NetLines.Add('[' + Item.MsgClass + '] ' + Item.Text);
+                End;
+            End;
+            NetLines.SaveToFile('__MESSAGES__');
+            NetLines.Free;
             Lines.Add('Complete');
             Lines.SaveToFile('__STATUS__');
-            Lines.Clear;
-            Messages := Workspace.DM_MessagesManager;
-            For J := 0 To Messages.MessagesCount - 1 Do
-            Begin
-                Item := Messages.Messages(J);
-                Lines.Add('[' + Item.MsgClass + '] ' + Item.Text);
-            End;
-            Lines.SaveToFile('__MESSAGES__');
             Lines.Free;
+            Break;
         End;
     End;
     If Not Found Then

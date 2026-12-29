@@ -218,24 +218,26 @@ def annotate_schdoc_copies(source_files, report, out_dir, *, max_notes_per_sheet
         limit = max(0, int(max_notes_per_sheet))
         limited = matched[:limit]
         count = 0
+        dup_by_ref = {}
         for item in limited:
             first_ref = (item.get('refs') or '').split(',')[0].strip()
             x, y = part_loc.get(first_ref, (40, 40 + count * 35))
+            dup_idx = dup_by_ref.get(first_ref, 0)
+            dup_by_ref[first_ref] = dup_idx + 1
             text = f'[#{item["id"]} {item["severity"]}] {item["issue"]}'
             # 截断并确保 GBK 安全
             text = text[:120].encode('gbk', errors='replace').decode('gbk')
-            helper.note(x + 10, y + 10, x + 180, y + 40, text)
+            helper.note(x + 10, y + 10 + dup_idx * 35, x + 180, y + 40 + dup_idx * 35, text)
             count += 1
         helper.records[0]['WEIGHT'] = str(len(helper.records) - 1)
         header = b''.join(encode(r) for r in helper.records)
-        write_compound(
-            dst,
-            {
-                'FileHeader': header,
-                'Storage': encode({'HEADER': 'Icon storage'}),
-                'Additional': encode({'HEADER': helper.records[0].get('HEADER', '')}),
-            },
-        )
+        from schdoc import read_compound
+
+        orig_streams = read_compound(src)
+        orig_streams['FileHeader'] = header
+        orig_streams.setdefault('Storage', encode({'HEADER': 'Icon storage'}))
+        orig_streams.setdefault('Additional', encode({'HEADER': helper.records[0].get('HEADER', '')}))
+        write_compound(dst, orig_streams)
         entry = {
             'source': str(src),
             'annotated': str(dst),

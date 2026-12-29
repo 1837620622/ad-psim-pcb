@@ -16,7 +16,7 @@ import sys
 from psim_plan import SYMBOLS, kind, on_segment, ports, wire_points
 
 SUFFIX = {'G': 1e9, 'M': 1e6, 'k': 1e3, 'K': 1e3, 'm': 1e-3, 'u': 1e-6, 'n': 1e-9, 'p': 1e-12, 'f': 1e-15}
-SUPPORTED = {'R', 'L', 'C', 'VDC', 'VSIN', 'VP', 'GROUND', 'SIMCONTROL', 'WIRE', 'TEXT', 'TEXTLINK'}
+SUPPORTED = {'R', 'L', 'C', 'VDC', 'VSIN', 'VP', 'LABEL', 'GROUND', 'SIMCONTROL', 'WIRE', 'TEXT', 'TEXTLINK'}
 ALIASES = {
     'amplitude': ('Amplitude', 'Peak Amplitude', 'Vpeak'),
     'frequency': ('Frequency', 'Freq'),
@@ -57,16 +57,24 @@ def nets(plan):
     def union(a, b):
         parent[find(a)] = find(b)
 
-    wires, grounds = [], []
+    wires, grounds, labels = [], [], {}
     for element in plan['elements']:
-        if kind(element) == 'WIRE':
+        t = kind(element)
+        if t == 'WIRE':
             a, b = wire_points(element)
             wires.append((a, b))
             union(a, b)
-        for p in ports(element):
+        pts = ports(element)
+        for p in pts:
             find(p)
-            if kind(element) == 'GROUND':
+            if t == 'GROUND':
                 grounds.append(p)
+        if t == 'LABEL' and element.get('name') and pts:
+            nm = element['name']
+            if nm in labels:
+                union(labels[nm], pts[0])
+            else:
+                labels[nm] = pts[0]
     if not grounds:
         raise ValueError('电路没有地（Ground），无法确定参考点')
     points = list(parent)
@@ -135,6 +143,10 @@ class Circuit:
         self.print_step = max(1, round(value(attrs.get('PRINTSTEP', 1), 'PRINTSTEP')))
         if not (self.step > 0 and self.total > self.step):
             raise ValueError('TIMESTEP 须为正，TOTALTIME 须大于 TIMESTEP')
+        if self.print_time >= self.total:
+            raise ValueError('PRINTTIME 须小于 TOTALTIME')
+        if round(self.total / self.step) > 2_000_000:
+            raise ValueError('预仿真总步数超过 200 万上限，请增大 TIMESTEP 或缩短 TOTALTIME')
         self.node, count = nets(plan)
         self.uncalibrated = sorted(
             {e.get('name') or kind(e) for e in plan['elements'] if SYMBOLS.get(kind(e), {}).get('calibrated') is False}
@@ -146,6 +158,11 @@ class Circuit:
                 field = {'R': 'Resistance', 'L': 'Inductance', 'C': 'Capacitance'}[t]
                 if field not in a:
                     raise ValueError(f'{name} 缺少 {field}')
+                for ic_key in ('Initial_Voltage', 'Initial Voltage', 'Initial_Current', 'Initial Current'):
+                    if ic_key in a and abs(value(a[ic_key], f'{name}.{ic_key}')) > 0:
+                        raise ValueError(
+                            f'离线预仿真暂不支持非零初始条件 {name}.{ic_key}={a[ic_key]}；请交给 Windows PSIM 求解'
+                        )
                 amount = value(a[field], f'{name}.{field}')
                 if amount <= 0:
                     raise ValueError(f'{name}.{field} 须为正数')
@@ -184,11 +201,41 @@ class Circuit:
         return source['offset'] + source['peak'] * math.sin(angle)
 
     def matrix(self, initial):
-        """initial=True 求 t=0 的一致初值：电容视作 0 V 电压源，电感视作 0 A 电流源。"""
+        """initial=True 求 t=0+ 的一致初值（纯电感内部节点按 1/L 感抗分压）；否则为固定步长梯形伴随矩阵。"""
         n = self.size + (sum(p['type'] == 'C' for p in self.passives) if initial else 0)
         m = [[0.0] * n for _ in range(n)]
         if initial:
-            # t=0 时电感按开路处理，只经电感相连的节点会悬空：对地加极小电导（与 SPICE 的 gmin 同理）。
+            # 确定常规节点（接有 R/C/电源）；仅对纯电感内部节点写入 1/L 感抗分压，
+            # 常规节点保持 t=0+ 时 i_L(0+)=0 不受电导污染。
+            anchored = set()
+            for source in self.sources:
+                for node in source['nodes']:
+                    if node:
+                        anchored.add(node)
+            for part in self.passives:
+                if part['type'] in ('R', 'C'):
+                    for node in part['nodes']:
+                        if node:
+                            anchored.add(node)
+            pure_ind = set()
+            for part in self.passives:
+                if part['type'] == 'L':
+                    for node in part['nodes']:
+                        if node and node not in anchored:
+                            pure_ind.add(node)
+            for part in self.passives:
+                if part['type'] == 'L':
+                    a, b = part['nodes']
+                    inv_l = 1.0 / part['value']
+                    if a in pure_ind:
+                        m[a - 1][a - 1] += inv_l
+                        if b:
+                            m[a - 1][b - 1] -= inv_l
+                    if b in pure_ind:
+                        m[b - 1][b - 1] += inv_l
+                        if a:
+                            m[b - 1][a - 1] -= inv_l
+            # 对完全孤立节点保留极小电导（与 SPICE gmin 同理）。
             for k in range(self.nodes):
                 m[k][k] += 1e-12
 
@@ -221,7 +268,7 @@ class Circuit:
         return m
 
     def run(self):
-        # t = 0：一致初值（电容电压 0、电感电流 0，与 PSIM 默认的零初始状态一致）。
+        # t = 0+：一致初值（电容电压 0、电感电流 0，纯电感割集按 1/L 感抗分压）。
         factored = lu(self.matrix(True))
         rhs = [0.0] * len(factored[0])
         for k, source in enumerate(self.sources):
@@ -233,7 +280,6 @@ class Circuit:
             a, b = part['nodes']
             v = (x[a - 1] if a else 0.0) - (x[b - 1] if b else 0.0)
             if part['type'] == 'C':
-                # 支路电流按 MNA 约定从第一个端口经元件流向第二个端口。
                 state.append({'v': 0.0, 'i': x[next(caps)]})
             elif part['type'] == 'L':
                 state.append({'v': v, 'i': 0.0})
@@ -261,7 +307,6 @@ class Circuit:
                     g = self.step / (2 * part['value'])
                     source = s['i'] + g * s['v']
                 history.append(source)
-                # 支路电流 i = g·v + source，从 a 流向 b：移到右端即 a 处减、b 处加。
                 if a:
                     rhs[a - 1] -= source
                 if b:
@@ -272,8 +317,11 @@ class Circuit:
                 v = (x[a - 1] if a else 0.0) - (x[b - 1] if b else 0.0)
                 if part['type'] == 'R':
                     s.update(v=v, i=v / part['value'])
+                elif part['type'] == 'C':
+                    g = 2 * part['value'] / self.step
+                    s.update(v=v, i=g * v + source)
                 else:
-                    g = 2 * part['value'] / self.step if part['type'] == 'C' else self.step / (2 * part['value'])
+                    g = self.step / (2 * part['value'])
                     s.update(v=v, i=g * v + source)
             if time + 1e-12 * self.step < self.print_time or n % self.print_step:
                 continue
@@ -299,11 +347,17 @@ def checks(circuit):
             }
         )
     resistance = [p['value'] for p in circuit.passives if p['type'] == 'R']
+    inductors = [p['value'] for p in circuit.passives if p['type'] == 'L']
+    capacitors = [p['value'] for p in circuit.passives if p['type'] == 'C']
     for p in circuit.passives:
         if p['type'] == 'C' and resistance:
             taus += [p['value'] * r for r in resistance]
         if p['type'] == 'L' and resistance:
             taus += [p['value'] / r for r in resistance]
+    if inductors and capacitors:
+        for lv in inductors:
+            for cv in capacitors:
+                taus.append(2.0 * math.pi * math.sqrt(lv * cv))
     if taus:
         fast, slow = min(taus), max(taus)
         if circuit.step > fast / 20:

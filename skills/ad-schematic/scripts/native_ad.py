@@ -21,7 +21,21 @@ import time
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parent / 'references' / 'native'
 DIRECTIONS = {'right': 0, 'up': 1, 'left': 2, 'down': 3}
-ELECTRICAL = {'input': 0, 'bidirectional': 1, 'output': 2, 'open_collector': 3, 'passive': 4, 'power': 7}
+ELECTRICAL = {
+    'input': 0,
+    'bidirectional': 1,
+    'output': 2,
+    'open_collector': 3,
+    'passive': 4,
+    'hiz': 5,
+    'open_emitter': 6,
+    'power': 7,
+}
+
+
+def _pascal_literal(text):
+    """转义 Pascal 单引号字符串字面量，防止路径含 ' 时破坏 DelphiScript 语法。"""
+    return str(text).replace("'", "''")
 
 
 def write_json(path, data):
@@ -241,10 +255,11 @@ def create(plan, folder, allow_layout_errors=False):
             details = '; '.join(f'{f["code"]}: {f["message"]}' for f in hier['findings'] if f['severity'] == 'error')
             raise ValueError(f'多页层次检查有 {hier["errors"]} 个 error，未写出工程：{details[:600]}')
         folder.mkdir(parents=True, exist_ok=True)
-        written_sheets = []
+        built_sheets = []
         merged_pin_map = {}
         doc_lines = []
         total_parts = 0
+        # 先完成全部子页 build 与预检，全过再统一写盘，防止中途失败残留半成品
         for idx, s in enumerate(plan['sheets'], 1):
             sname = s['name']
             one = dict(
@@ -263,6 +278,9 @@ def create(plan, folder, allow_layout_errors=False):
             sp = folder / f'{sname}.SchDoc'
             if sp.exists():
                 raise FileExistsError(f'输出图纸已存在：{sp}')
+            built_sheets.append((idx, sname, sp, sh, one))
+        written_sheets = []
+        for idx, _sname, sp, sh, one in built_sheets:
             sh.save(sp)
             written_sheets.append(str(sp))
             doc_lines.append(
@@ -357,7 +375,12 @@ def preflight(plan, folder, require_bom=False):
         total_errors = hier['errors'] + len(bom_errors)
         total_warnings = hier['warnings']
         for s in plan['sheets']:
-            one = dict(s, units=s.get('units', plan.get('units', '10mil')), grid=s.get('grid', plan.get('grid', 10)))
+            one = dict(
+                s,
+                units=s.get('units', plan.get('units', '10mil')),
+                grid=s.get('grid', plan.get('grid', 10)),
+                libraries=s.get('libraries', plan.get('libraries', [])),
+            )
             sh = build(one)
             lay, _, _ = check_records(sh.records, one.get('pin_map'), grid=one['grid'])
             total_errors += lay['summary']['errors']
@@ -485,7 +508,7 @@ def invoke(ad_exe, script, procedure, job, timeout):
             text = status.read_text(encoding='utf-8-sig', errors='replace')
             if re.search(r'(?m)^Failed=', text):
                 raise RuntimeError('AD 原生脚本报告失败：' + text.strip()[-500:])
-            if 'Complete' in text:
+            if re.search(r'(?m)^Complete\r?$', text):
                 return text
         time.sleep(0.25)
     raise TimeoutError('AD 未在时限内写出完成状态；检查脚本面板，不要把旧输出当成功')
@@ -520,7 +543,9 @@ def verify(ad_exe, project, folder, timeout, expected=None):
     def stage_document(match):
         source = (project.parent / match.group(1).strip()).resolve()
         if not source.is_file():
-            raise FileNotFoundError(source)
+            if source.suffix.lower() == '.schdoc':
+                raise FileNotFoundError(source)
+            return f'DocumentPath={match.group(1).strip()}'
         try:
             relative = source.relative_to(project.parent)
         except ValueError:
@@ -544,7 +569,7 @@ def verify(ad_exe, project, folder, timeout, expected=None):
         ('__MESSAGES__', 'messages.txt'),
         ('__NETS__', 'nets.txt'),
     ):
-        script = script.replace(placeholder, str(job / name))
+        script = script.replace(placeholder, _pascal_literal(job / name))
     target = job / 'Verify.pas'
     target.write_text(script, encoding='ascii')
     invoke(ad_exe, target, 'VerifyProject', job, timeout)
@@ -656,7 +681,9 @@ def export(ad_exe, schematic, folder, timeout, dpi):
     folder.mkdir(parents=True, exist_ok=True)
     job = job_folder()
     script = (NATIVE / 'ExportSchematic.pas').read_text('ascii')
-    script = script.replace('__INPUTS__', str(job / 'inputs.txt')).replace('__STATUS__', str(job / 'status.txt'))
+    script = script.replace('__INPUTS__', _pascal_literal(job / 'inputs.txt')).replace(
+        '__STATUS__', _pascal_literal(job / 'status.txt')
+    )
     target = job / 'Export.pas'
     target.write_text(script, encoding='ascii')
 
@@ -674,8 +701,13 @@ def export(ad_exe, schematic, folder, timeout, dpi):
         invoke(ad_exe, target, 'ExportSchematic', job, timeout)
         sheets = []
         failed_sheets = []
-        for orig, raw_emf in pairs:
-            one = _finalize_emf_and_png(raw_emf.read_bytes(), folder, orig.stem, dpi, raw_emf)
+        used_stems = set()
+        for idx, (orig, raw_emf) in enumerate(pairs):
+            stem = orig.stem
+            if stem.casefold() in used_stems:
+                stem = f'{orig.stem}_{idx:02d}'
+            used_stems.add(stem.casefold())
+            one = _finalize_emf_and_png(raw_emf.read_bytes(), folder, stem, dpi, raw_emf)
             one['sheet'] = orig.name
             sheets.append(one)
             if not one['text_review'].get('passed', False):
@@ -748,7 +780,7 @@ def export_project(ad_exe, project, folder, timeout):
         ('__DUMP__', 'dump.txt'),
         ('__TRACE__', 'trace.txt'),
     ):
-        script = script.replace(placeholder, str(job / name))
+        script = script.replace(placeholder, _pascal_literal(job / name))
     target = job / 'ExportProj.pas'
     target.write_text(script, encoding='ascii')
     try:
@@ -784,7 +816,7 @@ def run_script(ad_exe, script, procedure, timeout):
     if '__STATUS__' not in source:
         raise ValueError('自定义脚本须用 __STATUS__ 占位写出完成状态')
     target = job / 'Run.pas'
-    target.write_text(source.replace('__STATUS__', str(job / 'status.txt')), encoding='ascii')
+    target.write_text(source.replace('__STATUS__', _pascal_literal(job / 'status.txt')), encoding='ascii')
     return {'status': invoke(ad_exe, target, procedure, job, timeout), 'job': str(job)}
 
 
@@ -838,18 +870,23 @@ def environment(ad_exe=None):
         'kicad_cli': kicad_cli,
         'kicad_offline_supported': True,
         'portable_commands': [
+            'env',
             'check',
             'preflight',
             'create',
             'import',
             'edit',
             'render',
+            'review',
+            'bom',
+            'calc',
+            'sync-params',
             'handoff',
             'receive',
             'compare',
             'deliver',
         ],
-        'native_commands': ['verify', 'export', 'run-script', 'open', 'screenshot（窗口）'],
+        'native_commands': ['verify', 'export', 'export-project', 'run-script', 'open', 'screenshot（窗口）'],
     }
 
 
@@ -952,6 +989,7 @@ def main():
     item.add_argument('--include', action='append', default=[])
     item.add_argument('--archive', action='store_true', help='过程文件另存 <名称>-archive/')
     item.add_argument('--clean', action='store_true', help='交付后删除工作目录里的缓存')
+    item.add_argument('--dry-run', action='store_true', help='仅演练列出将交付的文件，不实际复制')
     args = parser.parse_args()
     try:
         if args.timeout <= 0:
@@ -1034,7 +1072,12 @@ def main():
         elif command == 'bom':
             from bom_export import check_bom_completeness, collect_parts_from_plan, export_bom_xlsx
 
-            parts = collect_parts_from_plan(read_json(args.plan))
+            if args.plan.suffix.lower() == '.json':
+                parts = collect_parts_from_plan(read_json(args.plan))
+            else:
+                from design_ingest import ingest_auto
+
+                parts = ingest_auto(args.plan).get('components', [])
             errs = check_bom_completeness(parts)
             info = export_bom_xlsx(parts, args.output)
             result = dict(info, bom_errors=errs, passed=not errs)
@@ -1095,7 +1138,13 @@ def main():
             from deliver import deliver
 
             result = deliver(
-                args.work, args.output, args.name, args.include, archive=args.archive, clean_cache=args.clean
+                args.work,
+                args.output,
+                args.name,
+                args.include,
+                dry_run=args.dry_run,
+                archive=args.archive,
+                clean_cache=args.clean,
             )
         elif command == 'handoff':
             from native_job import prepare
@@ -1111,6 +1160,8 @@ def main():
                 result = verify(exe, args.project, args.folder, args.timeout, args.expected)
                 failed = not result['passed']
             elif command == 'export':
+                if not 20 <= args.dpi <= 600:
+                    raise ValueError('dpi 须在 20–600 之间')
                 result = export(exe, args.schematic, args.folder, args.timeout, args.dpi)
                 failed = not result['text_review'].get('passed', False)
             elif command == 'export-project':

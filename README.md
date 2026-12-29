@@ -26,7 +26,7 @@
 
 第二行由本包在没装 AD、PSIM 的 Linux 上生成。和第一行的 Windows 原生导出逐像素比较：图像尺寸相同；只看线条和文字（不算白底），AD 有 97.8%、PSIM 有 97.0% 的像素在 1 像素内对齐。比较方法见 [docs/VALIDATION.md](docs/VALIDATION.md)。
 
-## 7kW SiC 直流充电模块实战图集（v2.2.0 · 100% 软件原生导出）
+## 7kW SiC 直流充电模块实战图集（v2.4.0 · 100% 软件原生导出）
 
 以 **12 颗 1200V SiC MOSFET**（图腾柱 PFC 4 管 + 全桥 CLLC 原边 4 管 + 副边同步整流 4 管）、**11 页层次原理图（172 器件、141 网、579 引脚）** 与 **PSIM 2026 谐振级**为核心回归工程。以下全部为 **Altium Designer 26.4.1** 与 **PSIM 2026.0.0.7209** 软件原生白底导出（无花哨 Python 模拟图）：
 
@@ -48,7 +48,7 @@
 
 | PSIM 2026 原生导出 · CLLC 谐振级（`text_review: passed`） | 交付边界说明 |
 | --- | --- |
-| ![PSIM 2026 7kW CLLC 谐振级](docs/images/psim-7kw-cllc.png) | PCB 审板与 36 工况扫参统一输出结构化报告（JSON / XLSX / DOCX）并支持导入原生软件核验，不再使用 Python 模拟图替代原生导出。 |
+| ![PSIM 2026 7kW CLLC 谐振级](docs/images/psim-7kw-cllc.png) | `charger-7kw-plan.json` 为简化谐振级参考模型（半桥 SiC + 副边续流二极管整流，用于校准与闭环回归，不替代全桥 12 管满载热仿真）。PCB 审板与 36 工况扫参统一输出结构化报告（JSON / XLSX / DOCX）并支持导入原生软件核验。 |
 
 ## 三项技能能力总览
 
@@ -99,8 +99,8 @@ npx -y github:1837620622/ad-psim-pcb psim env
 python skills/ad-schematic/scripts/native_ad.py preflight skills/ad-schematic/assets/charger-7kw/good-plan.json work/ad-pre --require-bom
 python skills/ad-schematic/scripts/native_ad.py review skills/ad-schematic/assets/charger-7kw/good-plan.json work/ad-rev --params skills/ad-schematic/assets/charger-7kw/params-7kw.json
 python skills/ad-schematic/scripts/native_ad.py review skills/ad-schematic/assets/charger-7kw/charger-7kw-sample.kicad_sch work/kicad-rev
-python skills/ad-schematic/scripts/native_ad.py calc skills/ad-schematic/assets/charger-7kw/params-7kw.json work/calc
-python skills/ad-schematic/scripts/native_ad.py sync-params skills/ad-schematic/assets/charger-7kw/params-7kw.json work/synced
+python skills/ad-schematic/scripts/native_ad.py calc work/calc --spec skills/ad-schematic/assets/charger-7kw/params-7kw.json
+python skills/ad-schematic/scripts/native_ad.py sync-params skills/ad-schematic/assets/charger-7kw/params-7kw.json --psim-out work/synced/params.txt --simulink-out work/synced/params.m
 python skills/ad-schematic/scripts/native_ad.py export proj/Charger_7kW_Module.PrjPcb out/sheets --dpi 35  # Windows + AD 单次会话批量导出全部页
 
 # AD / KiCad PCB：12 维审板、4 大板厂预设与 KiCad 9+ .kicad_dru 导出

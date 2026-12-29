@@ -54,7 +54,7 @@ python skills/psim-simulation/scripts/native_psim.py render plan.json preview.pn
 python skills/ad-schematic/scripts/native_ad.py render plan.json preview.png --renderer resvg --font-dir ./fonts --no-system-fonts
 ```
 
-`--font-file` 和 `--font-dir` 都可重复。禁用系统字体时必须提供字体；目录中应包含所需的 Times New Roman/Arial 或明确采用的替代字体，以及必要的中文字体。字体文件不随项目分发。结果 JSON 记录后端、是否加载系统字体与显式文件哈希。目录内容和系统字体变化仍会影响输出，提供目录不等于已证明字体完全相同。字体选项仅用于 resvg PNG；SVG 由打开它的查看器加载字体。
+`--font-file` 和 `--font-dir` 都可重复（`gdi` 与 `resvg` 均支持）；禁用系统字体（`--no-system-fonts`）仅用于 `resvg`。目录中应包含所需的 Times New Roman/Arial 或明确采用的替代字体，以及必要的中文字体。字体文件不随项目分发。结果 JSON 记录后端、是否加载系统字体与显式文件哈希。目录内容和系统字体变化仍会影响输出，提供目录不等于已证明字体完全相同。SVG 由打开它的查看器加载字体。
 
 Explicit font files/directories and `--no-system-fonts` reduce uncontrolled font fallback. Fonts are not distributed with this project. Hashes cover explicit font files; directory contents and system fonts are not claimed to be identical across computers.
 

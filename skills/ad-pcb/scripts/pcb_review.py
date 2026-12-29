@@ -21,6 +21,7 @@ from collections import defaultdict
 import json
 import math
 from pathlib import Path
+import re
 
 from office_export import write_docx, write_xlsx
 from pcb_calc import default_isolation_spacings, ipc2152_trace_width_mm, via_current_count
@@ -68,8 +69,8 @@ DEFAULT_PCB_CONFIG = {
     'isolation_creepage_mm': {k: v['ref_creepage_mm'] for k, v in _DEFAULT_SPACINGS.items()},
     'isolation_standard_ref': 'IEC 60664-1:2020 Table F.1 / F.2 / F.4 / A.2 (PD2, CTI IIIa, <=2000m)',
     'high_current_nets': {
-        'AC_L': 30.0,
-        'AC_N': 30.0,
+        'AC_L': 32.0,
+        'AC_N': 32.0,
         'HV_BUS_P': 18.0,
         'PGND_PFC': 18.0,
         'VOUT_P': 20.0,
@@ -153,29 +154,25 @@ def _segments_intersect(p1, p2, q1, q2):
     return bool(abs(o4) <= 1e-9 and on_seg(q1, p2, q2))
 
 
-def _slot_separates(a, b, c, d, slots, width1=0.0, width2=0.0):
-    """判断物理隔离槽是否真正横跨在线段 ab 与 cd 的隔离带之间。
+def _closest_points_between_segs(a, b, c, d):
+    def proj(p, s1, s2):
+        dx, dy = s2[0] - s1[0], s2[1] - s1[1]
+        den = dx * dx + dy * dy
+        if den == 0:
+            return s1
+        t = max(0.0, min(1.0, ((p[0] - s1[0]) * dx + (p[1] - s1[1]) * dy) / den))
+        return (s1[0] + t * dx, s1[1] + t * dy)
 
-    仅当槽同时满足：(1) 走向横切隔离带（与两线最短连线方向近似垂直）；(2) 与最短隔离连线相交；
-    (3) 沿槽方向覆盖两条走线（含线宽）的投影并两侧留有余量，才认定该槽切断了爬电路径。
-    小圆点槽、与走线平行的槽或只覆盖一小段的槽一律不算。
-    """
+    cands = [(p, proj(p, c, d)) for p in (a, b)] + [(p, proj(p, a, b)) for p in (c, d)]
+    return min(cands, key=lambda t: math.hypot(t[0][0] - t[1][0], t[0][1] - t[1][1]))
+
+
+def _slot_separates(a, b, c, d, slots, width1=0.0, width2=0.0, min_creepage_mm=0.0):
+    """判断物理隔离槽是否真正横跨在线段 ab 与 cd 的隔离带之间，且绕槽两端爬电距离 >= min_creepage_mm。"""
     if not slots:
         return False
 
-    def closest_points():
-        def proj(p, s1, s2):
-            dx, dy = s2[0] - s1[0], s2[1] - s1[1]
-            den = dx * dx + dy * dy
-            if den == 0:
-                return s1
-            t = max(0.0, min(1.0, ((p[0] - s1[0]) * dx + (p[1] - s1[1]) * dy) / den))
-            return (s1[0] + t * dx, s1[1] + t * dy)
-
-        cands = [(p, proj(p, c, d)) for p in (a, b)] + [(p, proj(p, a, b)) for p in (c, d)]
-        return min(cands, key=lambda t: math.hypot(t[0][0] - t[1][0], t[0][1] - t[1][1]))
-
-    p_m, q_m = closest_points()
+    p_m, q_m = _closest_points_between_segs(a, b, c, d)
     gx, gy = q_m[0] - p_m[0], q_m[1] - p_m[1]
     glen = math.hypot(gx, gy)
     if glen < 1e-6:
@@ -187,7 +184,6 @@ def _slot_separates(a, b, c, d, slots, width1=0.0, width2=0.0):
         t2 = p2[0] * vx + p2[1] * vy
         dx, dy = p2[0] - p1[0], p2[1] - p1[1]
         length = math.hypot(dx, dy)
-        # 线宽只在线段法向方向扩展：与隔槽方向平行的走线沿线方向不额外加宽
         ext = abs(half_w) if length < 1e-9 else abs((-dy / length) * vx + (dx / length) * vy) * abs(half_w)
         return min(t1, t2) - ext, max(t1, t2) + ext
 
@@ -202,8 +198,10 @@ def _slot_separates(a, b, c, d, slots, width1=0.0, width2=0.0):
         # (1) 横切：槽走向与最短隔离连线近似垂直（±30° 内）
         if abs(ux * vx + uy * vy) > 0.5:
             continue
-        # (2) 槽中心线必须与最短隔离连线相交
+        # (2) 槽中心线必须与最短隔离连线相交，且不得撞击走线本身
         if not _segments_intersect(p_m, q_m, (sx1, sy1), (sx2, sy2)):
+            continue
+        if _segments_intersect(a, b, (sx1, sy1), (sx2, sy2)) or _segments_intersect(c, d, (sx1, sy1), (sx2, sy2)):
             continue
         # (3) 沿槽方向须覆盖两条走线（含线宽）的投影范围并两侧留有余量
         margin = max(1.0, 0.5 * float(s.get('width_mm', 0.0) or 0.0))
@@ -214,6 +212,22 @@ def _slot_separates(a, b, c, d, slots, width1=0.0, width2=0.0):
         t_lo, t_hi = min(e1[0], e2[0]), max(e1[1], e2[1])
         if s_lo > t_lo - margin + 1e-9 or s_hi < t_hi + margin - 1e-9:
             continue
+        # (4) 核查绕过隔离槽两端点的真实表面爬电路径 >= 所需爬电距离（短槽可轻松绕行）
+        if min_creepage_mm > 0.0:
+            s_w = float(s.get('width_mm', 0.0) or 0.0)
+            s_half_w = 0.5 * s_w
+            detour1 = (
+                math.hypot(p_m[0] - sx1, p_m[1] - sy1)
+                + math.hypot(q_m[0] - sx1, q_m[1] - sy1)
+                - (width1 + width2) * 0.5
+            )
+            detour2 = (
+                math.hypot(p_m[0] - sx2, p_m[1] - sy2)
+                + math.hypot(q_m[0] - sx2, q_m[1] - sy2)
+                - (width1 + width2) * 0.5
+            )
+            if min(detour1, detour2) + s_half_w < min_creepage_mm:
+                continue
         return True
     return False
 
@@ -284,20 +298,81 @@ def _effective_bbox_mm(comp, default_w=4.0, default_h=4.0):
     return w * c + h * s, w * s + h * c
 
 
+def _obb_corners(comp, default_w=4.0, default_h=4.0):
+    cx, cy = float(comp.get('x_mm', 0.0)), float(comp.get('y_mm', 0.0))
+    w = float(comp.get('width_mm', default_w))
+    h = float(comp.get('height_mm', default_h))
+    rot = math.radians(float(comp.get('rotation', 0.0) or 0.0))
+    ca, sa = math.cos(rot), math.sin(rot)
+    return [
+        (cx + dx * ca - dy * sa, cy + dx * sa + dy * ca)
+        for dx, dy in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))
+    ]
+
+
+def _obb_overlap(c1, c2, shrink=0.05):
+    """二维定向包围盒（OBB）分离轴定理（SAT）精确碰撞判定，容差为固定 0.05mm。"""
+
+    def axes(pts):
+        res = []
+        for i in range(2):
+            ex, ey = pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]
+            ln = math.hypot(ex, ey)
+            if ln > 1e-9:
+                res.append((ex / ln, ey / ln))
+        return res
+
+    for ax, ay in axes(c1) + axes(c2):
+        p1 = [p[0] * ax + p[1] * ay for p in c1]
+        p2 = [p[0] * ax + p[1] * ay for p in c2]
+        if max(p1) - shrink <= min(p2) or max(p2) - shrink <= min(p1):
+            return False
+    return True
+
+
+def _point_to_seg_dist(p, a, b):
+    px, py = p
+    x1, y1 = a
+    x2, y2 = b
+    dx, dy = x2 - x1, y2 - y1
+    if dx == 0 and dy == 0:
+        return math.hypot(px - x1, py - y1)
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+def _seg_to_rect_dist(a, b, rx1, ry1, rx2, ry2):
+    if _seg_intersects_rect(a, b, rx1, ry1, rx2, ry2):
+        return 0.0
+    corners = [(rx1, ry1), (rx2, ry1), (rx2, ry2), (rx1, ry2)]
+    return min(_seg_dist(a, b, corners[i], corners[(i + 1) % 4]) for i in range(4))
+
+
+def _point_to_rect_dist(p, rx1, ry1, rx2, ry2):
+    px, py = p
+    dx = max(rx1 - px, 0.0, px - rx2)
+    dy = max(ry1 - py, 0.0, py - ry2)
+    return math.hypot(dx, dy)
+
+
 def _zone_of_net(net, net_zones):
     if net in net_zones:
         return net_zones[net]
-    u = str(net or '').upper()
-    if any(k in u for k in ('VCC', 'VDD', 'DGND', 'AGND', 'PWM', 'CAN', 'ADC', 'SNS_', 'SENSE_')):
-        return 'LV_CTRL'
-    if any(k in u for k in ('VOUT', 'SEC_', 'BAT_')):
-        return 'SEC_HV'
-    if any(k in u for k in ('AC_', 'ACIN', 'L_IN', 'N_IN')):
-        return 'AC_IN'
-    if any(k in u for k in ('BUS', 'PFC', 'PRI_', 'PGND')):
-        return 'PRI_HV'
-    if u in ('PE', 'EARTH', 'FG'):
+    u = str(net or '').strip().upper()
+    if not u:
+        return ''
+    # 保护地词元优先
+    if re.search(r'(?:^|_)(?:PE|EARTH|FG|CHASSIS)(?:$|_)', u):
         return 'PE'
+    # 副边高压与原边高压优先（避免 PRI_VCC_15V / VOUT_SENSE_P 被误判成 LV_CTRL）
+    if re.search(r'(?:^|_)(?:VOUT|SEC|BAT)(?:$|_)', u):
+        return 'SEC_HV'
+    if re.search(r'(?:^|_)(?:HV_?BUS|PFC|PRI|PGND|HV_?MID)(?:$|_)', u):
+        return 'PRI_HV'
+    if re.search(r'(?:^|_)(?:AC|ACIN)(?:$|_)', u) or u in ('L_IN', 'N_IN', 'LINE', 'NEUTRAL'):
+        return 'AC_IN'
+    if re.search(r'(?:^|_)(?:VCC|VDD|DGND|AGND|PWM|CAN|ADC|SNS|SENSE|I2C|SPI|UART)(?:$|_)', u):
+        return 'LV_CTRL'
     return ''
 
 
@@ -366,31 +441,71 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
             'PCB_COPPER_OZ_ASSUMED',
         )
 
-    # 1. 原理图 ↔ PCB 双向一致性
-    pcb_by_ref = {c['ref']: c for c in comps if c.get('ref')}
-    sch_by_ref = {c['ref']: c for c in (sch_components or []) if c.get('ref')}
+    # 1. 原理图 ↔ PCB 双向一致性（大小写无关 + 重复位号显式报错）
+    pcb_by_ref = {}
+    for c in comps:
+        raw_r = str(c.get('ref', '') or '').strip()
+        if not raw_r:
+            continue
+        ur = raw_r.upper()
+        if ur in pcb_by_ref:
+            add(
+                '必改',
+                '一致性',
+                [raw_r],
+                [],
+                f'PCB 中存在重复位号：{raw_r}',
+                '重复位号会导致贴片与 BOM 错位',
+                '在 PCB 中核对并重编唯一位号',
+                '脚本判',
+                'SCH_PCB_DUPLICATE_REF',
+            )
+        else:
+            pcb_by_ref[ur] = c
+    sch_by_ref = {}
+    for c in sch_components or []:
+        raw_r = str(c.get('ref', '') or '').strip()
+        if not raw_r:
+            continue
+        ur = raw_r.upper()
+        if ur in sch_by_ref:
+            add(
+                '必改',
+                '一致性',
+                [raw_r],
+                [],
+                f'原理图中存在重复位号：{raw_r}',
+                '重复位号会导致一致性核对覆盖遗漏',
+                '在原理图中重编唯一位号',
+                '脚本判',
+                'SCH_PCB_DUPLICATE_REF',
+            )
+        else:
+            sch_by_ref[ur] = c
     if sch_components is not None:
         for ref in sorted(set(sch_by_ref) - set(pcb_by_ref)):
             if sch_by_ref[ref].get('dnp'):
                 continue
+            disp_ref = sch_by_ref[ref].get('ref', ref)
             add(
                 '必改',
                 '一致性',
-                [ref],
+                [disp_ref],
                 [],
-                f'原理图器件 {ref} 在 PCB 中遗漏未放置',
+                f'原理图器件 {disp_ref} 在 PCB 中遗漏未放置',
                 '原理图与 PCB 必须 1:1 对应',
-                f'在 PCB 中导入并布局 {ref}',
+                f'在 PCB 中导入并布局 {disp_ref}',
                 '脚本判',
                 'SCH_PCB_MISSING_PART',
             )
         for ref in sorted(set(pcb_by_ref) - set(sch_by_ref)):
+            disp_ref = pcb_by_ref[ref].get('ref', ref)
             add(
                 '建议',
                 '一致性',
-                [ref],
+                [disp_ref],
                 [],
-                f'PCB 器件 {ref} 未在原理图中找到',
+                f'PCB 器件 {disp_ref} 未在原理图中找到',
                 '可能是安装孔/测试点或旧版残留器件',
                 '核对并同步原理图与 PCB',
                 '脚本判',
@@ -399,27 +514,21 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
         for ref in sorted(set(sch_by_ref) & set(pcb_by_ref)):
             sfp = str(sch_by_ref[ref].get('footprint', '')).strip()
             pfp = str(pcb_by_ref[ref].get('footprint', '')).strip()
+            disp_ref = pcb_by_ref[ref].get('ref', ref)
             if sfp and pfp and sfp.upper() != pfp.upper():
                 add(
                     '必改',
                     '一致性',
-                    [ref],
+                    [disp_ref],
                     [],
-                    f'{ref} 封装不一致：原理图 {sfp} vs PCB {pfp}',
+                    f'{disp_ref} 封装不一致：原理图 {sfp} vs PCB {pfp}',
                     '封装不符会导致焊接失败或短路风险',
                     '统一原理图与 PCB 封装定义',
                     '脚本判',
                     'SCH_PCB_FOOTPRINT_MISMATCH',
                 )
 
-    # 2. 高压隔离间距与隔离槽检查
-    zone_tracks = defaultdict(list)
-    for tr in tracks:
-        z = _zone_of_net(tr.get('net', ''), net_zones)
-        if z:
-            zone_tracks[z].append(tr)
-
-    # 隔离间距检查对象：走线与过孔（过孔按焊盘外径计半径，同样参与跨域间距核查）
+    # 2. 高压隔离间距与隔离槽检查（走线/过孔/焊盘/覆铜，找每对域最严重违规不提前 break）
     zone_objs = defaultdict(list)
     for tr in tracks:
         z = _zone_of_net(tr.get('net', ''), net_zones)
@@ -448,6 +557,22 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                     'half': 0.5 * float(v.get('dia_mm', 0.8)),
                 }
             )
+    for zn in pcb_ir.get('zones') or []:
+        z = _zone_of_net(zn.get('net', ''), net_zones)
+        bb = zn.get('bbox_mm')
+        if z and isinstance(bb, (list, tuple)) and len(bb) == 4:
+            x1, y1, x2, y2 = map(float, bb)
+            for p_a, p_b in (((x1, y1), (x2, y1)), ((x2, y1), (x2, y2)), ((x2, y2), (x1, y2)), ((x1, y2), (x1, y1))):
+                zone_objs[z].append(
+                    {
+                        'kind': 'zone',
+                        'net': zn.get('net', ''),
+                        'layer': zn.get('layer', 'Top'),
+                        'a': p_a,
+                        'b': p_b,
+                        'half': 0.0,
+                    }
+                )
 
     has_pri_sec = bool(zone_objs.get('PRI_HV') and zone_objs.get('SEC_HV'))
     if has_pri_sec and cfg.get('require_isolation_slot') and not slots:
@@ -468,53 +593,80 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
     for pair_key, clr_mm in cfg['isolation_clearance_mm'].items():
         z1, z2 = pair_key.split('__', 1)
         crp_mm = float(creep_cfg.get(pair_key, clr_mm))
-        reported_pair = False
+        worst = None
         for o1 in zone_objs.get(z1, []):
-            if reported_pair:
-                break
             for o2 in zone_objs.get(z2, []):
                 a, b = o1['a'], o1['b']
                 c, d = o2['a'], o2['b']
-                # 只有物理隔离槽真正横跨在该对铜皮之间时才按电气间隙校验；否则严格按爬电距离校验
-                use_slot_clr = _slot_separates(a, b, c, d, slots, o1['half'] * 2.0, o2['half'] * 2.0)
+                use_slot_clr = _slot_separates(
+                    a, b, c, d, slots, o1['half'] * 2.0, o2['half'] * 2.0, min_creepage_mm=crp_mm
+                )
                 min_mm = float(clr_mm) if use_slot_clr else max(float(clr_mm), crp_mm)
-                req_kind = '电气间隙（已设隔离槽隔开）' if use_slot_clr else '爬电距离（无跨带隔槽）'
                 edge_dist = _seg_dist(a, b, c, d) - (o1['half'] + o2['half'])
-                if edge_dist < min_mm:
-                    n1 = f'{o1["net"]}(Via)' if o1['kind'] == 'via' else o1['net']
-                    n2 = f'{o2["net"]}(Via)' if o2['kind'] == 'via' else o2['net']
-                    kind_txt = '过孔' if (o1['kind'] == 'via' and o2['kind'] == 'via') else '走线/过孔'
-                    add(
-                        '必改',
-                        f'{o1["layer"]}/{o2["layer"]}',
-                        [],
-                        [o1['net'], o2['net']],
-                        f'跨隔离域{kind_txt}间距不足：{n1}({z1}) 与 {n2}({z2}) '
-                        f'边缘距仅 {edge_dist:.2f}mm < {req_kind} {min_mm:.2f}mm'
-                        f'（间隙参考 {clr_mm}mm / 爬电参考 {crp_mm}mm）',
-                        f'出处 {std_ref}；最终须由安规工程师核定',
-                        '拉开高压走线/过孔并确认隔离挖槽位置确实隔开跨带铜皮',
-                        '脚本判',
-                        'PCB_ISOLATION_CLEARANCE_FAIL',
-                        [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2],
-                    )
-                    reported_pair = True
-                    break
+                if edge_dist < min_mm and (worst is None or edge_dist < worst['edge_dist']):
+                    p_m, q_m = _closest_points_between_segs(a, b, c, d)
+                    worst = {
+                        'edge_dist': edge_dist,
+                        'o1': o1,
+                        'o2': o2,
+                        'min_mm': min_mm,
+                        'use_slot_clr': use_slot_clr,
+                        'loc': [(p_m[0] + q_m[0]) / 2, (p_m[1] + q_m[1]) / 2],
+                    }
+        if worst is not None:
+            o1, o2 = worst['o1'], worst['o2']
+            req_kind = (
+                '电气间隙（已设有效隔离槽隔开）' if worst['use_slot_clr'] else '爬电距离（无有效跨带隔槽或可绕槽）'
+            )
+            n1 = f'{o1["net"]}(Via)' if o1['kind'] == 'via' else o1['net']
+            n2 = f'{o2["net"]}(Via)' if o2['kind'] == 'via' else o2['net']
+            kind_txt = '过孔' if (o1['kind'] == 'via' and o2['kind'] == 'via') else '走线/过孔'
+            add(
+                '必改',
+                f'{o1["layer"]}/{o2["layer"]}',
+                [],
+                [o1['net'], o2['net']],
+                f'跨隔离域{kind_txt}间距不足：{n1}({z1}) 与 {n2}({z2}) '
+                f'边缘距仅 {worst["edge_dist"]:.2f}mm < {req_kind} {worst["min_mm"]:.2f}mm'
+                f'（间隙参考 {clr_mm}mm / 爬电参考 {crp_mm}mm）',
+                f'出处 {std_ref}；最终须由安规工程师核定',
+                '拉开高压走线/过孔并确认隔离挖槽位置确实隔开跨带铜皮且绕行路径达标',
+                '脚本判',
+                'PCB_ISOLATION_CLEARANCE_FAIL',
+                worst['loc'],
+            )
 
-    # 3. 隔离器件 / 变压器底部 Keepout 禁布铜审查（官方 UCC21750 / PMP22650 核心规范）
+    # 3. 隔离器件 / 变压器 / 隔离驱动底部 Keepout 禁布铜审查（局部坐标反旋 + 计入线宽与孔径）
     if cfg.get('check_isolator_keepout'):
-        barriers = [c for c in comps if str(c.get('role', '')).lower() in ('isolator', 'transformer')]
+        iso_drv_keys = ('UCC21', '1ED', 'ISO', 'SI82', 'AMC13', 'DW-16', 'SOIC-16W', 'SOIC-8W')
+        barriers = [
+            c
+            for c in comps
+            if str(c.get('role', '')).lower() in ('isolator', 'transformer')
+            or (
+                str(c.get('role', '')).lower() == 'driver'
+                and any(k in f'{c.get("value", "")} {c.get("footprint", "")}'.upper() for k in iso_drv_keys)
+            )
+        ]
         for b in barriers:
             bx, by = float(b.get('x_mm', 0.0)), float(b.get('y_mm', 0.0))
-            bw_c, bh_c = _effective_bbox_mm(b, 8.0, 8.0)
-            # 取器件中心 50% 宽度作为加强绝缘内部禁布带（避免误报两侧焊盘引线）
-            kx1, kx2 = bx - bw_c * 0.25, bx + bw_c * 0.25
-            ky1, ky2 = by - bh_c * 0.45, by + bh_c * 0.45
+            bw_raw = float(b.get('width_mm', 8.0))
+            bh_raw = float(b.get('height_mm', 8.0))
+            rot_rad = math.radians(-float(b.get('rotation', 0.0) or 0.0))
+            ca, sa = math.cos(rot_rad), math.sin(rot_rad)
+
+            def to_local(px, py, bx=bx, by=by, ca=ca, sa=sa):
+                dx, dy = px - bx, py - by
+                return (dx * ca - dy * sa, dx * sa + dy * ca)
+
+            kx1, kx2 = -bw_raw * 0.25, bw_raw * 0.25
+            ky1, ky2 = -bh_raw * 0.45, bh_raw * 0.45
             hit_track = None
             for tr in tracks:
-                a = (tr['x1_mm'], tr['y1_mm'])
-                c_pt = (tr['x2_mm'], tr['y2_mm'])
-                if _seg_intersects_rect(a, c_pt, kx1, ky1, kx2, ky2):
+                la = to_local(float(tr['x1_mm']), float(tr['y1_mm']))
+                lb = to_local(float(tr['x2_mm']), float(tr['y2_mm']))
+                half_w = 0.5 * max(0.0, float(tr.get('width_mm', 0.0)))
+                if _seg_to_rect_dist(la, lb, kx1, ky1, kx2, ky2) < half_w:
                     hit_track = tr
                     break
             if hit_track:
@@ -531,8 +683,9 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                     [bx, by],
                 )
             for v in vias:
-                vx, vy = float(v.get('x_mm', 0.0)), float(v.get('y_mm', 0.0))
-                if kx1 < vx < kx2 and ky1 < vy < ky2:
+                lv = to_local(float(v.get('x_mm', 0.0)), float(v.get('y_mm', 0.0)))
+                vr = 0.5 * max(0.0, float(v.get('dia_mm', 0.8)))
+                if _point_to_rect_dist(lv, kx1, ky1, kx2, ky2) < vr:
                     add(
                         '必改',
                         'Via',
@@ -543,11 +696,11 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                         f'将过孔移出 {b["ref"]} 投影禁布区',
                         '脚本判',
                         'PCB_COPPER_UNDER_ISOLATOR',
-                        [vx, vy],
+                        [float(v.get('x_mm', 0.0)), float(v.get('y_mm', 0.0))],
                     )
                     break
 
-    # 4. 大电流载流线宽与换层过孔检查
+    # 4. 大电流载流线宽（区分外层/内层铜厚）与换层过孔检查（按实际钻孔逐颗累加）
     vias_by_net = defaultdict(list)
     for v in vias:
         vias_by_net[v.get('net', '')].append(v)
@@ -556,46 +709,67 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
     for tr in tracks:
         tracks_by_net[tr.get('net', '')].append(tr)
 
+    inner_oz = float(board.get('inner_copper_oz', copper_oz))
     for net_name, current_a in cfg['high_current_nets'].items():
         net_trs = tracks_by_net.get(net_name, [])
         if not net_trs:
             continue
-        req = ipc2152_trace_width_mm(current_a, copper_oz=copper_oz, delta_t_c=20.0, internal=False)
-        min_w = min(t.get('width_mm', 0.0) for t in net_trs)
-        if min_w < req['width_mm'] * 0.85:
-            add(
-                '必改',
-                '载流',
-                [],
-                [net_name],
-                f'大电流网络 {net_name}({current_a:.0f}A) 最小线宽 {min_w:.2f}mm '
-                f'小于 IPC-2152 估算需求 {req["width_mm"]:.2f}mm',
-                f'{copper_oz}oz 铜厚 / 温升 20°C 近似计算',
-                f'加宽至 >= {req["recommended_mm"]:.2f}mm 或改用多层铺铜并联开窗堆锡',
-                '脚本判',
-                'PCB_TRACE_TOO_NARROW',
-            )
+        req_outer = ipc2152_trace_width_mm(current_a, copper_oz=copper_oz, delta_t_c=20.0, internal=False)
+        req_inner = ipc2152_trace_width_mm(current_a, copper_oz=inner_oz, delta_t_c=20.0, internal=True)
+        for tr in net_trs:
+            lay_l = str(tr.get('layer', 'Top')).strip().lower()
+            is_outer = lay_l in ('top', 'bottom', 'f.cu', 'b.cu') or lay_l.startswith(('top', 'bot'))
+            req = req_outer if is_outer else req_inner
+            w_mm = float(tr.get('width_mm', 0.0))
+            if w_mm < req['width_mm'] * 0.85:
+                layer_tag = '外层' if is_outer else '内层'
+                oz_used = copper_oz if is_outer else inner_oz
+                add(
+                    '必改',
+                    tr.get('layer', 'Top'),
+                    [],
+                    [net_name],
+                    f'大电流网络 {net_name}({current_a:.0f}A) {layer_tag}线宽 {w_mm:.2f}mm '
+                    f'小于 IPC 估算需求 {req["width_mm"]:.2f}mm',
+                    f'{oz_used}oz {layer_tag}铜厚 / 温升 20°C 近似计算',
+                    f'加宽至 >= {req["recommended_mm"]:.2f}mm 或改用多层铺铜并联开窗堆锡',
+                    '脚本判',
+                    'PCB_TRACE_TOO_NARROW',
+                )
+                break
         layers_used = {t.get('layer', 'Top') for t in net_trs}
         if len(layers_used) > 1:
-            need_vias = via_current_count(current_a, drill_mm=0.4)['min_vias_recommended']
-            got_vias = len(vias_by_net.get(net_name, []))
-            if got_vias < need_vias:
+            net_vias = vias_by_net.get(net_name, [])
+            cap_a = sum(
+                via_current_count(1.0, drill_mm=max(0.05, float(v.get('drill_mm', 0.4))))['single_via_a'] * 0.8
+                for v in net_vias
+            )
+            if len(net_vias) < 2 or cap_a < current_a:
+                sample_drill = float(net_vias[0].get('drill_mm', 0.4)) if net_vias else 0.4
+                need_vias = via_current_count(current_a, drill_mm=max(0.05, sample_drill))['min_vias_recommended']
                 add(
                     '必改',
                     '过孔',
                     [],
                     [net_name],
-                    f'换层大电流网络 {net_name}({current_a:.0f}A) 仅 {got_vias} 个过孔，建议至少 {need_vias} 个并联',
+                    f'换层大电流网络 {net_name}({current_a:.0f}A) 仅 {len(net_vias)} 个过孔'
+                    f'（按实际孔径估算载流 {cap_a:.1f}A），建议至少 {need_vias} 个并联',
                     '单孔载流有限，换层过孔不足易局部过热烧毁',
-                    f'在换层处补足至少 {need_vias} 颗过孔阵列',
+                    f'在换层处补足至少 {need_vias} 颗过孔阵列或增大钻孔径',
                     '脚本判',
                     'PCB_INSUFFICIENT_VIAS',
                 )
 
-    # 5. SiC 驱动距 MOSFET 与栅极驱动环路检查
+    # 5. SiC 驱动距 MOSFET 与栅极驱动环路检查（过滤小信号 SOT-23 管；大小写不敏感查 KS）
     drivers = [c for c in comps if str(c.get('role', '')).lower() == 'driver' or 'DRV' in str(c.get('ref', '')).upper()]
     mosfets = [
-        c for c in comps if str(c.get('role', '')).lower() == 'mosfet' or str(c.get('ref', '')).upper().startswith('Q')
+        c
+        for c in comps
+        if str(c.get('role', '')).lower() == 'mosfet'
+        or (
+            str(c.get('ref', '')).upper().startswith('Q')
+            and not any(k in str(c.get('footprint', '')).upper() for k in ('SOT-23', 'SOT23', 'SC-70', 'SOT-323'))
+        )
     ]
     for d in drivers:
         if not mosfets:
@@ -617,6 +791,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                 [d.get('x_mm', 0), d.get('y_mm', 0)],
             )
 
+    tracks_by_net_up = {str(k).upper(): v for k, v in tracks_by_net.items()}
     for net_name, net_trs in tracks_by_net.items():
         if re_match_gate(net_name):
             total_len = sum(math.hypot(t['x2_mm'] - t['x1_mm'], t['y2_mm'] - t['y1_mm']) for t in net_trs)
@@ -633,7 +808,8 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                     'PCB_GATE_LOOP_TOO_LONG',
                 )
             ks_partner = net_name[:-2] + '_KS' if net_name.upper().endswith('_G') else ''
-            if ks_partner and ks_partner not in tracks_by_net:
+            ks_trs = tracks_by_net_up.get(ks_partner.upper(), []) if ks_partner else []
+            if ks_partner and not ks_trs:
                 add(
                     '建议',
                     '驱动环路',
@@ -645,20 +821,45 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                     '脚本判',
                     'PCB_GATE_LOOP_TOO_LONG',
                 )
+            elif ks_trs:
+                ks_len = sum(math.hypot(t['x2_mm'] - t['x1_mm'], t['y2_mm'] - t['y1_mm']) for t in ks_trs)
+                if ks_len > cfg['max_gate_loop_mm']:
+                    add(
+                        '建议',
+                        '驱动环路',
+                        [],
+                        [ks_partner],
+                        f'开尔文源回流线 {ks_partner} 总长 {ks_len:.1f}mm 超过建议上限 {cfg["max_gate_loop_mm"]:.0f}mm',
+                        '过长的 KS 回流路径会同样增大栅极驱动寄生电感',
+                        f'缩短 {ks_partner} 并与 {net_name} 紧耦合平行走线',
+                        '脚本判',
+                        'PCB_GATE_LOOP_TOO_LONG',
+                    )
 
-    # 6. 通用高压分压电阻排下方禁走低压铜线（role / 描述 / 原理图>=100V且>=50kΩ / 兼容 R4-R6）
+    # 6. 通用高压分压电阻排下方禁走低压铜线（去除 R4/R5/R6 硬编码，改由 role/描述/原理图高阻高压判定）
     hv_div_res = []
     for c in comps:
         ref = str(c.get('ref', '')).upper()
         role_l = str(c.get('role', '')).lower()
         meta_u = f'{c.get("value", "")} {c.get("description", "")} {c.get("role", "")}'.upper()
-        is_div = (
-            role_l in ('hv_divider', 'divider')
-            or 'HV_DIV' in meta_u
-            or 'DIVIDER' in meta_u
-            or ref in ('R4', 'R5', 'R6')
-        )
-        if not is_div and ref in sch_by_ref:
+        is_div = role_l in ('hv_divider', 'divider') or 'HV_DIV' in meta_u or 'DIVIDER' in meta_u
+        if (
+            not is_div
+            and ref in sch_by_ref
+            and re.match(r'^R(?:\d|$)', ref)
+            and role_l
+            not in (
+                'mosfet',
+                'diode',
+                'ic',
+                'mcu',
+                'driver',
+                'isolator',
+                'transformer',
+                'cap',
+                'inductor',
+            )
+        ):
             sc = sch_by_ref[ref]
             r_ohms = _parse_ohms(sc.get('value') or sc.get('params', {}).get('Value', ''))
             pin_zones = {_zone_of_net(p.get('net', ''), net_zones) for p in sc.get('pins', []) if p.get('net')}
@@ -670,13 +871,17 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
         rx, ry = float(r.get('x_mm', 0.0)), float(r.get('y_mm', 0.0))
         rw, rh = _effective_bbox_mm(r, 5.0, 3.0)
         for tr in tracks:
-            if _zone_of_net(tr.get('net', ''), net_zones) == 'LV_CTRL' and _seg_intersects_rect(
-                (tr['x1_mm'], tr['y1_mm']),
-                (tr['x2_mm'], tr['y2_mm']),
-                rx - rw / 2,
-                ry - rh / 2,
-                rx + rw / 2,
-                ry + rh / 2,
+            hw_t = 0.5 * max(0.0, float(tr.get('width_mm', 0.0)))
+            if _zone_of_net(tr.get('net', ''), net_zones) == 'LV_CTRL' and (
+                _seg_to_rect_dist(
+                    (tr['x1_mm'], tr['y1_mm']),
+                    (tr['x2_mm'], tr['y2_mm']),
+                    rx - rw / 2,
+                    ry - rh / 2,
+                    rx + rw / 2,
+                    ry + rh / 2,
+                )
+                <= hw_t
             ):
                 add(
                     '建议',
@@ -714,16 +919,19 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                     [qx, qy],
                 )
 
-    # 8. 器件重叠碰撞 & 出板框检查
+    # 8. 器件重叠碰撞（OBB SAT）& 出板框检查（真实 4 顶点，固定容差 0.05mm）
+    comp_obbs = [_obb_corners(c, 4.0, 4.0) for c in comps]
     for i in range(len(comps)):
         a = comps[i]
         ax, ay = float(a.get('x_mm', 0)), float(a.get('y_mm', 0))
-        aw, ah = _effective_bbox_mm(a, 4.0, 4.0)
+        ca_pts = comp_obbs[i]
+        xs_a = [p[0] for p in ca_pts]
+        ys_a = [p[1] for p in ca_pts]
         if (
-            ax - aw / 2 < origin_x
-            or ax + aw / 2 > origin_x + bw
-            or ay - ah / 2 < origin_y
-            or ay + ah / 2 > origin_y + bh
+            min(xs_a) < origin_x - 0.05
+            or max(xs_a) > origin_x + bw + 0.05
+            or min(ys_a) < origin_y - 0.05
+            or max(ys_a) > origin_y + bh + 0.05
         ):
             add(
                 '必改',
@@ -741,12 +949,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
             b = comps[j]
             if a.get('layer', 'Top') != b.get('layer', 'Top'):
                 continue
-            bw_e, bh_e = _effective_bbox_mm(b, 4.0, 4.0)
-            dx = abs(ax - float(b.get('x_mm', 0)))
-            dy = abs(ay - float(b.get('y_mm', 0)))
-            min_dx = 0.5 * (aw + bw_e)
-            min_dy = 0.5 * (ah + bh_e)
-            if dx < min_dx * 0.9 and dy < min_dy * 0.9:
+            if _obb_overlap(ca_pts, comp_obbs[j], shrink=0.05):
                 add(
                     '必改',
                     a.get('layer', 'Top'),
@@ -760,7 +963,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                     [ax, ay],
                 )
 
-    # 9. 板边安全距检查
+    # 9. 板边安全距检查（走线 + 过孔；出板框一律必改）
     for tr in tracks:
         z = _zone_of_net(tr.get('net', ''), net_zones)
         is_hv = z in ('AC_IN', 'PRI_HV', 'SEC_HV')
@@ -777,7 +980,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
             origin_y + bh - tr['y2_mm'] - hw,
         )
         if d_edge < min_edge:
-            sev = '必改' if is_hv and d_edge < 0.8 else '建议'
+            sev = '必改' if (d_edge < 0.0 or (is_hv and d_edge < 0.8)) else '建议'
             add(
                 sev,
                 tr.get('layer', 'Top'),
@@ -790,16 +993,50 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                 'PCB_COPPER_TO_EDGE',
                 [(tr['x1_mm'] + tr['x2_mm']) / 2, (tr['y1_mm'] + tr['y2_mm']) / 2],
             )
+    for v in vias:
+        z = _zone_of_net(v.get('net', ''), net_zones)
+        is_hv = z in ('AC_IN', 'PRI_HV', 'SEC_HV')
+        min_edge = cfg['edge_clearance_hv_mm'] if is_hv else cfg['edge_clearance_lv_mm']
+        vr = 0.5 * float(v.get('dia_mm', 0.8))
+        vx, vy = float(v.get('x_mm', 0.0)), float(v.get('y_mm', 0.0))
+        d_edge = min(vx - origin_x - vr, origin_x + bw - vx - vr, vy - origin_y - vr, origin_y + bh - vy - vr)
+        if d_edge < min_edge:
+            sev = '必改' if (d_edge < 0.0 or (is_hv and d_edge < 0.8)) else '建议'
+            add(
+                sev,
+                'Via',
+                [],
+                [v.get('net', '')],
+                f'过孔 {v.get("net", "")} 距板边仅 {d_edge:.2f}mm < 建议 {min_edge:.2f}mm',
+                'V-Cut/铣边及机壳装配要求过孔焊盘保留安全距',
+                f'将过孔向板内移动至少至 >= {min_edge:.2f}mm',
+                '脚本判',
+                'PCB_COPPER_TO_EDGE',
+                [vx, vy],
+            )
 
-    # 10. DFM 线宽 / 钻孔 / 过孔焊环检查
+    # 10. DFM 线宽 / 钻孔 / 过孔焊环检查（<=0 异常值直接报必改）
     for tr in tracks:
-        if 0 < tr.get('width_mm', 1.0) < cfg['dfm_min_width_mm']:
+        tw = float(tr.get('width_mm', 1.0))
+        if tw <= 0:
+            add(
+                '必改',
+                tr.get('layer', 'Top'),
+                [],
+                [tr.get('net', '')],
+                f'走线 {tr.get("net", "")} 宽度异常（{tw:.3f}mm <= 0）',
+                '非法零宽或负宽走线无法制板',
+                '修正走线宽度为有效正值',
+                '脚本判',
+                'PCB_DFM_MIN_WIDTH',
+            )
+        elif tw < cfg['dfm_min_width_mm']:
             add(
                 '建议',
                 tr.get('layer', 'Top'),
                 [],
                 [tr.get('net', '')],
-                f'走线宽度 {tr["width_mm"]:.3f}mm 小于 {fab_preset} 建议下限 {cfg["dfm_min_width_mm"]}mm',
+                f'走线宽度 {tw:.3f}mm 小于 {fab_preset} 建议下限 {cfg["dfm_min_width_mm"]}mm',
                 '过细走线增加板厂制程风险',
                 '适当加宽走线或确认板厂工艺能力',
                 '脚本判',
@@ -808,8 +1045,22 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
     for v in vias:
         drill = float(v.get('drill_mm', 0.4))
         dia = float(v.get('dia_mm', 0.8))
+        if drill <= 0 or dia <= 0:
+            add(
+                '必改',
+                'Via',
+                [],
+                [v.get('net', '')],
+                f'过孔几何尺寸异常：外径 {dia:.3f}mm / 钻孔 {drill:.3f}mm',
+                '非法零值或负值过孔无法加工',
+                '修正过孔外径与钻孔尺寸为有效正值',
+                '脚本判',
+                'PCB_DFM_MIN_DRILL',
+                [v.get('x_mm', 0), v.get('y_mm', 0)],
+            )
+            continue
         annular = (dia - drill) / 2.0
-        if 0 < drill < cfg['dfm_min_drill_mm']:
+        if drill < cfg['dfm_min_drill_mm']:
             add(
                 '建议',
                 'Via',
@@ -821,7 +1072,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                 '脚本判',
                 'PCB_DFM_MIN_DRILL',
             )
-        if dia > 0 and annular < cfg['dfm_min_annular_mm'] - 1e-6:
+        if annular < cfg['dfm_min_annular_mm'] - 1e-6:
             add(
                 '必改',
                 'Via',
@@ -835,8 +1086,10 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                 [v.get('x_mm', 0), v.get('y_mm', 0)],
             )
 
-    # 11. 相邻同网走线锐角（<45°）酸蚀陷阱检查
+    # 11. 相邻同网走线锐角（<45°）酸蚀陷阱检查（跳过空网络，含 T/Y 型中段分支）
     for net_name, net_trs in tracks_by_net.items():
+        if not str(net_name or '').strip():
+            continue
         for i in range(len(net_trs)):
             for j in range(i + 1, len(net_trs)):
                 t1, t2 = net_trs[i], net_trs[j]
@@ -844,21 +1097,34 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                     continue
                 p1a, p1b = (t1['x1_mm'], t1['y1_mm']), (t1['x2_mm'], t1['y2_mm'])
                 p2a, p2b = (t2['x1_mm'], t2['y1_mm']), (t2['x2_mm'], t2['y2_mm'])
-                shared = None
+                triples = []
                 for a, b in ((p1a, p1b), (p1b, p1a)):
                     for c, d in ((p2a, p2b), (p2b, p2a)):
                         if math.hypot(a[0] - c[0], a[1] - c[1]) < 0.05:
-                            shared = (a, b, d)
+                            triples.append((a, b, d))
                             break
-                if shared:
-                    s, e1, e2 = shared
+                    if triples:
+                        break
+                if not triples:
+                    # T/Y 型中段分支：检查任一线段端点是否落在另一线段内部
+                    for pt, other_end, seg_a, seg_b in (
+                        (p2a, p2b, p1a, p1b),
+                        (p2b, p2a, p1a, p1b),
+                        (p1a, p1b, p2a, p2b),
+                        (p1b, p1a, p2a, p2b),
+                    ):
+                        if _point_to_seg_dist(pt, seg_a, seg_b) < 0.05:
+                            triples.append((pt, other_end, seg_a))
+                            triples.append((pt, other_end, seg_b))
+                            break
+                for s, e1, e2 in triples:
                     v1 = (e1[0] - s[0], e1[1] - s[1])
                     v2 = (e2[0] - s[0], e2[1] - s[1])
                     l1, l2 = math.hypot(*v1), math.hypot(*v2)
                     if l1 > 0.2 and l2 > 0.2:
                         cos_ang = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2)))
                         deg = math.degrees(math.acos(cos_ang))
-                        if deg < 44.0 and deg > 1.0:
+                        if 1.0 < deg < 44.0:
                             add(
                                 '建议',
                                 t1.get('layer', 'Top'),
@@ -871,6 +1137,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                                 'PCB_ACUTE_ANGLE',
                                 list(s),
                             )
+                            break
 
     # 11b. 原生 DRC 违规（有则计入必改，避免 passed 假通过）
     drc_violations = pcb_ir.get('drc_violations') or []

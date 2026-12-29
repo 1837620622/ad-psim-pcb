@@ -81,7 +81,11 @@ def load_intlib(path):
                 sub = read_compound(_intlib_stream(data))
                 for sname in sub:
                     parts = sname.split('/')
-                    if len(parts) >= 2 and parts[-1] == 'Data' and parts[0] not in ('FileVersionInfo', 'Library'):
+                    if (
+                        len(parts) >= 2
+                        and parts[-1] == 'Data'
+                        and parts[0] not in ('FileVersionInfo', 'Library', 'SectionKeys')
+                    ):
                         footprints.add(parts[0])
             except (ValueError, struct.error, zlib.error):
                 continue
@@ -134,16 +138,31 @@ class LibraryResolver:
         dx, dy = x - base_x, y - base_y
         part_dict = dict(src_part)
         part_dict.pop('RECORD', None)
+        part_dict.pop('UNIQUEID', None)
         part_dict['LOCATION.X'] = str(round(x))
         part_dict['LOCATION.Y'] = str(round(y))
         part_dict['SOURCELIBRARYNAME'] = Path(entry['source']).name
+        meta = part_meta or {}
+        target_part_id = str(meta.get('part_id', src_part.get('CURRENTPARTID', '1')))
+        target_mode = str(meta.get('display_mode', src_part.get('DISPLAYMODE', '0')))
+        part_dict['CURRENTPARTID'] = target_part_id
+        part_dict['DISPLAYMODE'] = target_mode
         idx = sheet.add(1, **part_dict)
         pins = {}
         min_x = max_x = x
         min_y = max_y = y
+        lib_params = []
         for rec in records:
             kind = rec.get('RECORD')
-            if kind in (None, '1', '31', '34', '41', '44', '45', '46', '47', '48'):
+            if kind in (None, '1', '31', '34', '44', '45', '46', '47', '48'):
+                continue
+            owner_part = str(rec.get('OWNERPARTID', '0'))
+            owner_mode = str(rec.get('OWNERPARTDISPLAYMODE', '0'))
+            if owner_part not in ('0', '-1', target_part_id) or owner_mode != target_mode:
+                continue
+            if kind == '41':
+                if str(rec.get('NAME', '')).lower() not in ('comment', ''):
+                    lib_params.append(rec)
                 continue
             cloned = dict(rec)
             cloned.pop('RECORD', None)
@@ -174,10 +193,18 @@ class LibraryResolver:
                 ux, uy = DIRECTIONS[d]
                 pins[str(cloned.get('DESIGNATOR', ''))] = (round(px + ux * plen), round(py + uy * plen))
         height = sheet.font_size(font)
-        meta = part_meta or {}
         des_pos = meta.get('designator_at') or (round(min_x), round(max_y + 4 + round(1.1 * height)))
         com_pos = meta.get('comment_at') or (round(min_x), round(min_y - 4 - height))
         sheet._part_text(idx, ref, value or lib_ref, des_pos, com_pos, font)
+        # 保留库中非 Comment 的参数（若计划元数据已提供同名参数则以后者为准）
+        for lp in lib_params:
+            lp_name = str(lp.get('NAME', ''))
+            if lp_name and lp_name.lower() in {k.lower() for k in meta}:
+                continue
+            cloned_lp = dict(lp)
+            cloned_lp.pop('RECORD', None)
+            cloned_lp['OWNERINDEX'] = str(idx - 1)
+            sheet.add('41', **cloned_lp)
         # 优先使用计划指定的封装，其次使用库自带 RECORD=45 封装
         fp = meta.get('footprint')
         if not fp:

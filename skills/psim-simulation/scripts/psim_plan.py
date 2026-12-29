@@ -339,7 +339,8 @@ def apply_edits(plan, operations):
                     a = (a[0] + dx, a[1] + dy) if a in dragged else a
                     b = (b[0] + dx, b[1] + dy) if b in dragged else b
                     elements.remove(wire)
-                    moved += square(a, b, obstacles)
+                    if a != b:
+                        moved += square(a, b, obstacles)
             elements.extend(moved)
             if dx or dy:
                 for p in sorted(shared):
@@ -421,7 +422,7 @@ def _text_candidates(element):
     block = LINE * len(labels)
     t = kind(element)
     if t == 'VP':
-        cy = start[1] - 20
+        cy = (y1 + y2) / 2
         order = [((x2 + 2, cy - 8), (1, 0)), ((x1 - 3 - max(widths), cy - 8), (-1, 0))]
     else:
         middle = (y1 + y2) / 2
@@ -492,6 +493,7 @@ def place_text(plan, names=None, reset=False):
             element['name']
             for element in plan['elements']
             if element.get('textlinks')
+            and element.get('name')
             and (wanted is None or element.get('name') in wanted)
             and any(
                 abs(b[0] - x) < 60 and abs(b[1] - y) < 60

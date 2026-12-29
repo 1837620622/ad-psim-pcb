@@ -44,6 +44,23 @@ jobs:
           print('\n### 安装这个版本 / Install this version\n')
           print(f'```bash\nnpx -y github:{os.environ["GITHUB_REPOSITORY"]}#v{version}\n```')
           EOF
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Quality and unit test gate before release
+        run: |
+          python -m pip install -r requirements-optional.txt ruff
+          ruff format --check skills scripts tests
+          ruff check skills scripts tests
+          node --check bin/cli.mjs
+          python -m unittest discover -s tests -v
+      - name: Local package smoke check before tagging
+        run: |
+          node bin/cli.mjs install --home "$RUNNER_TEMP/local-home"
+          node bin/cli.mjs check --home "$RUNNER_TEMP/local-home"
       - name: Tag the commit (manual run)
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -51,9 +68,6 @@ jobs:
             echo "标签 $TAG 已存在"; exit 1
           fi
           git tag "$TAG" && git push origin "refs/tags/$TAG"
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '22'
       - name: The tag installs with npx on npm 10
         run: |
           npm --version

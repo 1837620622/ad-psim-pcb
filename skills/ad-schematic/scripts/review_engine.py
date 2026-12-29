@@ -9,6 +9,7 @@
 
 from collections import defaultdict
 import heapq
+from pathlib import Path
 import re
 
 from params_sync import compare_params_with_design, parse_si
@@ -20,22 +21,25 @@ DECOUPLING_PIN_NAMES = {'VCC', 'VDD', 'VDDIO', 'VDDA', 'VCC1', 'VCC2', 'AVDD', '
 
 
 def _parse_rating(text, unit_char):
-    """从 '1200V', '450Vdc', '20A', '0.25W', '470uF/450V' 中提取指定物理量数值。"""
+    """从 '1200V', '450Vdc', '20A', '1/4W', '0.25W', '16V_X7R', '470uF/450V' 中提取指定物理量数值。"""
     s = str(text or '').strip()
     if not s:
         return None
-    m = re.search(rf'(\d+(?:\.\d+)?)\s*(m|k|K)?\s*{unit_char}(?:dc|ac|rms|pk|W)?\b', s, re.I)
+    if unit_char.upper() == 'W':
+        mf = re.search(r'(?<!\d)(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)\s*[wW](?![A-Za-z])', s)
+        if mf and float(mf.group(2)) > 0:
+            return float(mf.group(1)) / float(mf.group(2))
+    unit_pat = f'[{unit_char.lower()}{unit_char.upper()}]'
+    m = re.search(
+        rf'(\d+(?:\.\d+)?)\s*([uµμmkKM]?)\s*{unit_pat}(?:[dD][cC]|[aA][cC]|[rR][mM][sS]|[pP][kK]|[wW])?(?![A-Za-z])', s
+    )
     if not m:
-        # 纯数字直接接受
         m2 = re.fullmatch(r'(\d+(?:\.\d+)?)', s)
         return float(m2.group(1)) if m2 else None
     val = float(m.group(1))
     prefix = m.group(2) or ''
-    if prefix == 'm':
-        val *= 1e-3
-    elif prefix in ('k', 'K'):
-        val *= 1e3
-    return val
+    scale = {'u': 1e-6, 'µ': 1e-6, 'μ': 1e-6, 'm': 1e-3, 'k': 1e3, 'K': 1e3, 'M': 1e6}.get(prefix, 1.0)
+    return val * scale
 
 
 def _is_barrier_part(comp):
@@ -55,7 +59,7 @@ def _is_barrier_part(comp):
         'AUX_PSU',
     ):
         return True
-    if ref.startswith(('T', 'K', 'RL', 'OC', 'OPTO', 'CY')) or 'Y_CAP' in val or 'Y1' in val or 'Y2' in val:
+    if re.match(r'^(?:TX|TR|T\d|T_|K\d|K_|RL|RY|OC|OPTO|CY)', ref) or 'Y_CAP' in val or 'Y1' in val or 'Y2' in val:
         return True
     iso_keys = (
         'TRANSFORMER',
@@ -91,18 +95,26 @@ def _comp_type(comp):
     ref = str(comp.get('ref', '')).upper()
     kind = str(comp.get('kind', '')).upper()
     role = str(comp.get('role', '')).upper()
-    if kind in ('SIC_MOSFET', 'MOSFET_4P', 'MOSFET') or role == 'MOSFET' or ref.startswith('Q'):
+    if kind in ('SIC_MOSFET', 'MOSFET_4P', 'MOSFET') or role == 'MOSFET' or re.match(r'^Q\d|^Q_', ref):
         return 'mosfet'
-    if kind in ('DIODE', 'SCHOTTKY', 'ZENER', 'TVS') or role == 'DIODE' or ref.startswith(('D', 'TVS', 'ZD')):
-        return 'diode'
-    if kind == 'C' or ref.startswith(('C', 'CY', 'CX')):
-        return 'cap'
-    if kind == 'R' or ref.startswith('R') and not ref.startswith('RL') and not ref.startswith('RV'):
-        return 'res'
-    if kind == 'L' or ref.startswith('L'):
-        return 'ind'
-    if kind in ('ISO_DRIVER', 'OPTOCOUPLER', 'HALL_SENSOR') or ref.startswith('U'):
+    if (
+        kind in ('ISO_DRIVER', 'OPTOCOUPLER', 'HALL_SENSOR')
+        or role in ('ISO_DRIVER', 'DRIVER', 'MCU', 'HW_OCP', 'OPAMP')
+        or re.match(r'^(?:U|IC|DRV|DSP|MCU)\d|^(?:U|IC|DRV)_', ref)
+    ):
         return 'ic'
+    if (
+        kind in ('DIODE', 'SCHOTTKY', 'ZENER', 'TVS')
+        or role in ('DIODE', 'DESAT_DIODE')
+        or re.match(r'^(?:D|DD|ZD|CR|TVS)\d|^(?:D|ZD|CR|TVS)_', ref)
+    ):
+        return 'diode'
+    if kind == 'C' or re.match(r'^(?:C|CY|CX|CD|CB)\d|^(?:C|CY|CX)_', ref):
+        return 'cap'
+    if kind == 'R' or (re.match(r'^(?:R|RD|RS|RG|RN)\d|^R_', ref) and not re.match(r'^(?:RL|RY|RV)', ref)):
+        return 'res'
+    if kind == 'L' or re.match(r'^L(?:R|M|PFC|F|\d|_)', ref):
+        return 'ind'
     return 'other'
 
 
@@ -186,11 +198,11 @@ def _is_power_pin(comp, pin):
         return pno in ('1', '2')
     if ct == 'diode':
         return True
-    if kind == 'FUSE' or str(comp.get('ref', '')).upper().startswith('F'):
+    if kind == 'FUSE' or re.match(r'^F(?:U|\d|_)', str(comp.get('ref', '')).upper()):
         return True
     if ct == 'ind':
         return True
-    if kind == 'TRANSFORMER' or str(comp.get('ref', '')).upper().startswith('T'):
+    if kind == 'TRANSFORMER' or re.match(r'^(?:TX|TR|T\d|T_)', str(comp.get('ref', '')).upper()):
         return True
     if kind in ('CONTACTOR', 'RELAY'):
         if any(k in pname for k in ('COIL', 'A1', 'A2')):
@@ -219,9 +231,13 @@ def _propagation_edges(comp, max_pass_res_ohm=10.0):
         return []
     if ct == 'cap':
         return []
-    # 保险丝与电感直接传播
-    if kind == 'FUSE' or str(comp.get('ref', '')).upper().startswith('F') or ct == 'ind':
-        return [(pins[0]['net'], pins[1]['net'])]
+    # 保险丝与电感传播（4 脚共模电感仅两两同侧传播，不跨 L/N 绕组；3 脚双二极管不随意互传）
+    if kind == 'FUSE' or re.match(r'^F(?:U|\d|_)', str(comp.get('ref', '')).upper()):
+        return [(pins[0]['net'], pins[1]['net'])] if len(pins) == 2 else []
+    if ct == 'ind':
+        if len(pins) == 2:
+            return [(pins[0]['net'], pins[1]['net'])]
+        return []
     # 电阻仅在 <= max_pass_res_ohm（如 0Ω/毫欧采样电阻）时传播，高压分压电阻阻断
     if ct == 'res':
         r_val = parse_si(comp.get('value') or comp.get('params', {}).get('Value', ''))
@@ -255,9 +271,9 @@ def _propagation_edges(comp, max_pass_res_ohm=10.0):
                 d_net = d_net or next((p['net'] for p in pins if str(p['number']) == '1'), '')
                 s_net = s_net or next((p['net'] for p in pins if str(p['number']) == '2'), '')
         return [(d_net, s_net)] if (d_net and s_net) else []
-    # 二极管 A <-> K 传播
+    # 二极管 A <-> K 传播（仅 2 脚单管）
     if ct == 'diode':
-        return [(pins[0]['net'], pins[1]['net'])]
+        return [(pins[0]['net'], pins[1]['net'])] if len(pins) == 2 else []
     # 霍尔传感器仅原边电流通路 1 <-> 2 传播
     if kind == 'HALL_SENSOR':
         by_no = {str(p.get('number', '')): p['net'] for p in pins}
@@ -534,15 +550,44 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                     (comp or {}).get('location'),
                 )
 
-    # 跨页层次端口配对检查
-    ports_by_sheet = defaultdict(set)
+    # 重复位号检测（防止字典推导静默覆盖）
+    seen_refs = {}
+    for comp in components:
+        cref = str(comp.get('ref', '')).strip()
+        if not cref:
+            continue
+        if cref.upper() in seen_refs:
+            add(
+                '必改',
+                '1.连接',
+                comp.get('sheet', ''),
+                [cref],
+                [],
+                f'检测到重复位号：{cref}（前次出现在 {seen_refs[cref.upper()] or "主图"}）',
+                '重复位号会导致网表覆盖、BOM 错算及贴片错位',
+                '使用重编号功能确保全工程位号唯一',
+                '脚本判',
+                'DUPLICATE_DESIGNATOR',
+                comp.get('location'),
+            )
+        else:
+            seen_refs[cref.upper()] = comp.get('sheet', '')
+
+    # 跨页层次端口配对检查（剥离子目录、.SchDoc/.kicad_sch 且大小写无关）
+    ports_by_sheet = defaultdict(dict)
     for port in hierarchy.get('ports', []):
-        ports_by_sheet[port.get('sheet', '')].add(port.get('name', ''))
+        sh_key = Path(str(port.get('sheet', '')).replace('\\', '/')).stem.upper()
+        pname = str(port.get('name', ''))
+        if pname:
+            ports_by_sheet[sh_key][pname.upper()] = pname
     for sym in hierarchy.get('sheet_symbols', []):
-        target_stem = re.sub(r'\.schdoc$', '', sym.get('filename', ''), flags=re.I)
-        target_ports = ports_by_sheet.get(target_stem, set())
-        entry_names = {e['name'] for e in sym.get('entries', [])}
-        for e_name in sorted(entry_names - target_ports):
+        raw_fn = str(sym.get('filename', '')).replace('\\', '/')
+        target_stem = Path(raw_fn).stem if raw_fn else ''
+        target_key = target_stem.upper()
+        target_map = ports_by_sheet.get(target_key, {})
+        entry_map = {str(e['name']).upper(): e['name'] for e in sym.get('entries', []) if e.get('name')}
+        for ek in sorted(set(entry_map) - set(target_map)):
+            e_name = entry_map[ek]
             add(
                 '必改',
                 '1.连接',
@@ -555,7 +600,8 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                 '脚本判',
                 'HIERARCHY_PORT_MISSING',
             )
-        for p_name in sorted(target_ports - entry_names):
+        for pk in sorted(set(target_map) - set(entry_map)):
+            p_name = target_map[pk]
             add(
                 '建议',
                 '1.连接',
@@ -729,29 +775,67 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                     factor = derating['res_v']
                 req_v = max_v / factor
                 if ctype == 'res' and max_v >= cfg['hv_threshold_v']:
-                    # 高压电阻单颗耐压不足时提示串联检查
+                    r_ohms = parse_si(comp.get('value') or comp.get('params', {}).get('Value', ''))
+                    if r_ohms is not None and r_ohms < 1.0:
+                        continue
+                    # 高压电阻：沿中间仅连接电阻的真正串联链核查总降额耐压（并联或单颗直挂必报）
                     if vr * factor < max_v:
-                        # 检查是否属于高压串联链（另一端不是地，或对端接另一颗电阻）
-                        other_res = False
-                        for pn in pin_nets:
-                            for m in nets.get(pn, []):
-                                if (
-                                    m['ref'] != ref
-                                    and m['ref'] in comp_by_ref
-                                    and _comp_type(comp_by_ref[m['ref']]) == 'res'
-                                ):
-                                    other_res = True
-                        if not other_res:
+
+                        def _has_power_tap(n_name):
+                            return any(
+                                m['ref'] in comp_by_ref
+                                and _comp_type(comp_by_ref[m['ref']]) in ('mosfet', 'diode', 'source', 'inductor')
+                                for m in nets.get(n_name, [])
+                            )
+
+                        chain_refs = {ref}
+                        frontier_r = [pn for pn in pin_nets if not _has_power_tap(pn)]
+                        chain_ok = False
+                        seen_r_nets = set()
+                        while frontier_r:
+                            rn = frontier_r.pop(0)
+                            if rn in seen_r_nets:
+                                continue
+                            seen_r_nets.add(rn)
+                            if _has_power_tap(rn):
+                                continue
+                            members_r = nets.get(rn, [])
+                            for m in members_r:
+                                mr = m['ref']
+                                if mr in chain_refs or mr not in comp_by_ref:
+                                    continue
+                                mc = comp_by_ref[mr]
+                                if _comp_type(mc) != 'res':
+                                    continue
+                                m_nets = {p.get('net', '') for p in mc.get('pins', []) if p.get('net')}
+                                # 若另一颗电阻的两脚网络与当前电阻完全相同，说明是并联而非串联
+                                if m_nets == set(pin_nets):
+                                    continue
+                                chain_refs.add(mr)
+                                for mn in m_nets:
+                                    if mn != rn and mn not in seen_r_nets and not _has_power_tap(mn):
+                                        frontier_r.append(mn)
+                        if len(chain_refs) >= 2:
+                            total_vr_derated = 0.0
+                            for cr_ref in chain_refs:
+                                cr_c = comp_by_ref[cr_ref]
+                                cr_vr = _parse_rating(
+                                    cr_c.get('voltage_rating') or cr_c.get('params', {}).get('VoltageRating', ''),
+                                    'V',
+                                )
+                                total_vr_derated += (cr_vr if cr_vr is not None else vr) * factor
+                            chain_ok = total_vr_derated >= max_v
+                        if not chain_ok:
                             add(
                                 '必改',
                                 '2.器件应力',
                                 sheet,
-                                [ref],
+                                sorted(chain_refs),
                                 pin_nets,
                                 f'高压电阻 {ref} 单颗耐压 {vr:.0f}V 在 {max_v:.0f}V 网络下不满足降额'
-                                f'（单颗上限 {vr * factor:.0f}V）且未检测到串联分压',
-                                f'配置降额系数 res_v={factor}，高压采样/泄放应多颗串联分压',
-                                f'建议至少串联 {max(2, int(max_v / (vr * factor)) + 1)} 颗或更换高压电阻封装',
+                                f'（单颗上限 {vr * factor:.0f}V，未检测到有效串联分压或串联总耐压仍不足）',
+                                f'配置降额系数 res_v={factor}，高压采样/泄放应多颗真正串联分压（并联不能分压）',
+                                f'建议至少串联 {max(2, int(max_v / max(vr * factor, 1.0)) + 1)} 颗或更换高压电阻封装',
                                 '脚本判',
                                 'HV_DIVIDER_SINGLE_RES',
                                 loc,
@@ -823,6 +907,27 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                     ncls or '待定义',
                     '由 PCB 工程师按 IEC/GB 标准与 CTI/污染等级确定',
                 ]
+            )
+
+    # 同一物理网络若合并了来自多个不同主隔离域的别名（如导线误把 PGND_PFC 与 DGND 短接）
+    for net_name, aliases in sorted((design_ir.get('net_aliases') or {}).items()):
+        alias_zones = {}
+        for al in aliases:
+            _ad, _av, aiso, _ac = classify_net(al, cfg, explicit_domains, explicit_iso)
+            if aiso and not aiso.startswith('DRV_'):
+                alias_zones.setdefault(aiso, []).append(al)
+        if len(alias_zones) > 1:
+            add(
+                '必改',
+                '3.隔离',
+                '',
+                [],
+                aliases,
+                f'网络 {net_name} 合并了多个冲突隔离域的别名：{", ".join(sorted(alias_zones))}',
+                '同一根导线直接短接不同隔离域（如原边地与低压控制地）将彻底破坏安规隔离',
+                '断开跨隔离域的误连导线或错误同名网络标号，仅经隔离器件/变压器/Y 电容跨接',
+                '脚本判',
+                'ISOLATION_NET_SHORT',
             )
 
     for comp in components:
@@ -914,11 +1019,20 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
         qref = q['ref']
         qsheet = q.get('sheet', '')
         qloc = q.get('location')
-        pins = {str(p.get('name', '')).upper(): p for p in q.get('pins', [])}
-        g_pin = pins.get('G') or pins.get('4') or pins.get('3')
-        ks_pin = pins.get('KS') or pins.get('KELVIN')
-        s_pin = pins.get('S') or pins.get('2')
-        d_pin = pins.get('D') or pins.get('1')
+        p_list = q.get('pins', [])
+        pins = {str(p.get('name', '')).upper(): p for p in p_list if str(p.get('name', '')).strip()}
+        p_by_num = {str(p.get('number', '')): p for p in p_list if str(p.get('number', '')).strip()}
+        is_3pin_to247 = len(p_list) == 3 and not pins
+        if is_3pin_to247:
+            g_pin = p_by_num.get('1')
+            d_pin = p_by_num.get('2')
+            s_pin = p_by_num.get('3')
+            ks_pin = None
+        else:
+            g_pin = pins.get('G') or pins.get('GATE') or p_by_num.get('4') or p_by_num.get('3')
+            ks_pin = pins.get('KS') or pins.get('KELVIN') or (p_by_num.get('3') if len(p_list) >= 4 else None)
+            s_pin = pins.get('S') or pins.get('SOURCE') or p_by_num.get('2')
+            d_pin = pins.get('D') or pins.get('DRAIN') or p_by_num.get('1')
         d_net = d_pin.get('net', '') if d_pin else ''
         g_net = g_pin.get('net', '') if g_pin else ''
         ks_net = ks_pin.get('net', '') if ks_pin else ''
@@ -981,7 +1095,17 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                     if not c or c is q:
                         continue
                     ct = _comp_type(c)
-                    if ct == 'res':
+                    is_drv = (
+                        str(c.get('kind', '')).upper() == 'ISO_DRIVER'
+                        or 'DRV' in str(c.get('lib_ref', '')).upper()
+                        or bool(re.match(r'^DRV', str(c.get('ref', '')).upper()))
+                        or 'UCC217' in str(c.get('mpn', '')).upper()
+                        or 'ISO58' in str(c.get('mpn', '')).upper()
+                        or '1ED' in str(c.get('mpn', '')).upper()
+                    )
+                    if is_drv:
+                        drv_comp = c
+                    elif ct == 'res':
                         other_nets = [p['net'] for p in c.get('pins', []) if p.get('net') and p['net'] != cn]
                         if any(on in (s_net, ks_net) and on for on in other_nets):
                             rgs_found.append(c['ref'])
@@ -997,14 +1121,6 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                             if on not in visited_nets:
                                 visited_nets.add(on)
                                 nxt.append(on)
-                    elif (
-                        str(c.get('kind', '')).upper() == 'ISO_DRIVER'
-                        or 'DRV' in str(c.get('lib_ref', '')).upper()
-                        or 'DRV' in str(c.get('ref', '')).upper()
-                        or 'UCC217' in str(c.get('mpn', '')).upper()
-                        or 'ISO58' in str(c.get('mpn', '')).upper()
-                    ):
-                        drv_comp = c
             queue = nxt
             depth += 1
 
@@ -1271,12 +1387,12 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                 has_blk_cap = has_cap_between(desat_net, gnd2_net or ks_net)
                 has_hv_diode_to_d = False
                 desat_diodes = []
-                # 允许 DESAT -> D -> (可选限流电阻) -> Q.D
-                frontier = [(desat_net, 0)]
-                seen_d = {desat_net}
+                # 允许最多 4 跳的 DESAT -> D -> R -> Q.D / DESAT -> R -> D -> Q.D / 串联多二极管，至少经过 1 颗二极管
+                frontier = [(desat_net, 0, [])]
+                seen_states = {(desat_net, False)}
                 while frontier:
-                    cn, hops = frontier.pop(0)
-                    if hops >= 2:
+                    cn, hops, path_diodes = frontier.pop(0)
+                    if hops >= 4:
                         continue
                     for m in nets.get(cn, ()):
                         dc = comp_by_ref.get(m['ref'])
@@ -1286,19 +1402,26 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                         if dt == 'diode':
                             for dp in dc.get('pins', []):
                                 dn = dp.get('net', '')
-                                if dn and dn != cn:
-                                    if dn == d_net:
-                                        has_hv_diode_to_d = True
-                                        desat_diodes.append((dc, cn, dn))
-                                    elif dn not in seen_d:
-                                        seen_d.add(dn)
-                                        frontier.append((dn, hops + 1))
-                        elif dt == 'res' and hops == 0:
+                                if not dn or dn == cn:
+                                    continue
+                                new_diodes = [*path_diodes, (dc, cn, dn)]
+                                if dn == d_net:
+                                    has_hv_diode_to_d = True
+                                    desat_diodes.extend(new_diodes)
+                                elif (dn, True) not in seen_states:
+                                    seen_states.add((dn, True))
+                                    frontier.append((dn, hops + 1, new_diodes))
+                        elif dt == 'res':
                             for rp in dc.get('pins', []):
                                 rn = rp.get('net', '')
-                                if rn and rn != cn and rn not in seen_d:
-                                    seen_d.add(rn)
-                                    frontier.append((rn, hops + 1))
+                                if not rn or rn == cn:
+                                    continue
+                                if rn == d_net and path_diodes:
+                                    has_hv_diode_to_d = True
+                                    desat_diodes.extend(path_diodes)
+                                elif (rn, bool(path_diodes)) not in seen_states:
+                                    seen_states.add((rn, bool(path_diodes)))
+                                    frontier.append((rn, hops + 1, path_diodes))
                 # 核查 DESAT 高压二极管耐压与 A/K 极性
                 d_dom_v = net_info(d_net)[1] if d_net else 0.0
                 for dc, des_side_net, drain_side_net in desat_diodes:
@@ -1375,22 +1498,39 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                         )
             if vcc2_pin and vcc2_pin.get('net'):
                 sup = vcc2_pin['net']
+                drv_gnd_ref = gnd2_net or ks_net or s_net
                 if sup in drv_supplies_used:
-                    add(
-                        '必改',
-                        '4.SiC驱动',
-                        qsheet,
-                        [qref, drv_supplies_used[sup]],
-                        [sup],
-                        f'驱动供电网络 {sup} 被多个管子复用（{drv_supplies_used[sup]} 与 {qref}）',
-                        '桥臂上下管驱动供电必须各自独立隔离，共用供电会导致短路或浮地冲突',
-                        '为每个桥臂高边（及建议低边）配置独立隔离驱动电源',
-                        '脚本判',
-                        'DRV_SHARED_SUPPLY',
-                        drv_comp.get('location'),
-                    )
+                    prev_q, prev_gnd = drv_supplies_used[sup]
+                    if prev_gnd and drv_gnd_ref and prev_gnd == drv_gnd_ref:
+                        add(
+                            '提示',
+                            '4.SiC驱动',
+                            qsheet,
+                            [qref, prev_q],
+                            [sup],
+                            f'驱动供电网络 {sup} 由共参考地（{drv_gnd_ref}）的两颗管子共享（{prev_q} 与 {qref}）',
+                            '共参考地的双低边或并联 SiC 管允许共享隔离电源，仍需人工校核功率与退耦容量',
+                            '确认电源输出功率、瞬态电流与去耦电容覆盖多管同时开关需求',
+                            '人工判',
+                            'DRV_SHARED_SUPPLY_COMMON_GND',
+                            drv_comp.get('location'),
+                        )
+                    else:
+                        add(
+                            '必改',
+                            '4.SiC驱动',
+                            qsheet,
+                            [qref, prev_q],
+                            [sup],
+                            f'驱动供电网络 {sup} 被不同参考地的管子复用（{prev_q} 与 {qref}）',
+                            '桥臂上下管或不同参考地驱动供电必须各自独立隔离，共用供电会导致短路或浮地冲突',
+                            '为每个独立参考地桥臂管配置独立隔离驱动电源',
+                            '脚本判',
+                            'DRV_SHARED_SUPPLY',
+                            drv_comp.get('location'),
+                        )
                 else:
-                    drv_supplies_used[sup] = qref
+                    drv_supplies_used[sup] = (qref, drv_gnd_ref)
         else:
             add(
                 '建议',

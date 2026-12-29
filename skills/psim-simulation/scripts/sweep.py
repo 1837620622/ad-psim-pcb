@@ -113,11 +113,11 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
     xs = [float(r['p_out_w']) for r in results] or [0.0, 7000.0]
     ys = [float(r['eff_est_pct']) for r in results] or [85.0, 98.0]
     x_min, x_max = 0.0, max(7200.0, max(xs) * 1.04)
-    y_min = max(75.0, math.floor((min(ys) - 2.0) / 2.0) * 2.0)
-    y_max = min(99.0, math.ceil((max(ys) + 1.5) / 1.0) * 1.0)
+    y_min = max(0.0, math.floor((min(ys) - 2.0) / 2.0) * 2.0)
+    y_max = min(100.0, math.ceil((max(ys) + 1.5) / 1.0) * 1.0)
     if y_max <= y_min:
-        y_max = y_min + 10.0
-    step_y = 2.0 if (y_max - y_min) <= 14 else 4.0
+        y_max = min(100.0, y_min + 10.0)
+    step_y = 2.0 if (y_max - y_min) <= 14 else (5.0 if (y_max - y_min) <= 30 else 10.0)
 
     def sx(val):
         return ml + (val - x_min) / (x_max - x_min) * pw
@@ -125,15 +125,16 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
     def sy(val):
         return mt + ph - (val - y_min) / (y_max - y_min) * ph
 
+    avail_vouts = sorted({float(r['vout_v']) for r in results})
+    target_vout = 500.0 if 500.0 in avail_vouts else (avail_vouts[len(avail_vouts) // 2] if avail_vouts else 500.0)
     vacs = sorted({float(r['vac_rms']) for r in results})
     vac_colors = {vac: colors.get(vac, series_colors[i % len(series_colors)]) for i, vac in enumerate(vacs)}
     series = []
     for vac in vacs:
-        grp = [r for r in results if float(r['vac_rms']) == vac and float(r['vout_v']) == 500.0]
-        if not grp:
-            grp = [r for r in results if float(r['vac_rms']) == vac]
+        grp = [r for r in results if float(r['vac_rms']) == vac and float(r['vout_v']) == target_vout]
         grp.sort(key=lambda r: (float(r['p_out_w']), float(r['load_pct'])))
-        series.append((vac, grp))
+        if grp:
+            series.append((vac, grp))
 
     segments = []
     markers = []  # (px, py, derated)
@@ -202,7 +203,9 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
         labels.append((chosen[0], chosen[1], txt, col))
 
     banner_text = f'ESTIMATED — NOT PSIM SIMULATION ｜ 离线解析估算 · 非 PSIM 仿真 ｜ 单相输入限幅 {i_in_max_a:g} A'
-    title_text = f'7kW SiC PFC + CLLC 效率曲线估算（V_out = 500 V，{len(results)} 工况；η 为估算值非仿真结果）'
+    title_text = (
+        f'7kW SiC PFC + CLLC 效率曲线估算（V_out = {target_vout:g} V，{len(results)} 工况；η 为估算值非仿真结果）'
+    )
     xlabel = 'P_out (W) — 实际输出功率'
     ylabel = 'η (%) — 估算效率'
 
@@ -447,10 +450,10 @@ def run_sweep_matrix(
     sim_api = None
     if schematic_path and Path(schematic_path).is_file():
         try:
-            import psimapipy
+            from native_psim import initialize as init_psim
 
-            sim_api = psimapipy.PSIM(str(psim_dir or ''))
-            if sim_api and sim_api.IsValid():
+            sim_api = init_psim(psim_dir)
+            if sim_api is not None and sim_api.IsValid():
                 native_mode = True
         except Exception:
             native_mode = False
@@ -495,12 +498,14 @@ def run_sweep_matrix(
                 sim_res = sim_api.PsimSimulate(
                     str(schematic_path),
                     str(graph_out),
+                    Simview=0,
                     Rload=row['r_load_ohm'],
                     Vout_ref=c['vout_v'],
                     Vac_rms=c['vac_rms'],
                 )
-                row['sim_ok'] = bool(getattr(sim_res, 'IsError', 1) == 0)
-                row['mode'] = 'psim_native'
+                ok = sim_res is not None and getattr(sim_res, 'Result', 0) != 0 and getattr(sim_res, 'IsError', 1) == 0
+                row['sim_ok'] = bool(ok)
+                row['mode'] = 'psim_native_with_est_loss' if ok else 'psim_native_error'
                 row['graph'] = str(graph_out)
                 row['error'] = str(getattr(sim_res, 'ErrorMessage', ''))
             except Exception as exc:
@@ -516,6 +521,7 @@ def run_sweep_matrix(
         row['eff_est_pct'] = loss['efficiency_est_pct']
         row['pfc_tj_est_c'] = loss['pfc_hf_mosfet_each']['tj_est_c']
         row['cllc_tj_est_c'] = loss['cllc_pri_mosfet_each']['tj_est_c']
+        row['cllc_sec_sr_tj_est_c'] = loss['cllc_sec_sr_mosfet_each']['tj_est_c']
         row['loss_breakdown_w'] = loss['totals_w']
         row['i_in_rms_a'] = round(i_in_rms, 2)
         results.append(row)
@@ -535,7 +541,8 @@ def run_sweep_matrix(
         '总损耗估算(W)',
         '效率估算(%)',
         'PFC Tj(°C)',
-        'CLLC Tj(°C)',
+        'CLLC原边Tj(°C)',
+        'CLLC副边SR Tj(°C)',
         '状态',
         '备注',
     ]
@@ -556,6 +563,7 @@ def run_sweep_matrix(
             r['eff_est_pct'],
             r['pfc_tj_est_c'],
             r['cllc_tj_est_c'],
+            r['cllc_sec_sr_tj_est_c'],
             'ESTIMATED(估算非仿真)' if r['sim_ok'] == 'estimated' else ('OK' if r['sim_ok'] else 'FAIL'),
             r['derating_reason'] or r['error'],
         ]
@@ -564,12 +572,20 @@ def run_sweep_matrix(
     effs = [r['eff_est_pct'] for r in results]
     derated_cnt = sum(1 for r in results if r['input_derated'])
     summary_rows = [
-        ['性质声明', '估算非仿真（ESTIMATED - NOT PSIM SIMULATION）' if not native_mode else 'PSIM 真机原生仿真'],
+        [
+            '性质声明',
+            '估算非仿真（ESTIMATED - NOT PSIM SIMULATION）'
+            if not native_mode
+            else 'PSIM 求解波形已生成（效率/结温列仍为解析估算，请对照 SMV 核验）',
+        ],
         ['工况总数', len(results)],
         ['单相输入电流限幅 (A)', i_in_max_a],
         ['触发输入限幅降额工况数', derated_cnt],
         ['效率范围 (%)', f'{min(effs):.2f} ~ {max(effs):.2f}'],
-        ['最高估计结温 (°C)', max(max(r['pfc_tj_est_c'], r['cllc_tj_est_c']) for r in results)],
+        [
+            '最高估计结温 (°C)',
+            max(max(r['pfc_tj_est_c'], r['cllc_tj_est_c'], r['cllc_sec_sr_tj_est_c']) for r in results),
+        ],
         [
             '说明',
             '离线解析估算含固定损耗、EMI/工频臂/ESR 与副边 SiC 同步整流 Rds_on，不可替代 PSIM 实机波形与温升实测。',

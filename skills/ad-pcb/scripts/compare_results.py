@@ -53,7 +53,7 @@ def _dialect(path):
 
 
 def printed_digits(path):
-    """CSV 的全部数字都按同一尾数位数的科学计数法写出时，返回尾数小数位数；否则（如最短往返写法）返回 None。"""
+    """CSV 非零数字均按同一尾数位数的科学计数法（>=5 位小数，避免低精度误放宽）写出时返回小数位数，否则返回 None。"""
     encoding, dialect = _dialect(path)
     digits = None
     with Path(path).open(encoding=encoding, newline='') as stream:
@@ -61,13 +61,14 @@ def printed_digits(path):
         next(reader, None)
         for row in reader:
             for cell in row:
-                if not cell.strip():
+                s = cell.strip()
+                if not s or re.fullmatch(r'[+-]?0(?:\.0+)?', s):
                     continue
-                match = FIXED.fullmatch(cell)
+                match = FIXED.fullmatch(s)
                 if match is None or digits not in (None, len(match[1])):
                     return None
                 digits = len(match[1])
-    return digits
+    return digits if digits is not None and digits >= 5 else None
 
 
 @contextmanager
@@ -121,6 +122,15 @@ def compare_waveforms(reference, candidate, *, signals=None, time='Time', atol=0
         for left, right in zip_longest(left_rows, right_rows):
             if left is None or right is None:
                 complete = False
+                if len(mismatch) < 10:
+                    mismatch.append(
+                        {
+                            'kind': 'sample_count_mismatch',
+                            'sample': count + 1,
+                            'reference_present': left is not None,
+                            'candidate_present': right is not None,
+                        }
+                    )
                 break
             count += 1
             t1, t2 = left[time], right[time]
