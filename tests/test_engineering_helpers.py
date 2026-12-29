@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / 'skills/ad-schematic-layout/scripts'), str(ROOT / 'skills/psim-simulation-layout/scripts')]
+sys.path[:0] = [str(ROOT / 'skills/ad-schematic/scripts'), str(ROOT / 'skills/psim-simulation/scripts')]
 from compare_pin_nets import compare, load_pin_map  # noqa: E402
 from analyze_waveform import load_csv, measure, moments, mean_product, clip, gate_frequency  # noqa: E402
 

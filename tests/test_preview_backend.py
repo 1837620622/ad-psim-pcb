@@ -11,8 +11,8 @@ import unittest
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-AD = ROOT / 'skills/ad-schematic-layout/scripts'
-PSIM = ROOT / 'skills/psim-simulation-layout/scripts'
+AD = ROOT / 'skills/ad-schematic/scripts'
+PSIM = ROOT / 'skills/psim-simulation/scripts'
 sys.path.insert(0, str(AD))
 from canvas import open_canvas
 

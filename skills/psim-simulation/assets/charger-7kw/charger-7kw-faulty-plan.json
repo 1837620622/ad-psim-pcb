@@ -1,0 +1,324 @@
+{
+  "name": "Charger_7kW_Faulty_PSIM",
+  "description": "7kW SiC DC Charger resonant stage model (calibrated for PSIM 2026.0.0.7209)",
+  "elements": [
+    {
+      "type": "SIMCONTROL",
+      "name": "",
+      "attributes": {
+        "POINT": "{80,60}",
+        "TIMESTEP": "1e-4",
+        "TOTALTIME": "0.005",
+        "PRINTTIME": "0",
+        "PRINTSTEP": "1"
+      }
+    },
+    {
+      "type": "VDC",
+      "name": "Vbus",
+      "attributes": {
+        "PORTS": "{100,140}",
+        "DIRECTION": 0,
+        "Amplitude": "450.0"
+      }
+    },
+    {
+      "type": "GROUND",
+      "name": "",
+      "attributes": {
+        "PORTS": "{100,290}",
+        "DIRECTION": 0
+      }
+    },
+    {
+      "type": "MOSFET",
+      "name": "Q1",
+      "attributes": {
+        "PORTS": "{220,140}",
+        "DIRECTION": 0,
+        "On_Resistance": "0.032",
+        "Diode_Voltage_Drop": "1.2"
+      }
+    },
+    {
+      "type": "GATING",
+      "name": "G_H",
+      "attributes": {
+        "PORTS": "{200,170}",
+        "DIRECTION": 0,
+        "Frequency": "80000",
+        "No__of_Points": "2",
+        "Switching_Points": "0, 172"
+      }
+    },
+    {
+      "type": "MOSFET",
+      "name": "Q2",
+      "attributes": {
+        "PORTS": "{220,220}",
+        "DIRECTION": 0,
+        "On_Resistance": "0.032",
+        "Diode_Voltage_Drop": "1.2"
+      }
+    },
+    {
+      "type": "GATING",
+      "name": "G_L",
+      "attributes": {
+        "PORTS": "{200,250}",
+        "DIRECTION": 0,
+        "Frequency": "80000",
+        "No__of_Points": "2",
+        "Switching_Points": "10, 190"
+      }
+    },
+    {
+      "type": "L",
+      "name": "Lr1",
+      "attributes": {
+        "PORTS": "{260,200}",
+        "DIRECTION": 0,
+        "Inductance": "16.6"
+      }
+    },
+    {
+      "type": "C",
+      "name": "Cr1",
+      "attributes": {
+        "PORTS": "{330,200}",
+        "DIRECTION": 0,
+        "Capacitance": "239"
+      }
+    },
+    {
+      "type": "TF_IDEAL",
+      "name": "T1",
+      "attributes": {
+        "PORTS": "{420,200}",
+        "DIRECTION": 0,
+        "Np__primary_": "4",
+        "Ns__secondary_": "5"
+      }
+    },
+    {
+      "type": "DIODE",
+      "name": "D1",
+      "attributes": {
+        "PORTS": "{510,200}",
+        "DIRECTION": 0,
+        "Diode_Voltage_Drop": "1.0"
+      }
+    },
+    {
+      "type": "DIODE",
+      "name": "D2",
+      "attributes": {
+        "PORTS": "{490,250}",
+        "DIRECTION": 270,
+        "Diode_Voltage_Drop": "1.0"
+      }
+    },
+    {
+      "type": "C",
+      "name": "Co",
+      "attributes": {
+        "PORTS": "{590,200}",
+        "DIRECTION": 90,
+        "Capacitance": "47e-6"
+      }
+    },
+    {
+      "type": "R",
+      "name": "Rload",
+      "attributes": {
+        "PORTS": "{650,200}",
+        "DIRECTION": 90,
+        "Resistance": "35.7"
+      }
+    },
+    {
+      "type": "GROUND",
+      "name": "",
+      "attributes": {
+        "PORTS": "{470,290}",
+        "DIRECTION": 0
+      }
+    },
+    {
+      "type": "VP",
+      "name": "V_SW",
+      "attributes": {
+        "PORTS": "{250,200}",
+        "DIRECTION": 0
+      }
+    },
+    {
+      "type": "VP",
+      "name": "V_OUT",
+      "attributes": {
+        "PORTS": "{620,200}",
+        "DIRECTION": 0
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 100,
+        "Y1": 140,
+        "X2": 220,
+        "Y2": 140
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 100,
+        "Y1": 190,
+        "X2": 100,
+        "Y2": 290
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 100,
+        "Y1": 290,
+        "X2": 220,
+        "Y2": 290
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 220,
+        "Y1": 270,
+        "X2": 220,
+        "Y2": 290
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 220,
+        "Y1": 190,
+        "X2": 220,
+        "Y2": 220
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 220,
+        "Y1": 200,
+        "X2": 260,
+        "Y2": 200
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 380,
+        "Y1": 200,
+        "X2": 420,
+        "Y2": 200
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 420,
+        "Y1": 250,
+        "X2": 420,
+        "Y2": 290
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 220,
+        "Y1": 290,
+        "X2": 420,
+        "Y2": 290
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 470,
+        "Y1": 200,
+        "X2": 510,
+        "Y2": 200
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 490,
+        "Y1": 250,
+        "X2": 490,
+        "Y2": 290
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 560,
+        "Y1": 200,
+        "X2": 650,
+        "Y2": 200
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 470,
+        "Y1": 250,
+        "X2": 470,
+        "Y2": 290
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 470,
+        "Y1": 290,
+        "X2": 650,
+        "Y2": 290
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 590,
+        "Y1": 250,
+        "X2": 590,
+        "Y2": 290
+      }
+    },
+    {
+      "type": "WIRE",
+      "name": "",
+      "attributes": {
+        "X1": 650,
+        "Y1": 250,
+        "X2": 650,
+        "Y2": 290
+      }
+    }
+  ]
+}

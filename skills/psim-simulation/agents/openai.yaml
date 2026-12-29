@@ -1,0 +1,4 @@
+interface:
+  display_name: "PSIM 建模、排版、自动审阅与仿真"
+  short_description: "24类PSIM 2026标定元件、自动审模型/波形、热损与36工况扫频及DFT/ZVS报表"
+  default_prompt: "使用 $psim-simulation 完成可编辑的 PSIM 模型，预检与自动审阅通过后在 Windows 上原生求解，核对功率、效率、THDi、纹波与 ZVS 并整理交付。"

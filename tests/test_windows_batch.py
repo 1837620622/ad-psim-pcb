@@ -14,8 +14,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-AD = ROOT / 'skills/ad-schematic-layout'
-PSIM = ROOT / 'skills/psim-simulation-layout'
+AD = ROOT / 'skills/ad-schematic'
+PSIM = ROOT / 'skills/psim-simulation'
 SYSTEM32 = Path(os.environ.get('SYSTEMROOT', r'C:\Windows'), 'System32')
 
 

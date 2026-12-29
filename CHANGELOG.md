@@ -1,5 +1,36 @@
 # 更新记录 / Changelog
 
+## 2.0.0
+
+### 破坏性变更 / Breaking Changes
+
+- 仓库与包名升级为 **`ad-psim-pcb`**（原 `ad-and-psim-skill`）。
+- 技能目录重组为三项符合 Agent Skills 规范的独立技能：`skills/ad-schematic`（原 `ad-schematic-layout`）、`skills/ad-pcb`（新增）、`skills/psim-simulation`（原 `psim-simulation-layout`）。
+- 可选 MCP 工具总数由 33 扩充为 **48**（AD 19 + PCB 7 + PSIM 22），`serverInfo.name` 更新为 `ad-psim-pcb`。
+
+### 新增 / Added
+
+- **CLI-First 零常驻内存模式**：`bin/cli.mjs` 新增无状态直接透传子命令 `ad` / `pcb` / `psim`，即用即退、零后台内存、零常驻上下文 token；`mcp` 明确标注为可选按需 stdio 模式并支持 `--ad-only` / `--pcb-only` / `--psim-only`。
+- **AD 电力电子增强与多页层次图（`ad-schematic`）**：支持优先引用原生库（`SchLib`/`IntLib`/`PcbLib`）；内置 10 类电力电子符号（含体二极管与四脚开尔文源 SiC MOSFET、多绕组变压器同名端、继电器/接触器、保险丝、压敏、霍尔传感器、隔离驱动、光耦）；支持多页层次图（`SheetSymbol`/`SheetEntry`/`Port`）；BOM `.xlsx` 导出与 `preflight --require-bom` 强制校验；6 套带 `pin_map` 子电路模板；7kW 9 页回归样例（`good-plan.json` / `faulty-plan.json` / `params-7kw.json`）。
+- **工业级电气审图与报告**：新增 `review` 命令（支持计划 JSON、离线 `.SchDoc`/`.PrjPcb`、Protel 网表、BOM CSV/XLSX），覆盖连接/去耦/相近网名、电压域耐压降额、跨隔离域直连与 Y 电容总量、SiC 驱动（负压/米勒钳位/退饱和/开尔文源/独立隔离供电）、采样保护链、MCU/CAN、BOM 与仿真参数偏差；输出 JSON/XLSX/DOCX 报告及可选 `.SchDoc` 副本 `RECORD=209` Note 批注（不改原文件）。
+- **单一参数源与设计计算书**：新增 `params_sync.py` 与 `reference_designs.py`，支持输出 7kW 设计计算书、同步 AD/PSIM/Simulink `.m` 参数及 TI/Wolfspeed 参考设计对比。
+- **全新高压 PCB 技能（`ad-pcb`）**：IPC-2152 载流线宽与过孔计算、12 维审板引擎（双向一致性、隔离铣槽/间距、隔离底 Keepout 禁布铜、载流过孔、驱动环路、分压下禁铜、热过孔、碰撞/出框、板边距、DFM、锐角、人工签署）、4 大板厂预设（`hv-industrial-2oz`、`jlcpcb-4l-2oz`、`jlcpcb-2l`、`pcbway-2oz`）、高对比 SVG/PNG 标注预览图、7kW 正常与埋错 PCB 样例。
+- **KiCad 6/7/8/9 零依赖兼容**：新增 `kicad_ingest.py`（`.kicad_sch` / `.kicad_pro` / `.net`）与 `kicad_pcb_ingest.py`（`.kicad_pcb` 含 `Edge.Cuts` 开槽），支持导出 KiCad 9+ 安全高压 `.kicad_dru`（刻意不写覆盖 Net Class 的通用 clearance），内置 KiCad 7kW 原理图与 PCB 回归样例并在 `env` 中探测可选 `kicad-cli`。
+- **PSIM 2026 真机标定与工业级仿真（`psim-simulation`）**：用本机 PSIM 2026.0.0.7209 `PsimConvertToPython` 标定 24 类元件端口偏移/`AREA`/`XFLIP`；新增 `thermal_loss.py` 解析损耗、`sweep.py` 36 工况批量扫描导出 Excel、`psim_review.py` 自动执行 `modeling.md` 保存前电气与波形审阅；升级 `analyze_waveform.py` 支持纯标准库 DFT 2–40 次谐波 `THDi`/`DPF`、输出纹波、逐开关 `ZVS` 判定与多页 Excel；新增 7kW 谐振级正常/埋错回归样例。
+
+### 修复 / Fixed
+
+- 修复 AD26 `RECORD=16`（SheetEntry）`DISTANCEFROMTOP` 单位 bug（实为 100mil 而非 10mil），原生 `verify` `Off sheet` 警告由 24 降至 0。
+- 修复 `find_ad()` / `find_psim()` 在显式传入无效路径时静默回退注册表的缺陷。
+- 修复审图 `_similar_net_name()` 误报差分对/成对后缀与不同电压轨的问题，并修正多页工程同页去耦与局部浮地去耦压差判定。
+- 修复 `psim_plan.py` `XFLIP` 先水平镜像再旋转的几何顺序与 `LABEL` 同名网络连通。
+- 修复 `analyze_waveform.py` 单信号 `--signal` 模式入口、`window_s` 键名与 Excel 汇总字段名不一致问题。
+- 11 个共享脚本在 `ad-schematic`、`ad-pcb`、`psim-simulation` 三目录保持逐字节一致。
+
+### 验证与边界 / Validation and Limits
+
+- 详见 [docs/VALIDATION.md](docs/VALIDATION.md)。`ExportProject.pas` 在 AD 26.4.1 实机两次超时无输出、`ExportPcb.pas`/`ApplyPcbRules.pas` 未在客户 `.PcbDoc` 实测、`DEVICE_MOSFET1` 原生热模块未实测、`kicad-cli` 未在无 KiCad 宿主机实测，均已如实标注。编译 0 error、审图/审板通过均不等于可直接制板。
+
 ## 1.3.0
 
 ### 新增 / Added

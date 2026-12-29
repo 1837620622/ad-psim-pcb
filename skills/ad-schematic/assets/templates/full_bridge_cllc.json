@@ -1,0 +1,118 @@
+{
+  "name": "Template_Full_Bridge_CLLC",
+  "reference_design": "TI TIDM-02002 (https://www.ti.com/tool/TIDM-02002) / TI PMP22650",
+  "units": "10mil",
+  "grid": 10,
+  "canvas": [540, 220],
+  "strict_bom": true,
+  "net_domains": {
+    "PRI_SW_A": "PFC_BUS",
+    "PRI_SW_B": "PFC_BUS",
+    "SEC_SW_A": "SEC_OUT",
+    "SEC_SW_B": "SEC_OUT"
+  },
+  "parts": [
+    {
+      "kind": "L",
+      "ref": "L1",
+      "value": "16.6uH",
+      "at": [120, 130],
+      "footprint": "IND-PQ4040",
+      "mpn": "PQ4040-16U6",
+      "manufacturer": "Custom",
+      "voltage_rating": "1000V",
+      "current_rating": "25A",
+      "domain": "PFC_BUS",
+      "isolation_zone": "PRI_HV",
+      "role": "cllc_lr1"
+    },
+    {
+      "kind": "C",
+      "ref": "C1",
+      "value": "239nF",
+      "at": [190, 130],
+      "footprint": "CAP-FILM-27.5",
+      "mpn": "B32674D0224K",
+      "manufacturer": "TDK",
+      "voltage_rating": "1000V",
+      "current_rating": "15A",
+      "domain": "PFC_BUS",
+      "isolation_zone": "PRI_HV",
+      "role": "cllc_cr1"
+    },
+    {
+      "kind": "TRANSFORMER",
+      "ref": "T1",
+      "value": "4:5 Lm=99.5uH",
+      "at": [270, 110],
+      "primary_windings": 1,
+      "secondary_windings": 1,
+      "footprint": "TX-PQ5050-HV",
+      "mpn": "TX-CLLC-7KW-4T5",
+      "manufacturer": "Custom",
+      "voltage_rating": "4000Vrms",
+      "current_rating": "25A",
+      "domain": "PFC_BUS",
+      "isolation_zone": "BARRIER",
+      "role": "cllc_tx"
+    },
+    {
+      "kind": "C",
+      "ref": "C2",
+      "value": "153nF",
+      "at": [350, 130],
+      "footprint": "CAP-FILM-27.5",
+      "mpn": "B32674D0154K",
+      "manufacturer": "TDK",
+      "voltage_rating": "1000V",
+      "current_rating": "15A",
+      "domain": "SEC_OUT",
+      "isolation_zone": "SEC_HV",
+      "role": "cllc_cr2"
+    },
+    {
+      "kind": "L",
+      "ref": "L2",
+      "value": "25.9uH",
+      "at": [420, 130],
+      "footprint": "IND-PQ4040",
+      "mpn": "PQ4040-25U9",
+      "manufacturer": "Custom",
+      "voltage_rating": "1000V",
+      "current_rating": "20A",
+      "domain": "SEC_OUT",
+      "isolation_zone": "SEC_HV",
+      "role": "cllc_lr2"
+    }
+  ],
+  "wires": [
+    [[50, 130], "L1.1"],
+    ["L1.2", "C1.1"],
+    ["C1.2", "T1.1"],
+    [[50, 90], "T1.2"],
+    ["T1.3", "C2.1"],
+    ["C2.2", "L2.1"],
+    ["L2.2", [450, 130]],
+    ["T1.4", [450, 90]]
+  ],
+  "labels": [
+    {"name": "PRI_SW_A", "at": [50, 130]},
+    {"name": "PRI_SW_B", "at": [50, 90]},
+    {"name": "SEC_SW_A", "at": [450, 130]},
+    {"name": "SEC_SW_B", "at": [450, 90]}
+  ],
+  "pin_map": {
+    "L1.1": "PRI_SW_A",
+    "L1.2": "PRI_LR_CR",
+    "C1.1": "PRI_LR_CR",
+    "C1.2": "PRI_CR_TX",
+    "T1.1": "PRI_CR_TX",
+    "T1.2": "PRI_SW_B",
+    "T1.3": "SEC_TX_CR",
+    "T1.4": "SEC_SW_B",
+    "C2.1": "SEC_TX_CR",
+    "C2.2": "SEC_CR_LR",
+    "L2.1": "SEC_CR_LR",
+    "L2.2": "SEC_SW_A"
+  }
+}

@@ -14,8 +14,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-AD = ROOT / 'skills/ad-schematic-layout'
-PSIM = ROOT / 'skills/psim-simulation-layout'
+AD = ROOT / 'skills/ad-schematic'
+PCB = ROOT / 'skills/ad-pcb'
+PSIM = ROOT / 'skills/psim-simulation'
 PNG_BACKEND = any(importlib.util.find_spec(name) for name in ('PIL', 'resvg_py'))
 TEXT_CODES = {'TEXT_OVERLAP', 'TEXT_ON_PART', 'TEXT_ON_GRAPHICS', 'TEXT_ON_SYMBOL', 'TEXT_ON_WIRE', 'TEXT_NEAR_LINE'}
 
@@ -34,7 +35,14 @@ class McpWorkflow(unittest.TestCase):
         cls.work = Path(tempfile.mkdtemp())
         cls.log = (cls.work / 'server.log').open('w+b')
         cls.server = subprocess.Popen(
-            [sys.executable, str(AD / 'scripts/mcp_server.py'), '--with', str(PSIM / 'scripts')],
+            [
+                sys.executable,
+                str(AD / 'scripts/mcp_server.py'),
+                '--with',
+                str(PCB / 'scripts'),
+                '--with',
+                str(PSIM / 'scripts'),
+            ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=cls.log,
@@ -42,7 +50,7 @@ class McpWorkflow(unittest.TestCase):
         )
         cls.number = 0
         reply = cls.request('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {}})
-        assert reply['result']['serverInfo']['name'] == 'ad-and-psim-skill', reply
+        assert reply['result']['serverInfo']['name'] == 'ad-psim-pcb', reply
         cls.server.stdin.write(b'{"jsonrpc": "2.0", "method": "notifications/initialized"}\n')
         cls.tools = {tool['name'] for tool in cls.request('tools/list')['result']['tools']}
 
@@ -82,9 +90,25 @@ class McpWorkflow(unittest.TestCase):
     def picture(self, folder, stem):
         return str(folder / f'{stem}.png' if PNG_BACKEND else folder / f'{stem}.svg')
 
-    def test_tool_list_covers_both_skills(self):
-        self.assertEqual(len(self.tools), 33)
-        self.assertTrue({'ad_import', 'ad_edit', 'psim_plan_edit', 'psim_waveforms', 'psim_deliver'} <= self.tools)
+    def test_tool_list_covers_all_three_skills(self):
+        self.assertEqual(len(self.tools), 48)
+        self.assertTrue(
+            {'ad_import', 'ad_edit', 'ad_review', 'pcb_review', 'psim_plan_edit', 'psim_review', 'psim_sweep'}
+            <= self.tools
+        )
+
+    def test_pcb_calc_and_review(self):
+        work = self.work / 'pcb'
+        work.mkdir(exist_ok=True)
+        calc, _ = self.ok('pcb_calc', output=str(work / 'calc'))
+        self.assertTrue(calc)
+        rev, _ = self.ok(
+            'pcb_review',
+            target=str(PCB / 'assets/charger-7kw/pcb-good.json'),
+            folder=str(work / 'rev'),
+            sch_ir=str(AD / 'assets/charger-7kw/good-plan.json'),
+        )
+        self.assertEqual(rev['summary']['must_fix'], 0)
 
     def test_ad_edit_the_current_drawing(self):
         work = self.work / 'ad'

@@ -15,8 +15,8 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-AD = ROOT / 'skills/ad-schematic-layout/scripts'
-PSIM = ROOT / 'skills/psim-simulation-layout/scripts'
+AD = ROOT / 'skills/ad-schematic/scripts'
+PSIM = ROOT / 'skills/psim-simulation/scripts'
 sys.path.insert(0, str(AD))
 import native_ad
 import plan_tools
@@ -284,7 +284,7 @@ class InstallerIntegrity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             install = [sys.executable, str(ROOT / 'scripts/install_skills.py'), '--home', folder]
             self.assertEqual(subprocess.run(install, capture_output=True, check=False).returncode, 0)
-            installed = Path(folder, '.agents/skills/ad-schematic-layout/scripts/native_ad.py')
+            installed = Path(folder, '.agents/skills/ad-schematic/scripts/native_ad.py')
             installed.write_bytes(installed.read_bytes() + b'\n# changed\n')
             self.assertEqual(subprocess.run([*install, '--check'], capture_output=True, check=False).returncode, 1)
             if shutil.which('node'):
@@ -299,11 +299,11 @@ class InstallerIntegrity(unittest.TestCase):
             root = Path(folder)
             shutil.copy2(ROOT / 'package.json', root / 'package.json')
             files = [
-                'skills/ad-schematic-layout/SKILL.md',
-                'skills/ad-schematic-layout/scripts/native_ad.py',
-                'skills/ad-schematic-layout/references/images/private.png',
-                'skills/ad-schematic-layout/references/professional/vendor.pdf',
-                'skills/ad-schematic-layout/scripts/__pycache__/private.pyc',
+                'skills/ad-schematic/SKILL.md',
+                'skills/ad-schematic/scripts/native_ad.py',
+                'skills/ad-schematic/references/images/private.png',
+                'skills/ad-schematic/references/professional/vendor.pdf',
+                'skills/ad-schematic/scripts/__pycache__/private.pyc',
             ]
             for name in files:
                 target = root / name

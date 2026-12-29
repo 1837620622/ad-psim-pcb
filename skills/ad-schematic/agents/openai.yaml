@@ -1,0 +1,4 @@
+interface:
+  display_name: "AD / KiCad 原理图建模、排版与工业审图"
+  short_description: "多页层次原理图、10类电力电子符号、BOM导出、高压隔离与SiC驱动审图及KiCad兼容"
+  default_prompt: "使用 $ad-schematic 完成可编辑的多页 AD 原理图（或审阅 AD/KiCad 原理图），预检通过后做高压/隔离/驱动/BOM 审查、原生编译出图并整理交付。"

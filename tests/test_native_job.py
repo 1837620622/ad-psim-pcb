@@ -15,8 +15,8 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-AD = ROOT / 'skills/ad-schematic-layout/scripts'
-PSIM = ROOT / 'skills/psim-simulation-layout/scripts'
+AD = ROOT / 'skills/ad-schematic/scripts'
+PSIM = ROOT / 'skills/psim-simulation/scripts'
 sys.path.insert(0, str(AD))
 from capture import write_png
 import native_job
@@ -84,7 +84,7 @@ class PortablePreparation(unittest.TestCase):
     def test_explicit_dependencies_are_copied_with_hashes(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
-            source = ROOT / 'skills/ad-schematic-layout/assets/rc-filter-plan.json'
+            source = ROOT / 'skills/ad-schematic/assets/rc-filter-plan.json'
             (folder / 'plan.json').write_bytes(source.read_bytes())
             (folder / 'params.txt').write_text('R=100\n', encoding='utf-8')
             native_job.prepare('ad', folder / 'plan.json', folder / 'job', include=['params.txt'])
@@ -96,7 +96,7 @@ class PortablePreparation(unittest.TestCase):
             folder = Path(directory)
             (folder / 'plans').mkdir()
             (folder / 'plans/plan.json').write_bytes(
-                (ROOT / 'skills/ad-schematic-layout/assets/rc-filter-plan.json').read_bytes()
+                (ROOT / 'skills/ad-schematic/assets/rc-filter-plan.json').read_bytes()
             )
             (folder / 'secret.txt').write_text('x', encoding='utf-8')
             with self.assertRaisesRegex(ValueError, '计划所在目录'):
@@ -104,7 +104,7 @@ class PortablePreparation(unittest.TestCase):
             self.assertFalse((folder / 'job').exists())
 
     def test_failed_preparation_leaves_folder_reusable(self):
-        plan = ROOT / 'skills/ad-schematic-layout/assets/rc-filter-plan.json'
+        plan = ROOT / 'skills/ad-schematic/assets/rc-filter-plan.json'
         real = native_job.command
 
         def broken(script, arguments, **options):

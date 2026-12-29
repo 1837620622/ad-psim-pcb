@@ -35,8 +35,11 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Example plans pass the layout check
         run: |
-          python skills/ad-schematic-layout/scripts/check_layout.py skills/ad-schematic-layout/assets/rc-filter-plan.json --strict
-          python skills/psim-simulation-layout/scripts/check_layout.py skills/psim-simulation-layout/assets/rc-filter-plan.json --strict
+          python skills/ad-schematic/scripts/check_layout.py skills/ad-schematic/assets/rc-filter-plan.json --strict
+          python skills/psim-simulation/scripts/check_layout.py skills/psim-simulation/assets/rc-filter-plan.json --strict
+          python skills/psim-simulation/scripts/check_layout.py skills/psim-simulation/assets/charger-7kw/charger-7kw-plan.json --strict
+          python skills/ad-schematic/scripts/native_ad.py preflight skills/ad-schematic/assets/charger-7kw/good-plan.json "$RUNNER_TEMP/pre7kw" --require-bom
+          python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7kw/pcb-good.json "$RUNNER_TEMP/pcb7kw" --fab jlcpcb-4l-2oz --sch-ir skills/ad-schematic/assets/charger-7kw/good-plan.json
       - name: Markdown lint
         run: npx --yes markdownlint-cli2 "**/*.md"
 
@@ -86,8 +89,9 @@ jobs:
           npx -y "$PACKAGE" --home "$SKILLS_HOME" | tee setup.txt
           grep -q '安装完成' setup.txt
           for host in .agents .claude; do
-            test -f "$SKILLS_HOME/$host/skills/ad-schematic-layout/SKILL.md"
-            test -f "$SKILLS_HOME/$host/skills/psim-simulation-layout/SKILL.md"
+            test -f "$SKILLS_HOME/$host/skills/ad-schematic/SKILL.md"
+            test -f "$SKILLS_HOME/$host/skills/ad-pcb/SKILL.md"
+            test -f "$SKILLS_HOME/$host/skills/psim-simulation/SKILL.md"
           done
           cache=$(npm config get cache)
           if command -v cygpath > /dev/null; then cache=$(cygpath -u "$cache"); fi
@@ -111,27 +115,29 @@ jobs:
             if ('${{ matrix.python }}' !== 'system' && pillow !== 'present') throw new Error('Pillow was not installed');
             require('fs').appendFileSync(process.env.GITHUB_ENV, 'PY=' + report.python.executable.replace(/\\\\/g, '/') + '\n');
           "
-      - name: MCP server answers through npx
+      - name: CLI-First passthrough and optional MCP server answer through npx
         working-directory: ${{ runner.temp }}/work
         run: |
+          npx -y "$PACKAGE" pcb env > pcb_env.json
           printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' \
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | npx -y "$PACKAGE" mcp > mcp.out
           "$PY" -c "
           import json
+          assert isinstance(json.load(open('pcb_env.json', encoding='utf-8')), dict)
           replies = [json.loads(line) for line in open('mcp.out', encoding='utf-8')]
           tools = {tool['name'] for tool in replies[-1]['result']['tools']}
-          assert len(tools) == 33 and {'ad_edit', 'psim_plan_edit', 'psim_waveforms'} <= tools, sorted(tools)
+          assert len(tools) == 48 and {'ad_edit', 'ad_review', 'pcb_review', 'psim_plan_edit', 'psim_review', 'psim_waveforms'} <= tools, sorted(tools)
           "
       - name: AD guide with the installed skill
         working-directory: ${{ runner.temp }}/work
         run: |
-          ad="$SKILLS_HOME/.claude/skills/ad-schematic-layout/scripts/native_ad.py"
+          ad="$SKILLS_HOME/.claude/skills/ad-schematic/scripts/native_ad.py"
           ext=svg; "$PY" -c "import PIL" 2> /dev/null && ext=png
           mkdir -p ad/work && cd ad
           "$PY" "$ad" env > env.json
-          cp "$SKILLS_HOME/.claude/skills/ad-schematic-layout/assets/rc-filter-plan.json" work/plan.json
+          cp "$SKILLS_HOME/.claude/skills/ad-schematic/assets/rc-filter-plan.json" work/plan.json
           "$PY" "$ad" check work/plan.json --preview "draft.$ext" > check.json
           echo '[{"op": "set_value", "ref": "R1", "value": "22k"}, {"op": "place_text", "all": true}]' > work/ops.json
           "$PY" "$ad" edit work/plan.json work/ops.json work/plan2.json > edit.json
@@ -153,11 +159,11 @@ jobs:
       - name: PSIM guide with the installed skill
         working-directory: ${{ runner.temp }}/work
         run: |
-          psim="$SKILLS_HOME/.claude/skills/psim-simulation-layout/scripts/native_psim.py"
+          psim="$SKILLS_HOME/.claude/skills/psim-simulation/scripts/native_psim.py"
           ext=svg; "$PY" -c "import PIL" 2> /dev/null && ext=png
           mkdir -p psim/work && cd psim
           "$PY" "$psim" env > env.json
-          cp "$SKILLS_HOME/.claude/skills/psim-simulation-layout/assets/rc-filter-plan.json" work/plan.json
+          cp "$SKILLS_HOME/.claude/skills/psim-simulation/assets/rc-filter-plan.json" work/plan.json
           "$PY" "$psim" check work/plan.json > check.json
           echo '[{"op": "set", "name": "R1", "field": "Resistance", "value": "220"}, {"op": "place_text", "all": true}]' > work/ops.json
           "$PY" "$psim" plan-edit work/plan.json work/ops.json work/plan2.json > edit.json
@@ -200,5 +206,6 @@ jobs:
         working-directory: ${{ runner.temp }}/work
         run: |
           npx -y "$PACKAGE" uninstall --home "$SKILLS_HOME" > uninstall.json
-          test ! -e "$SKILLS_HOME/.claude/skills/ad-schematic-layout"
-          test ! -e "$SKILLS_HOME/.agents/skills/psim-simulation-layout"
+          test ! -e "$SKILLS_HOME/.claude/skills/ad-schematic"
+          test ! -e "$SKILLS_HOME/.claude/skills/ad-pcb"
+          test ! -e "$SKILLS_HOME/.agents/skills/psim-simulation"

@@ -27,7 +27,7 @@ jobs:
           version = sys.argv[1]
           read = lambda path: pathlib.Path(path).read_text(encoding='utf-8')
           found = {path: json.loads(read(path))['version'] for path in ('package.json', '.claude-plugin/plugin.json')}
-          for skill in ('ad-schematic-layout', 'psim-simulation-layout'):
+          for skill in ('ad-schematic', 'ad-pcb', 'psim-simulation'):
               path = f'skills/{skill}/scripts/mcp_server.py'
               found[path] = re.search(r"'version': '([^']+)'", read(path)).group(1)
           wrong = {path: value for path, value in found.items() if value != version}
@@ -55,7 +55,9 @@ jobs:
           npm --version
           npx -y "github:$GITHUB_REPOSITORY#$TAG" install --home "$RUNNER_TEMP/home"
           npx -y "github:$GITHUB_REPOSITORY#$TAG" check --home "$RUNNER_TEMP/home"
-          test -f "$RUNNER_TEMP/home/.claude/skills/psim-simulation-layout/SKILL.md"
+          test -f "$RUNNER_TEMP/home/.claude/skills/ad-schematic/SKILL.md"
+          test -f "$RUNNER_TEMP/home/.claude/skills/ad-pcb/SKILL.md"
+          test -f "$RUNNER_TEMP/home/.claude/skills/psim-simulation/SKILL.md"
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

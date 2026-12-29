@@ -1,0 +1,113 @@
+{
+  "name": "Template_Totem_PFC",
+  "reference_design": "TI TIDA-01604 (https://www.ti.com/tool/TIDA-01604) / Wolfspeed CRD-06600FF10N",
+  "units": "10mil",
+  "grid": 10,
+  "canvas": [540, 360],
+  "strict_bom": true,
+  "net_domains": {
+    "AC_L": "AC_IN",
+    "PFC_SW": "PFC_BUS",
+    "HV_BUS_P": "PFC_BUS",
+    "PGND_PFC": "PFC_BUS"
+  },
+  "parts": [
+    {
+      "kind": "L",
+      "ref": "L1",
+      "value": "70uH",
+      "at": [140, 190],
+      "footprint": "IND-PQ5050",
+      "mpn": "PQ5050-70UH-35A",
+      "manufacturer": "Custom",
+      "voltage_rating": "600V",
+      "current_rating": "35A",
+      "domain": "AC_IN",
+      "isolation_zone": "PRI_HV",
+      "role": "pfc_inductor"
+    },
+    {
+      "kind": "SIC_MOSFET",
+      "ref": "Q1",
+      "value": "C3M0032120K",
+      "at": [280, 260],
+      "footprint": "TO-247-4",
+      "mpn": "C3M0032120K",
+      "manufacturer": "Wolfspeed",
+      "voltage_rating": "1200V",
+      "current_rating": "63A",
+      "domain": "PFC_BUS",
+      "isolation_zone": "PRI_HV",
+      "role": "mosfet"
+    },
+    {
+      "kind": "SIC_MOSFET",
+      "ref": "Q2",
+      "value": "C3M0032120K",
+      "at": [280, 120],
+      "footprint": "TO-247-4",
+      "mpn": "C3M0032120K",
+      "manufacturer": "Wolfspeed",
+      "voltage_rating": "1200V",
+      "current_rating": "63A",
+      "domain": "PFC_BUS",
+      "isolation_zone": "PRI_HV",
+      "role": "mosfet"
+    },
+    {
+      "kind": "C",
+      "ref": "C1",
+      "value": "470uF/500V",
+      "at": [440, 190],
+      "vertical": true,
+      "footprint": "CAP-ELEC-D35",
+      "mpn": "EKXG501ELL471MU40S",
+      "manufacturer": "Nippon Chemi-Con",
+      "voltage_rating": "500V",
+      "current_rating": "3.5A",
+      "domain": "PFC_BUS",
+      "isolation_zone": "PRI_HV",
+      "role": "bus_cap"
+    }
+  ],
+  "wires": [
+    [[60, 190], "L1.1"],
+    ["L1.2", [280, 190]],
+    ["Q1.2", [280, 190]],
+    [[280, 190], "Q2.1"],
+    ["Q1.1", [280, 310]],
+    [[280, 310], [440, 310]],
+    [[440, 310], "C1.1"],
+    ["Q2.2", [280, 70]],
+    [[280, 70], [440, 70]],
+    [[440, 70], "C1.2"],
+    [[190, 270], "Q1.4"],
+    [[190, 250], "Q1.3"],
+    [[190, 130], "Q2.4"],
+    [[190, 110], "Q2.3"]
+  ],
+  "labels": [
+    {"name": "AC_L", "at": [60, 190]},
+    {"name": "PFC_SW", "at": [170, 190]},
+    {"name": "HV_BUS_P", "at": [330, 310]},
+    {"name": "PGND_PFC", "at": [330, 70]},
+    {"name": "DRV_Q1_G", "at": [190, 270]},
+    {"name": "DRV_Q1_KS", "at": [190, 250]},
+    {"name": "DRV_Q2_G", "at": [190, 130]},
+    {"name": "DRV_Q2_KS", "at": [190, 110]}
+  ],
+  "pin_map": {
+    "L1.1": "AC_L",
+    "L1.2": "PFC_SW",
+    "Q1.1": "HV_BUS_P",
+    "Q1.2": "PFC_SW",
+    "Q1.3": "DRV_Q1_KS",
+    "Q1.4": "DRV_Q1_G",
+    "Q2.1": "PFC_SW",
+    "Q2.2": "PGND_PFC",
+    "Q2.3": "DRV_Q2_KS",
+    "Q2.4": "DRV_Q2_G",
+    "C1.1": "HV_BUS_P",
+    "C1.2": "PGND_PFC"
+  }
+}

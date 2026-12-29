@@ -1,0 +1,71 @@
+{
+  "project_name": "Charger_7kW_Module",
+  "topology": "图腾柱无桥 SiC PFC + 隔离全桥 CLLC",
+  "input": {
+    "vac_nom_rms": 220.0,
+    "vac_min_rms": 176.0,
+    "vac_max_rms": 264.0,
+    "f_line_hz": 50.0,
+    "pf_target": 0.99
+  },
+  "output": {
+    "p_rated_w": 7000.0,
+    "vout_min": 200.0,
+    "vout_nom": 500.0,
+    "vout_max": 750.0,
+    "iout_max": 20.0,
+    "vout_ripple_pct": 1.0
+  },
+  "pfc": {
+    "vbus_nom": 400.0,
+    "vbus_max": 450.0,
+    "vbus_ripple_vpp": 20.0,
+    "fsw_min_hz": 60000.0,
+    "fsw_nom_hz": 80000.0,
+    "fsw_max_hz": 120000.0,
+    "inductor_ripple_ratio": 0.30,
+    "eff_est": 0.985,
+    "cbus_unit_uf": 470.0,
+    "cbus_unit_v": 500.0
+  },
+  "cllc": {
+    "fr_hz": 80000.0,
+    "fsw_min_hz": 55000.0,
+    "fsw_max_hz": 140000.0,
+    "k_lm_lr": 6.0,
+    "q_nom": 0.45,
+    "eff_est": 0.975,
+    "deadtime_ns": 250.0
+  },
+  "sic_driver": {
+    "mosfet_mpn": "C3M0032120K",
+    "vds_rated": 1200.0,
+    "qg_nc": 120.0,
+    "v_gs_on": 15.0,
+    "v_gs_off": -4.0,
+    "rg_on_ohm": 5.1,
+    "rg_off_ohm": 2.2,
+    "r_drv_int_ohm": 1.5,
+    "fsw_hz": 80000.0
+  },
+  "sensing": {
+    "adc_vref": 3.3,
+    "adc_headroom": 0.85,
+    "res_pkg_vmax": 200.0,
+    "res_derate_v": 0.75,
+    "res_pkg_pmax": 0.25,
+    "res_derate_p": 0.50,
+    "divider_current_ma": 0.30,
+    "ac_fc_hz": 5000.0,
+    "dc_fc_hz": 2000.0
+  },
+  "binding": {
+    "L_pfc": ["L1"],
+    "C_bus_unit": ["C1", "C2", "C3", "C4"],
+    "L_r1": ["L2"],
+    "C_r1": ["C5"],
+    "L_r2": ["L3"],
+    "C_r2": ["C6"],
+    "L_m": ["T1"]
+  }
+}

@@ -15,8 +15,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-AD = ROOT / 'skills/ad-schematic-layout'
-PSIM = ROOT / 'skills/psim-simulation-layout'
+AD = ROOT / 'skills/ad-schematic'
+PSIM = ROOT / 'skills/psim-simulation'
 HAS_PILLOW = importlib.util.find_spec('PIL') is not None
 
 

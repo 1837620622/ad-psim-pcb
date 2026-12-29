@@ -11,8 +11,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-AD = ROOT / 'skills/ad-schematic-layout'
-PSIM = ROOT / 'skills/psim-simulation-layout'
+AD = ROOT / 'skills/ad-schematic'
+PCB = ROOT / 'skills/ad-pcb'
+PSIM = ROOT / 'skills/psim-simulation'
 sys.path[:0] = [str(AD / 'scripts'), str(Path(__file__).resolve().parent)]
 # PSIM 预检按名称导入 psim_plan；放在末尾，不遮住 AD 的同名模块。
 sys.path.append(str(PSIM / 'scripts'))
@@ -246,19 +247,22 @@ class SkillMetadata(unittest.TestCase):
         return fields, content
 
     def test_agent_skills_spec(self):
-        for folder in (AD, PSIM):
+        for folder in (AD, PCB, PSIM):
             fields, content = self.frontmatter(folder / 'SKILL.md')
             self.assertEqual(fields['name'], folder.name)
             self.assertRegex(fields['name'], r'^[a-z0-9]+(-[a-z0-9]+)*$')
             self.assertLessEqual(len(fields['description']), 1024)
-            self.assertLessEqual(len(fields.get('compatibility') or ''), 500)
+            compat = fields.get('compatibility') or (fields.get('metadata') or {}).get('compatibility') or ''
+            self.assertTrue(compat, f'{folder.name} 缺少 compatibility')
+            self.assertLessEqual(len(compat), 500)
+            self.assertTrue(fields.get('license'), f'{folder.name} 缺少 license')
             self.assertLess(len(content.splitlines()), 500)
             for link in re.findall(r'\]\(([^)#]+)', content):
                 if not link.startswith('http'):
-                    self.assertTrue((folder / link).exists(), link)
+                    self.assertTrue((folder / link).exists(), f'{folder.name}: {link}')
 
     def test_json_assets_are_valid(self):
-        for path in list(ROOT.glob('skills/*/assets/*.json')) + [ROOT / '.claude-plugin/plugin.json']:
+        for path in list(ROOT.glob('skills/*/assets/**/*.json')) + [ROOT / '.claude-plugin/plugin.json']:
             json.loads(path.read_text(encoding='utf-8'))
 
 

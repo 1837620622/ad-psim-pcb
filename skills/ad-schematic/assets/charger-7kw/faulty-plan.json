@@ -1,0 +1,4240 @@
+{
+  "name": "Charger_7kW_Faulty",
+  "units": "10mil",
+  "grid": 10,
+  "strict_bom": true,
+  "net_domains": {
+    "AC_L_IN": "AC_IN",
+    "AC_L_FUSED": "AC_IN",
+    "AC_N": "AC_IN",
+    "PFC_AC_NODE": "AC_IN",
+    "PFC_SW": "PFC_BUS",
+    "HV_BUS_P": "PFC_BUS",
+    "PGND_PFC": "PFC_BUS",
+    "VBUS_DIV_PRI": "PFC_BUS",
+    "PRI_SW_A": "PFC_BUS",
+    "PRI_SW_B": "PFC_BUS",
+    "PRI_LR_CR": "PFC_BUS",
+    "PRI_CR_TX": "PFC_BUS",
+    "SEC_SW_A": "SEC_OUT",
+    "SEC_SW_B": "SEC_OUT",
+    "SEC_CR_LR": "SEC_OUT",
+    "SEC_LR_D": "SEC_OUT",
+    "VOUT_INT_P": "SEC_OUT",
+    "VOUT_P": "SEC_OUT",
+    "VOUT_N": "SEC_OUT",
+    "VCC_15V": "LV_CTRL",
+    "VCC_12V": "LV_CTRL",
+    "VCC_5V": "LV_CTRL",
+    "VCC_5V_ISO": "LV_CTRL",
+    "VCC_3V3": "LV_CTRL",
+    "DGND": "LV_CTRL",
+    "PE": "PE"
+  },
+  "net_isolation": {
+    "VCC_5V_ISO": "PRI_HV"
+  },
+  "sheets": [
+    {
+      "name": "Top",
+      "units": "10mil",
+      "grid": 10,
+      "canvas": [
+        920,
+        480
+      ],
+      "parts": [],
+      "sheet_symbols": [
+        {
+          "name": "PFC",
+          "filename": "01_PFC.SchDoc",
+          "rect": [
+            60,
+            290,
+            220,
+            410
+          ],
+          "entries": [
+            {
+              "name": "AC_L_IN",
+              "side": "left",
+              "distance": 30,
+              "io_type": "input"
+            },
+            {
+              "name": "AC_N",
+              "side": "left",
+              "distance": 70,
+              "io_type": "input"
+            },
+            {
+              "name": "HV_BUS_P",
+              "side": "right",
+              "distance": 30,
+              "io_type": "output"
+            },
+            {
+              "name": "PGND_PFC",
+              "side": "right",
+              "distance": 70,
+              "io_type": "bidirectional"
+            }
+          ]
+        },
+        {
+          "name": "CLLC_Pri",
+          "filename": "02_CLLC_Pri.SchDoc",
+          "rect": [
+            280,
+            290,
+            440,
+            410
+          ],
+          "entries": [
+            {
+              "name": "HV_BUS_P",
+              "side": "left",
+              "distance": 30,
+              "io_type": "input"
+            },
+            {
+              "name": "PGND_PFC",
+              "side": "left",
+              "distance": 70,
+              "io_type": "bidirectional"
+            },
+            {
+              "name": "SEC_SW_A",
+              "side": "right",
+              "distance": 30,
+              "io_type": "output"
+            },
+            {
+              "name": "SEC_SW_B",
+              "side": "right",
+              "distance": 70,
+              "io_type": "output"
+            }
+          ]
+        },
+        {
+          "name": "CLLC_Sec",
+          "filename": "03_CLLC_Sec.SchDoc",
+          "rect": [
+            500,
+            290,
+            660,
+            410
+          ],
+          "entries": [
+            {
+              "name": "SEC_SW_A",
+              "side": "left",
+              "distance": 30,
+              "io_type": "input"
+            },
+            {
+              "name": "SEC_SW_B",
+              "side": "left",
+              "distance": 70,
+              "io_type": "input"
+            },
+            {
+              "name": "VOUT_P",
+              "side": "right",
+              "distance": 30,
+              "io_type": "output"
+            },
+            {
+              "name": "VOUT_N",
+              "side": "right",
+              "distance": 70,
+              "io_type": "bidirectional"
+            }
+          ]
+        },
+        {
+          "name": "AuxPSU",
+          "filename": "06_AuxPSU.SchDoc",
+          "rect": [
+            720,
+            290,
+            860,
+            410
+          ],
+          "entries": [
+            {
+              "name": "HV_BUS_P",
+              "side": "left",
+              "distance": 30,
+              "io_type": "input"
+            },
+            {
+              "name": "VCC_15V",
+              "side": "right",
+              "distance": 30,
+              "io_type": "output"
+            },
+            {
+              "name": "VCC_5V",
+              "side": "right",
+              "distance": 60,
+              "io_type": "output"
+            },
+            {
+              "name": "VCC_3V3",
+              "side": "right",
+              "distance": 90,
+              "io_type": "output"
+            }
+          ]
+        },
+        {
+          "name": "Driver",
+          "filename": "04_Driver.SchDoc",
+          "rect": [
+            60,
+            90,
+            220,
+            210
+          ],
+          "entries": [
+            {
+              "name": "PWM_Q1",
+              "side": "left",
+              "distance": 30,
+              "io_type": "input"
+            },
+            {
+              "name": "PWM_Q2",
+              "side": "left",
+              "distance": 70,
+              "io_type": "input"
+            },
+            {
+              "name": "DRV_Q1_G",
+              "side": "right",
+              "distance": 20,
+              "io_type": "output"
+            },
+            {
+              "name": "DRV_Q1_KS",
+              "side": "right",
+              "distance": 40,
+              "io_type": "bidirectional"
+            },
+            {
+              "name": "DRV_Q2_G",
+              "side": "right",
+              "distance": 70,
+              "io_type": "output"
+            },
+            {
+              "name": "DRV_Q2_KS",
+              "side": "right",
+              "distance": 90,
+              "io_type": "bidirectional"
+            }
+          ]
+        },
+        {
+          "name": "Sensing",
+          "filename": "05_Sensing.SchDoc",
+          "rect": [
+            280,
+            90,
+            440,
+            210
+          ],
+          "entries": [
+            {
+              "name": "HV_BUS_P",
+              "side": "left",
+              "distance": 30,
+              "io_type": "input"
+            },
+            {
+              "name": "ADC_VBUS",
+              "side": "right",
+              "distance": 30,
+              "io_type": "output"
+            },
+            {
+              "name": "ADC_IPFC",
+              "side": "right",
+              "distance": 60,
+              "io_type": "output"
+            },
+            {
+              "name": "ESTOP_IN",
+              "side": "right",
+              "distance": 90,
+              "io_type": "input"
+            }
+          ]
+        },
+        {
+          "name": "MCU",
+          "filename": "07_MCU.SchDoc",
+          "rect": [
+            500,
+            90,
+            660,
+            210
+          ],
+          "entries": [
+            {
+              "name": "VCC_3V3",
+              "side": "left",
+              "distance": 30,
+              "io_type": "input"
+            },
+            {
+              "name": "ADC_VBUS",
+              "side": "left",
+              "distance": 70,
+              "io_type": "input"
+            },
+            {
+              "name": "CAN_TX",
+              "side": "right",
+              "distance": 30,
+              "io_type": "output"
+            },
+            {
+              "name": "CAN_RX",
+              "side": "right",
+              "distance": 70,
+              "io_type": "input"
+            }
+          ]
+        },
+        {
+          "name": "CAN",
+          "filename": "08_CAN.SchDoc",
+          "rect": [
+            720,
+            90,
+            860,
+            210
+          ],
+          "entries": [
+            {
+              "name": "CAN_TX",
+              "side": "left",
+              "distance": 30,
+              "io_type": "input"
+            },
+            {
+              "name": "CAN_RX",
+              "side": "left",
+              "distance": 70,
+              "io_type": "output"
+            },
+            {
+              "name": "CAN_H",
+              "side": "right",
+              "distance": 30,
+              "io_type": "bidirectional"
+            },
+            {
+              "name": "CAN_L",
+              "side": "right",
+              "distance": 70,
+              "io_type": "bidirectional"
+            }
+          ]
+        }
+      ],
+      "wires": [
+        [
+          [
+            220,
+            380
+          ],
+          [
+            280,
+            380
+          ]
+        ],
+        [
+          [
+            220,
+            340
+          ],
+          [
+            280,
+            340
+          ]
+        ],
+        [
+          [
+            440,
+            380
+          ],
+          [
+            500,
+            380
+          ]
+        ],
+        [
+          [
+            440,
+            340
+          ],
+          [
+            500,
+            340
+          ]
+        ],
+        [
+          [
+            660,
+            180
+          ],
+          [
+            720,
+            180
+          ]
+        ],
+        [
+          [
+            660,
+            140
+          ],
+          [
+            720,
+            140
+          ]
+        ]
+      ],
+      "labels": [
+        {
+          "name": "HV_BUS_P",
+          "at": [
+            230,
+            380
+          ]
+        },
+        {
+          "name": "PGND_PFC",
+          "at": [
+            230,
+            340
+          ]
+        },
+        {
+          "name": "SEC_SW_A",
+          "at": [
+            450,
+            380
+          ]
+        },
+        {
+          "name": "SEC_SW_B",
+          "at": [
+            450,
+            340
+          ]
+        },
+        {
+          "name": "CAN_TX",
+          "at": [
+            670,
+            180
+          ]
+        },
+        {
+          "name": "CAN_RX",
+          "at": [
+            670,
+            140
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "rect": [
+            60,
+            30,
+            860,
+            62
+          ],
+          "text": "7kW DC Charger Top (AC220V+-20% / DC200-750V / 20A) - Hierarchy Overview. Compile 0 error != ready for PCB fab."
+        }
+      ]
+    },
+    {
+      "name": "01_PFC",
+      "units": "10mil",
+      "grid": 10,
+      "canvas": [
+        820,
+        420
+      ],
+      "parts": [
+        {
+          "kind": "FUSE",
+          "ref": "F1",
+          "value": "63A/500Vac",
+          "at": [
+            130,
+            290
+          ],
+          "footprint": "FUSE-10x38",
+          "mpn": "0FLU063.T",
+          "manufacturer": "Littelfuse",
+          "voltage_rating": "500Vac",
+          "current_rating": "63A",
+          "domain": "AC_IN",
+          "isolation_zone": "PRI_HV"
+        },
+        {
+          "kind": "MOV",
+          "ref": "RV1",
+          "value": "20D471K",
+          "at": [
+            210,
+            210
+          ],
+          "vertical": true,
+          "designator_at": [
+            162,
+            214
+          ],
+          "comment_at": [
+            140,
+            202
+          ],
+          "footprint": "MOV-20D",
+          "mpn": "MOV-20D471K",
+          "manufacturer": "Bourns",
+          "voltage_rating": "300Vac",
+          "power_rating": "1W",
+          "domain": "AC_IN",
+          "isolation_zone": "PRI_HV"
+        },
+        {
+          "kind": "R",
+          "ref": "R1",
+          "value": "47",
+          "at": [
+            320,
+            320
+          ],
+          "footprint": "RES-CEMENT-10W",
+          "mpn": "SQP10AJB-47R",
+          "manufacturer": "Yageo",
+          "voltage_rating": "500V",
+          "power_rating": "10W",
+          "domain": "AC_IN",
+          "isolation_zone": "PRI_HV",
+          "role": "precharge"
+        },
+        {
+          "kind": "RELAY",
+          "ref": "K1",
+          "value": "G2RL-1A-E",
+          "at": [
+            340,
+            230
+          ],
+          "footprint": "RELAY-4P-16A",
+          "mpn": "G2RL-1A-E-12DC",
+          "manufacturer": "Omron",
+          "voltage_rating": "250Vac",
+          "current_rating": "16A",
+          "domain": "AC_IN",
+          "isolation_zone": "BARRIER",
+          "role": "relay"
+        },
+        {
+          "kind": "L",
+          "ref": "L1",
+          "value": "70.4uH",
+          "at": [
+            440,
+            230
+          ],
+          "footprint": "IND-PQ5050",
+          "mpn": "PQ5050-70UH-35A",
+          "manufacturer": "Custom",
+          "voltage_rating": "600V",
+          "current_rating": "35A",
+          "domain": "AC_IN",
+          "isolation_zone": "PRI_HV",
+          "role": "pfc_inductor"
+        },
+        {
+          "kind": "SIC_MOSFET",
+          "ref": "Q1",
+          "value": "C3M0032120K",
+          "at": [
+            580,
+            300
+          ],
+          "footprint": "TO-247-4",
+          "mpn": "C3M0032120K",
+          "manufacturer": "Wolfspeed",
+          "voltage_rating": "1200V",
+          "current_rating": "63A",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV",
+          "role": "mosfet"
+        },
+        {
+          "kind": "SIC_MOSFET",
+          "ref": "Q2",
+          "value": "C3M0032120K",
+          "at": [
+            580,
+            160
+          ],
+          "footprint": "TO-247-4",
+          "mpn": "C3M0032120K",
+          "manufacturer": "Wolfspeed",
+          "voltage_rating": "1200V",
+          "current_rating": "63A",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV",
+          "role": "mosfet"
+        },
+        {
+          "kind": "C",
+          "ref": "C1",
+          "value": "820uF/600V",
+          "at": [
+            680,
+            230
+          ],
+          "vertical": true,
+          "footprint": "CAP-ELEC-D35",
+          "mpn": "EKXG601ELL821MU50S",
+          "manufacturer": "NCC",
+          "voltage_rating": "600V",
+          "current_rating": "4.2A",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV",
+          "role": "bus_cap"
+        },
+        {
+          "kind": "C",
+          "ref": "C2",
+          "value": "820uF/600V",
+          "at": [
+            750,
+            230
+          ],
+          "vertical": true,
+          "footprint": "CAP-ELEC-D35",
+          "mpn": "EKXG601ELL821MU50S",
+          "manufacturer": "NCC",
+          "voltage_rating": "600V",
+          "current_rating": "4.2A",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV",
+          "role": "bus_cap"
+        },
+        {
+          "kind": "C",
+          "ref": "CY1",
+          "value": "2.2nF/Y1",
+          "at": [
+            210,
+            90
+          ],
+          "vertical": true,
+          "footprint": "CAP-Y1-D10",
+          "mpn": "DE1E3KX222MA4BP01F",
+          "manufacturer": "Murata",
+          "voltage_rating": "250Vac",
+          "power_rating": "0.1W",
+          "domain": "AC_IN",
+          "isolation_zone": "PE",
+          "role": "y_cap"
+        }
+      ],
+      "ports": [
+        {
+          "name": "AC_L_IN",
+          "at": [
+            40,
+            290
+          ],
+          "io_type": "input",
+          "width": 60
+        },
+        {
+          "name": "AC_N",
+          "at": [
+            40,
+            150
+          ],
+          "io_type": "input",
+          "width": 60
+        },
+        {
+          "name": "HV_BUS_P",
+          "at": [
+            720,
+            350
+          ],
+          "io_type": "output",
+          "width": 60
+        },
+        {
+          "name": "PGND_PFC",
+          "at": [
+            720,
+            110
+          ],
+          "io_type": "bidirectional",
+          "width": 60
+        }
+      ],
+      "wires": [
+        [
+          [
+            100,
+            290
+          ],
+          "F1.1"
+        ],
+        [
+          "F1.2",
+          [
+            210,
+            290
+          ]
+        ],
+        [
+          [
+            180,
+            290
+          ],
+          [
+            180,
+            340
+          ]
+        ],
+        [
+          [
+            210,
+            290
+          ],
+          "RV1.1"
+        ],
+        [
+          "RV1.2",
+          [
+            210,
+            150
+          ]
+        ],
+        [
+          [
+            100,
+            150
+          ],
+          [
+            210,
+            150
+          ]
+        ],
+        [
+          [
+            210,
+            150
+          ],
+          [
+            210,
+            110
+          ]
+        ],
+        [
+          [
+            210,
+            110
+          ],
+          "CY1.1"
+        ],
+        [
+          "CY1.2",
+          [
+            210,
+            60
+          ]
+        ],
+        [
+          [
+            210,
+            290
+          ],
+          [
+            210,
+            320
+          ]
+        ],
+        [
+          [
+            210,
+            320
+          ],
+          "R1.1"
+        ],
+        [
+          "R1.2",
+          [
+            390,
+            320
+          ]
+        ],
+        [
+          [
+            390,
+            320
+          ],
+          [
+            390,
+            240
+          ]
+        ],
+        [
+          [
+            390,
+            240
+          ],
+          "K1.3"
+        ],
+        [
+          [
+            390,
+            240
+          ],
+          [
+            410,
+            240
+          ]
+        ],
+        [
+          [
+            410,
+            240
+          ],
+          [
+            410,
+            230
+          ]
+        ],
+        [
+          [
+            410,
+            230
+          ],
+          "L1.1"
+        ],
+        [
+          "K1.4",
+          [
+            390,
+            220
+          ]
+        ],
+        [
+          [
+            390,
+            220
+          ],
+          [
+            390,
+            200
+          ]
+        ],
+        [
+          "L1.2",
+          [
+            580,
+            230
+          ]
+        ],
+        [
+          "Q1.2",
+          [
+            580,
+            230
+          ]
+        ],
+        [
+          [
+            580,
+            230
+          ],
+          "Q2.1"
+        ],
+        [
+          "Q1.1",
+          [
+            580,
+            350
+          ]
+        ],
+        [
+          [
+            580,
+            350
+          ],
+          [
+            680,
+            350
+          ]
+        ],
+        [
+          [
+            680,
+            350
+          ],
+          "C1.1"
+        ],
+        [
+          [
+            680,
+            350
+          ],
+          [
+            720,
+            350
+          ]
+        ],
+        [
+          [
+            720,
+            350
+          ],
+          [
+            750,
+            350
+          ]
+        ],
+        [
+          [
+            750,
+            350
+          ],
+          "C2.1"
+        ],
+        [
+          "Q2.2",
+          [
+            580,
+            110
+          ]
+        ],
+        [
+          [
+            580,
+            110
+          ],
+          [
+            680,
+            110
+          ]
+        ],
+        [
+          [
+            680,
+            110
+          ],
+          "C1.2"
+        ],
+        [
+          [
+            680,
+            110
+          ],
+          [
+            720,
+            110
+          ]
+        ],
+        [
+          [
+            720,
+            110
+          ],
+          [
+            750,
+            110
+          ]
+        ],
+        [
+          [
+            750,
+            110
+          ],
+          "C2.2"
+        ],
+        [
+          [
+            470,
+            310
+          ],
+          "Q1.4"
+        ],
+        [
+          [
+            470,
+            290
+          ],
+          "Q1.3"
+        ],
+        [
+          [
+            470,
+            170
+          ],
+          "Q2.4"
+        ],
+        [
+          [
+            470,
+            150
+          ],
+          "Q2.3"
+        ],
+        [
+          [
+            230,
+            240
+          ],
+          "K1.1"
+        ],
+        [
+          [
+            230,
+            220
+          ],
+          "K1.2"
+        ]
+      ],
+      "labels": [
+        {
+          "name": "DRV_Q1_G",
+          "at": [
+            470,
+            310
+          ]
+        },
+        {
+          "name": "DRV_Q1_KS",
+          "at": [
+            470,
+            290
+          ]
+        },
+        {
+          "name": "DRV_Q2_G",
+          "at": [
+            470,
+            170
+          ]
+        },
+        {
+          "name": "DRV_Q2_KS",
+          "at": [
+            470,
+            150
+          ]
+        },
+        {
+          "name": "VCC_12V",
+          "at": [
+            230,
+            240
+          ]
+        },
+        {
+          "name": "CTRL_K1",
+          "at": [
+            230,
+            220
+          ]
+        },
+        {
+          "name": "AC_L_FUSED",
+          "at": [
+            390,
+            200
+          ]
+        },
+        {
+          "name": "AC_L_FUSED",
+          "at": [
+            180,
+            340
+          ]
+        }
+      ],
+      "power_ports": [
+        {
+          "name": "PE",
+          "at": [
+            210,
+            60
+          ],
+          "ground": true
+        }
+      ],
+      "pin_map": {
+        "F1.1": "AC_L_IN",
+        "F1.2": "AC_L_FUSED",
+        "RV1.1": "AC_L_FUSED",
+        "RV1.2": "AC_N",
+        "R1.1": "AC_L_FUSED",
+        "R1.2": "PFC_AC_NODE",
+        "K1.1": "VCC_12V",
+        "K1.2": "CTRL_K1",
+        "K1.3": "PFC_AC_NODE",
+        "K1.4": "AC_L_FUSED",
+        "L1.1": "PFC_AC_NODE",
+        "L1.2": "PFC_SW",
+        "Q1.1": "HV_BUS_P",
+        "Q1.2": "PFC_SW",
+        "Q1.3": "PFC_SW",
+        "Q1.4": "DRV_Q1_G",
+        "Q2.1": "PFC_SW",
+        "Q2.2": "PGND_PFC",
+        "Q2.3": "DRV_Q2_KS",
+        "Q2.4": "DRV_Q2_G",
+        "C1.1": "HV_BUS_P",
+        "C1.2": "PGND_PFC",
+        "C2.1": "HV_BUS_P",
+        "C2.2": "PGND_PFC",
+        "CY1.1": "AC_N",
+        "CY1.2": "PE"
+      }
+    },
+    {
+      "name": "02_CLLC_Pri",
+      "units": "10mil",
+      "grid": 10,
+      "canvas": [
+        720,
+        380
+      ],
+      "parts": [
+        {
+          "kind": "C",
+          "ref": "C3",
+          "value": "820uF/600V",
+          "at": [
+            140,
+            190
+          ],
+          "vertical": true,
+          "footprint": "CAP-ELEC-D35",
+          "mpn": "EKXG601ELL821MU50S",
+          "manufacturer": "NCC",
+          "voltage_rating": "600V",
+          "current_rating": "4.2A",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV",
+          "role": "bus_cap"
+        },
+        {
+          "kind": "C",
+          "ref": "C4",
+          "value": "820uF/600V",
+          "at": [
+            200,
+            190
+          ],
+          "vertical": true,
+          "footprint": "CAP-ELEC-D35",
+          "mpn": "EKXG601ELL821MU50S",
+          "manufacturer": "NCC",
+          "voltage_rating": "600V",
+          "current_rating": "4.2A",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV",
+          "role": "bus_cap"
+        },
+        {
+          "kind": "L",
+          "ref": "L2",
+          "value": "45uH",
+          "at": [
+            320,
+            210
+          ],
+          "footprint": "IND-PQ4040",
+          "mpn": "PQ4040-16U6",
+          "manufacturer": "Custom",
+          "voltage_rating": "1000V",
+          "current_rating": "25A",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV",
+          "role": "cllc_lr1"
+        },
+        {
+          "kind": "C",
+          "ref": "C5",
+          "value": "239nF",
+          "at": [
+            420,
+            210
+          ],
+          "footprint": "CAP-FILM-27.5",
+          "mpn": "B32674D0224K",
+          "manufacturer": "TDK",
+          "voltage_rating": "1000V",
+          "current_rating": "15A",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV",
+          "role": "cllc_cr1"
+        },
+        {
+          "kind": "TRANSFORMER",
+          "ref": "T1",
+          "value": "4:5 Lm=99.5uH",
+          "at": [
+            540,
+            190
+          ],
+          "primary_windings": 1,
+          "secondary_windings": 1,
+          "footprint": "TX-PQ5050-HV",
+          "mpn": "TX-CLLC-7KW-4T5",
+          "manufacturer": "Custom",
+          "voltage_rating": "4000Vrms",
+          "current_rating": "25A",
+          "domain": "PFC_BUS",
+          "isolation_zone": "BARRIER",
+          "role": "cllc_tx"
+        },
+        {
+          "kind": "R",
+          "ref": "R99",
+          "value": "0",
+          "at": [
+            320,
+            90
+          ],
+          "footprint": "0805",
+          "mpn": "RC0805JR-070RL",
+          "manufacturer": "Yageo",
+          "voltage_rating": "150V",
+          "power_rating": "0.125W",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV"
+        }
+      ],
+      "ports": [
+        {
+          "name": "HV_BUS_P",
+          "at": [
+            40,
+            260
+          ],
+          "io_type": "input",
+          "width": 60
+        },
+        {
+          "name": "PGND_PFC",
+          "at": [
+            40,
+            120
+          ],
+          "io_type": "bidirectional",
+          "width": 60
+        },
+        {
+          "name": "SEC_SW_A",
+          "at": [
+            620,
+            210
+          ],
+          "io_type": "output",
+          "width": 60
+        },
+        {
+          "name": "SEC_SW_B",
+          "at": [
+            620,
+            170
+          ],
+          "io_type": "output",
+          "width": 60
+        }
+      ],
+      "wires": [
+        [
+          [
+            100,
+            260
+          ],
+          [
+            140,
+            260
+          ]
+        ],
+        [
+          [
+            140,
+            260
+          ],
+          "C3.1"
+        ],
+        [
+          [
+            140,
+            260
+          ],
+          [
+            200,
+            260
+          ]
+        ],
+        [
+          [
+            200,
+            260
+          ],
+          "C4.1"
+        ],
+        [
+          [
+            100,
+            120
+          ],
+          [
+            140,
+            120
+          ]
+        ],
+        [
+          [
+            140,
+            120
+          ],
+          "C3.2"
+        ],
+        [
+          [
+            140,
+            120
+          ],
+          [
+            200,
+            120
+          ]
+        ],
+        [
+          [
+            200,
+            120
+          ],
+          "C4.2"
+        ],
+        [
+          [
+            260,
+            210
+          ],
+          "L2.1"
+        ],
+        [
+          "L2.2",
+          "C5.1"
+        ],
+        [
+          "C5.2",
+          "T1.1"
+        ],
+        [
+          [
+            260,
+            170
+          ],
+          "T1.2"
+        ],
+        [
+          "T1.3",
+          [
+            620,
+            210
+          ]
+        ],
+        [
+          "T1.4",
+          [
+            620,
+            170
+          ]
+        ]
+      ],
+      "labels": [
+        {
+          "name": "PRI_SW_A",
+          "at": [
+            260,
+            210
+          ]
+        },
+        {
+          "name": "PRI_SW_B",
+          "at": [
+            260,
+            170
+          ]
+        }
+      ],
+      "pin_map": {
+        "C3.1": "HV_BUS_P",
+        "C3.2": "PGND_PFC",
+        "C4.1": "HV_BUS_P",
+        "C4.2": "PGND_PFC",
+        "L2.1": "PRI_SW_A",
+        "L2.2": "PRI_LR_CR",
+        "C5.1": "PRI_LR_CR",
+        "C5.2": "PRI_CR_TX",
+        "T1.1": "PRI_CR_TX",
+        "T1.2": "PRI_SW_B",
+        "T1.3": "SEC_SW_A",
+        "T1.4": "SEC_SW_B",
+        "R99.1": "HV_BUS_P",
+        "R99.2": "SEC_SW_A"
+      }
+    },
+    {
+      "name": "03_CLLC_Sec",
+      "units": "10mil",
+      "grid": 10,
+      "canvas": [
+        760,
+        340
+      ],
+      "parts": [
+        {
+          "kind": "C",
+          "ref": "C6",
+          "value": "153nF",
+          "at": [
+            160,
+            200
+          ],
+          "footprint": "CAP-FILM-27.5",
+          "mpn": "B32674D0154K",
+          "manufacturer": "TDK",
+          "voltage_rating": "1000V",
+          "current_rating": "15A",
+          "domain": "SEC_OUT",
+          "isolation_zone": "SEC_HV",
+          "role": "cllc_cr2"
+        },
+        {
+          "kind": "L",
+          "ref": "L3",
+          "value": "25.9uH",
+          "at": [
+            250,
+            200
+          ],
+          "footprint": "IND-PQ4040",
+          "mpn": "PQ4040-25U9",
+          "manufacturer": "Custom",
+          "voltage_rating": "1000V",
+          "current_rating": "20A",
+          "domain": "SEC_OUT",
+          "isolation_zone": "SEC_HV",
+          "role": "cllc_lr2"
+        },
+        {
+          "kind": "DIODE",
+          "ref": "D1",
+          "value": "C4D20120A",
+          "at": [
+            350,
+            200
+          ],
+          "footprint": "TO-220-2",
+          "mpn": "C4D20120A",
+          "manufacturer": "Wolfspeed",
+          "voltage_rating": "1200V",
+          "current_rating": "20A",
+          "domain": "SEC_OUT",
+          "isolation_zone": "SEC_HV",
+          "role": "diode"
+        },
+        {
+          "kind": "C",
+          "ref": "C7",
+          "value": "47uF/630V",
+          "at": [
+            440,
+            160
+          ],
+          "vertical": true,
+          "footprint": "CAP-FILM-D40",
+          "mpn": "C4AEOBU5470A12J",
+          "manufacturer": "KEMET",
+          "voltage_rating": "630V",
+          "current_rating": "15A",
+          "domain": "SEC_OUT",
+          "isolation_zone": "SEC_HV"
+        },
+        {
+          "kind": "CONTACTOR",
+          "ref": "K2",
+          "value": "DC750V-40A",
+          "at": [
+            580,
+            190
+          ],
+          "footprint": "CONTACTOR-HV",
+          "mpn": "LEV100A4ANG",
+          "manufacturer": "TE",
+          "voltage_rating": "900Vdc",
+          "current_rating": "40A",
+          "domain": "SEC_OUT",
+          "isolation_zone": "BARRIER",
+          "role": "contactor"
+        }
+      ],
+      "ports": [
+        {
+          "name": "SEC_SW_A",
+          "at": [
+            40,
+            200
+          ],
+          "io_type": "input",
+          "width": 60
+        },
+        {
+          "name": "SEC_SW_B",
+          "at": [
+            40,
+            120
+          ],
+          "io_type": "input",
+          "width": 60
+        },
+        {
+          "name": "VOUT_P",
+          "at": [
+            660,
+            180
+          ],
+          "io_type": "output",
+          "width": 60
+        },
+        {
+          "name": "VOUT_N",
+          "at": [
+            660,
+            120
+          ],
+          "io_type": "bidirectional",
+          "width": 60
+        }
+      ],
+      "wires": [
+        [
+          [
+            100,
+            200
+          ],
+          "C6.1"
+        ],
+        [
+          "C6.2",
+          "L3.1"
+        ],
+        [
+          "L3.2",
+          "D1.1"
+        ],
+        [
+          "D1.2",
+          [
+            440,
+            200
+          ]
+        ],
+        [
+          [
+            440,
+            200
+          ],
+          "C7.1"
+        ],
+        [
+          [
+            440,
+            200
+          ],
+          [
+            440,
+            250
+          ]
+        ],
+        [
+          [
+            440,
+            250
+          ],
+          [
+            640,
+            250
+          ]
+        ],
+        [
+          [
+            640,
+            250
+          ],
+          [
+            640,
+            200
+          ]
+        ],
+        [
+          [
+            640,
+            200
+          ],
+          "K2.3"
+        ],
+        [
+          "K2.4",
+          [
+            660,
+            180
+          ]
+        ],
+        [
+          [
+            100,
+            120
+          ],
+          [
+            440,
+            120
+          ]
+        ],
+        [
+          [
+            440,
+            120
+          ],
+          "C7.2"
+        ],
+        [
+          [
+            440,
+            120
+          ],
+          [
+            660,
+            120
+          ]
+        ],
+        [
+          [
+            480,
+            200
+          ],
+          "K2.1"
+        ],
+        [
+          [
+            480,
+            180
+          ],
+          "K2.2"
+        ]
+      ],
+      "labels": [
+        {
+          "name": "VCC_12V",
+          "at": [
+            480,
+            200
+          ]
+        },
+        {
+          "name": "CTRL_K2",
+          "at": [
+            480,
+            180
+          ]
+        }
+      ],
+      "pin_map": {
+        "C6.1": "SEC_SW_A",
+        "C6.2": "SEC_CR_LR",
+        "L3.1": "SEC_CR_LR",
+        "L3.2": "SEC_LR_D",
+        "D1.1": "SEC_LR_D",
+        "D1.2": "VOUT_INT_P",
+        "C7.1": "VOUT_INT_P",
+        "C7.2": "VOUT_N",
+        "K2.1": "VCC_12V",
+        "K2.2": "CTRL_K2",
+        "K2.3": "VOUT_INT_P",
+        "K2.4": "VOUT_P"
+      }
+    },
+    {
+      "name": "04_Driver",
+      "units": "10mil",
+      "grid": 10,
+      "canvas": [
+        700,
+        560
+      ],
+      "parts": [
+        {
+          "kind": "ISO_DRIVER",
+          "ref": "U1",
+          "value": "UCC21750",
+          "at": [
+            280,
+            410
+          ],
+          "footprint": "DW-16",
+          "mpn": "UCC21750QDWRQ1",
+          "manufacturer": "TI",
+          "voltage_rating": "5700Vrms",
+          "current_rating": "10A",
+          "domain": "LV_CTRL",
+          "isolation_zone": "BARRIER",
+          "role": "isolator"
+        },
+        {
+          "kind": "C",
+          "ref": "C8",
+          "value": "100nF",
+          "at": [
+            150,
+            500
+          ],
+          "vertical": true,
+          "footprint": "0603",
+          "mpn": "GRM188R71H104KA93D",
+          "manufacturer": "Murata",
+          "voltage_rating": "50V",
+          "power_rating": "0.1W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "LV_CTRL"
+        },
+        {
+          "kind": "C",
+          "ref": "C9",
+          "value": "1uF",
+          "at": [
+            460,
+            500
+          ],
+          "vertical": true,
+          "footprint": "1206",
+          "mpn": "GRM31CR71H105KA61L",
+          "manufacturer": "Murata",
+          "voltage_rating": "50V",
+          "power_rating": "0.1W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "DRV_Q1"
+        },
+        {
+          "kind": "R",
+          "ref": "R2",
+          "value": "5.1",
+          "at": [
+            460,
+            440
+          ],
+          "designator_at": [
+            450,
+            424
+          ],
+          "comment_at": [
+            450,
+            414
+          ],
+          "footprint": "1206",
+          "mpn": "ERJ-8ENF5R10V",
+          "manufacturer": "Panasonic",
+          "voltage_rating": "200V",
+          "power_rating": "0.25W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "DRV_Q1"
+        },
+        {
+          "kind": "R",
+          "ref": "R3",
+          "value": "10k",
+          "at": [
+            560,
+            400
+          ],
+          "vertical": true,
+          "footprint": "0805",
+          "mpn": "RC0805FR-0710KL",
+          "manufacturer": "Yageo",
+          "voltage_rating": "150V",
+          "power_rating": "0.125W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "DRV_Q1"
+        },
+        {
+          "kind": "ISO_DRIVER",
+          "ref": "U6",
+          "value": "UCC21750",
+          "at": [
+            280,
+            140
+          ],
+          "footprint": "DW-16",
+          "mpn": "UCC21750QDWRQ1",
+          "manufacturer": "TI",
+          "voltage_rating": "5700Vrms",
+          "current_rating": "10A",
+          "domain": "LV_CTRL",
+          "isolation_zone": "BARRIER",
+          "role": "isolator"
+        },
+        {
+          "kind": "C",
+          "ref": "C15",
+          "value": "100nF",
+          "at": [
+            150,
+            230
+          ],
+          "vertical": true,
+          "footprint": "0603",
+          "mpn": "GRM188R71H104KA93D",
+          "manufacturer": "Murata",
+          "voltage_rating": "50V",
+          "power_rating": "0.1W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "LV_CTRL"
+        },
+        {
+          "kind": "C",
+          "ref": "C16",
+          "value": "1uF",
+          "at": [
+            460,
+            230
+          ],
+          "vertical": true,
+          "footprint": "1206",
+          "mpn": "GRM31CR71H105KA61L",
+          "manufacturer": "Murata",
+          "voltage_rating": "50V",
+          "power_rating": "0.1W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "DRV_Q2"
+        },
+        {
+          "kind": "R",
+          "ref": "R11",
+          "value": "5.1",
+          "at": [
+            460,
+            170
+          ],
+          "designator_at": [
+            450,
+            154
+          ],
+          "comment_at": [
+            450,
+            144
+          ],
+          "footprint": "1206",
+          "mpn": "ERJ-8ENF5R10V",
+          "manufacturer": "Panasonic",
+          "voltage_rating": "200V",
+          "power_rating": "0.25W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "DRV_Q2"
+        },
+        {
+          "kind": "R",
+          "ref": "R12",
+          "value": "10k",
+          "at": [
+            560,
+            130
+          ],
+          "vertical": true,
+          "footprint": "0805",
+          "mpn": "RC0805FR-0710KL",
+          "manufacturer": "Yageo",
+          "voltage_rating": "150V",
+          "power_rating": "0.125W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "DRV_Q2"
+        }
+      ],
+      "ports": [
+        {
+          "name": "PWM_Q1",
+          "at": [
+            40,
+            440
+          ],
+          "io_type": "input",
+          "width": 60
+        },
+        {
+          "name": "DRV_Q1_G",
+          "at": [
+            600,
+            440
+          ],
+          "io_type": "output",
+          "width": 60
+        },
+        {
+          "name": "DRV_Q1_KS",
+          "at": [
+            600,
+            360
+          ],
+          "io_type": "bidirectional",
+          "width": 60
+        },
+        {
+          "name": "PWM_Q2",
+          "at": [
+            40,
+            170
+          ],
+          "io_type": "input",
+          "width": 60
+        },
+        {
+          "name": "DRV_Q2_G",
+          "at": [
+            600,
+            170
+          ],
+          "io_type": "output",
+          "width": 60
+        },
+        {
+          "name": "DRV_Q2_KS",
+          "at": [
+            600,
+            90
+          ],
+          "io_type": "bidirectional",
+          "width": 60
+        }
+      ],
+      "wires": [
+        [
+          "U1.1",
+          [
+            150,
+            460
+          ]
+        ],
+        [
+          [
+            150,
+            460
+          ],
+          [
+            150,
+            470
+          ]
+        ],
+        [
+          [
+            150,
+            470
+          ],
+          "C8.2"
+        ],
+        [
+          "C8.1",
+          [
+            150,
+            530
+          ]
+        ],
+        [
+          [
+            150,
+            530
+          ],
+          [
+            110,
+            530
+          ]
+        ],
+        [
+          [
+            100,
+            440
+          ],
+          "U1.2"
+        ],
+        [
+          [
+            180,
+            420
+          ],
+          "U1.3"
+        ],
+        [
+          [
+            180,
+            400
+          ],
+          "U1.4"
+        ],
+        [
+          [
+            170,
+            360
+          ],
+          "U1.5"
+        ],
+        [
+          "U1.6",
+          [
+            460,
+            460
+          ]
+        ],
+        [
+          [
+            460,
+            460
+          ],
+          [
+            460,
+            470
+          ]
+        ],
+        [
+          [
+            460,
+            470
+          ],
+          "C9.2"
+        ],
+        [
+          "C9.1",
+          [
+            460,
+            530
+          ]
+        ],
+        [
+          [
+            460,
+            530
+          ],
+          [
+            520,
+            530
+          ]
+        ],
+        [
+          "U1.7",
+          "R2.1"
+        ],
+        [
+          "R2.2",
+          [
+            560,
+            440
+          ]
+        ],
+        [
+          [
+            560,
+            440
+          ],
+          "R3.1"
+        ],
+        [
+          [
+            560,
+            440
+          ],
+          [
+            600,
+            440
+          ]
+        ],
+        [
+          "R3.2",
+          [
+            560,
+            360
+          ]
+        ],
+        [
+          [
+            560,
+            360
+          ],
+          "U1.11"
+        ],
+        [
+          [
+            560,
+            360
+          ],
+          [
+            600,
+            360
+          ]
+        ],
+        [
+          "U1.8",
+          [
+            350,
+            420
+          ]
+        ],
+        [
+          "U1.9",
+          [
+            350,
+            400
+          ]
+        ],
+        [
+          "U1.10",
+          [
+            350,
+            380
+          ]
+        ],
+        [
+          "U6.1",
+          [
+            150,
+            190
+          ]
+        ],
+        [
+          [
+            150,
+            190
+          ],
+          [
+            150,
+            200
+          ]
+        ],
+        [
+          [
+            150,
+            200
+          ],
+          "C15.2"
+        ],
+        [
+          "C15.1",
+          [
+            150,
+            260
+          ]
+        ],
+        [
+          [
+            150,
+            260
+          ],
+          [
+            110,
+            260
+          ]
+        ],
+        [
+          [
+            100,
+            170
+          ],
+          "U6.2"
+        ],
+        [
+          [
+            180,
+            150
+          ],
+          "U6.3"
+        ],
+        [
+          [
+            180,
+            130
+          ],
+          "U6.4"
+        ],
+        [
+          [
+            170,
+            90
+          ],
+          "U6.5"
+        ],
+        [
+          "U6.6",
+          [
+            460,
+            190
+          ]
+        ],
+        [
+          [
+            460,
+            190
+          ],
+          [
+            460,
+            200
+          ]
+        ],
+        [
+          [
+            460,
+            200
+          ],
+          "C16.2"
+        ],
+        [
+          "C16.1",
+          [
+            460,
+            260
+          ]
+        ],
+        [
+          [
+            460,
+            260
+          ],
+          [
+            520,
+            260
+          ]
+        ],
+        [
+          "U6.7",
+          "R11.1"
+        ],
+        [
+          "R11.2",
+          [
+            560,
+            170
+          ]
+        ],
+        [
+          [
+            560,
+            170
+          ],
+          "R12.1"
+        ],
+        [
+          [
+            560,
+            170
+          ],
+          [
+            600,
+            170
+          ]
+        ],
+        [
+          "R12.2",
+          [
+            560,
+            90
+          ]
+        ],
+        [
+          [
+            560,
+            90
+          ],
+          "U6.11"
+        ],
+        [
+          [
+            560,
+            90
+          ],
+          [
+            600,
+            90
+          ]
+        ],
+        [
+          "U6.8",
+          [
+            350,
+            150
+          ]
+        ],
+        [
+          "U6.9",
+          [
+            350,
+            130
+          ]
+        ],
+        [
+          "U6.10",
+          [
+            350,
+            110
+          ]
+        ]
+      ],
+      "labels": [
+        {
+          "name": "VCC_5V",
+          "at": [
+            170,
+            460
+          ]
+        },
+        {
+          "name": "DRV_Q1_VCC2",
+          "at": [
+            350,
+            460
+          ]
+        },
+        {
+          "name": "DRV_Q1_CLAMP",
+          "at": [
+            350,
+            420
+          ]
+        },
+        {
+          "name": "DRV_Q1_DESAT",
+          "at": [
+            350,
+            400
+          ]
+        },
+        {
+          "name": "DRV_Q1_VEE2",
+          "at": [
+            350,
+            380
+          ]
+        },
+        {
+          "name": "DGND",
+          "at": [
+            180,
+            420
+          ]
+        },
+        {
+          "name": "FLT_Q1",
+          "at": [
+            180,
+            400
+          ]
+        },
+        {
+          "name": "VCC_5V",
+          "at": [
+            170,
+            190
+          ]
+        },
+        {
+          "name": "DRV_Q2_VCC2",
+          "at": [
+            350,
+            190
+          ]
+        },
+        {
+          "name": "DRV_Q2_CLAMP",
+          "at": [
+            350,
+            150
+          ]
+        },
+        {
+          "name": "DRV_Q2_DESAT",
+          "at": [
+            350,
+            130
+          ]
+        },
+        {
+          "name": "DRV_Q2_VEE2",
+          "at": [
+            350,
+            110
+          ]
+        },
+        {
+          "name": "DGND",
+          "at": [
+            180,
+            150
+          ]
+        },
+        {
+          "name": "FLT_Q2",
+          "at": [
+            180,
+            130
+          ]
+        }
+      ],
+      "power_ports": [
+        {
+          "name": "DGND",
+          "at": [
+            110,
+            530
+          ],
+          "ground": true
+        },
+        {
+          "name": "DGND",
+          "at": [
+            170,
+            360
+          ],
+          "ground": true
+        },
+        {
+          "name": "DRV_Q1_KS",
+          "at": [
+            520,
+            530
+          ],
+          "ground": true
+        },
+        {
+          "name": "DGND",
+          "at": [
+            110,
+            260
+          ],
+          "ground": true
+        },
+        {
+          "name": "DGND",
+          "at": [
+            170,
+            90
+          ],
+          "ground": true
+        },
+        {
+          "name": "DRV_Q2_KS",
+          "at": [
+            520,
+            260
+          ],
+          "ground": true
+        }
+      ],
+      "pin_map": {
+        "U1.1": "VCC_5V",
+        "C8.2": "VCC_5V",
+        "C8.1": "DGND",
+        "U1.2": "PWM_Q1",
+        "U1.3": "DGND",
+        "U1.4": "FLT_Q1",
+        "U1.5": "DGND",
+        "U1.6": "DRV_Q1_VCC2",
+        "C9.2": "DRV_Q1_VCC2",
+        "C9.1": "DRV_Q1_KS",
+        "U1.7": "DRV_Q1_OUT",
+        "R2.1": "DRV_Q1_OUT",
+        "R2.2": "DRV_Q1_G",
+        "R3.1": "DRV_Q1_G",
+        "R3.2": "DRV_Q1_KS",
+        "U1.8": "DRV_Q1_CLAMP",
+        "U1.9": "DRV_Q1_DESAT",
+        "U1.10": "DRV_Q1_KS",
+        "U1.11": "DRV_Q1_KS",
+        "U6.1": "VCC_5V",
+        "C15.2": "VCC_5V",
+        "C15.1": "DGND",
+        "U6.2": "PWM_Q2",
+        "U6.3": "DGND",
+        "U6.4": "FLT_Q2",
+        "U6.5": "DGND",
+        "U6.6": "DRV_Q2_VCC2",
+        "C16.2": "DRV_Q2_VCC2",
+        "C16.1": "DRV_Q2_KS",
+        "U6.7": "DRV_Q2_OUT",
+        "R11.1": "DRV_Q2_OUT",
+        "R11.2": "DRV_Q2_G",
+        "R12.1": "DRV_Q2_G",
+        "R12.2": "DRV_Q2_KS",
+        "U6.8": "DRV_Q2_CLAMP",
+        "U6.9": "DRV_Q2_DESAT",
+        "U6.10": "DRV_Q2_VEE2",
+        "U6.11": "DRV_Q2_KS"
+      }
+    },
+    {
+      "name": "05_Sensing",
+      "units": "10mil",
+      "grid": 10,
+      "canvas": [
+        840,
+        360
+      ],
+      "parts": [
+        {
+          "kind": "R",
+          "ref": "R4",
+          "value": "510k",
+          "at": [
+            160,
+            250
+          ],
+          "footprint": "1206",
+          "mpn": "CRCW1206510KFKEA",
+          "manufacturer": "Vishay",
+          "voltage_rating": "200V",
+          "power_rating": "0.25W",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV"
+        },
+        {
+          "kind": "R",
+          "ref": "R5",
+          "value": "510k",
+          "at": [
+            240,
+            250
+          ],
+          "footprint": "1206",
+          "mpn": "CRCW1206510KFKEA",
+          "manufacturer": "Vishay",
+          "voltage_rating": "200V",
+          "power_rating": "0.25W",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV"
+        },
+        {
+          "kind": "R",
+          "ref": "R6",
+          "value": "510k",
+          "at": [
+            320,
+            250
+          ],
+          "footprint": "1206",
+          "mpn": "CRCW1206510KFKEA",
+          "manufacturer": "Vishay",
+          "voltage_rating": "200V",
+          "power_rating": "0.25W",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV"
+        },
+        {
+          "kind": "R",
+          "ref": "R7",
+          "value": "9.1k",
+          "at": [
+            400,
+            210
+          ],
+          "vertical": true,
+          "footprint": "0805",
+          "mpn": "RC0805FR-079K1L",
+          "manufacturer": "Yageo",
+          "voltage_rating": "150V",
+          "power_rating": "0.125W",
+          "domain": "PFC_BUS",
+          "isolation_zone": "PRI_HV"
+        },
+        {
+          "kind": "component",
+          "ref": "U7",
+          "value": "AMC1311DWV",
+          "body": [
+            530,
+            190,
+            630,
+            270
+          ],
+          "pins": [
+            {
+              "number": "1",
+              "name": "VDD1",
+              "at": [
+                530,
+                260
+              ],
+              "direction": "left",
+              "electrical": "power"
+            },
+            {
+              "number": "2",
+              "name": "VIN",
+              "at": [
+                530,
+                250
+              ],
+              "direction": "left",
+              "electrical": "input"
+            },
+            {
+              "number": "4",
+              "name": "GND1",
+              "at": [
+                530,
+                210
+              ],
+              "direction": "left",
+              "electrical": "power"
+            },
+            {
+              "number": "5",
+              "name": "GND2",
+              "at": [
+                630,
+                210
+              ],
+              "direction": "right",
+              "electrical": "power"
+            },
+            {
+              "number": "6",
+              "name": "VOUTP",
+              "at": [
+                630,
+                250
+              ],
+              "direction": "right",
+              "electrical": "output"
+            },
+            {
+              "number": "8",
+              "name": "VDD2",
+              "at": [
+                630,
+                260
+              ],
+              "direction": "right",
+              "electrical": "power"
+            }
+          ],
+          "footprint": "SOIC-8W",
+          "mpn": "AMC1311DWVR",
+          "manufacturer": "TI",
+          "voltage_rating": "7000Vpk",
+          "current_rating": "0.05A",
+          "domain": "PFC_BUS",
+          "isolation_zone": "BARRIER",
+          "role": "isolator"
+        },
+        {
+          "kind": "C",
+          "ref": "C17",
+          "value": "100nF",
+          "at": [
+            490,
+            300
+          ],
+          "vertical": true,
+          "designator_at": [
+            504,
+            304
+          ],
+          "comment_at": [
+            504,
+            292
+          ],
+          "footprint": "0603",
+          "mpn": "GRM188R71H104KA93D",
+          "manufacturer": "Murata",
+          "voltage_rating": "50V",
+          "power_rating": "0.1W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "PRI_HV"
+        },
+        {
+          "kind": "C",
+          "ref": "C18",
+          "value": "100nF",
+          "at": [
+            670,
+            300
+          ],
+          "vertical": true,
+          "designator_at": [
+            626,
+            304
+          ],
+          "comment_at": [
+            626,
+            292
+          ],
+          "footprint": "0603",
+          "mpn": "GRM188R71H104KA93D",
+          "manufacturer": "Murata",
+          "voltage_rating": "50V",
+          "power_rating": "0.1W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "LV_CTRL"
+        },
+        {
+          "kind": "HALL_SENSOR",
+          "ref": "U2",
+          "value": "TMCS1108",
+          "at": [
+            220,
+            100
+          ],
+          "footprint": "SOIC-8",
+          "mpn": "TMCS1108A1BQDR",
+          "manufacturer": "TI",
+          "voltage_rating": "600V",
+          "current_rating": "30A",
+          "domain": "AC_IN",
+          "isolation_zone": "BARRIER",
+          "role": "isolator"
+        },
+        {
+          "kind": "C",
+          "ref": "C10",
+          "value": "100nF",
+          "at": [
+            390,
+            110
+          ],
+          "vertical": true,
+          "footprint": "0603",
+          "mpn": "GRM188R71H104KA93D",
+          "manufacturer": "Murata",
+          "voltage_rating": "50V",
+          "power_rating": "0.1W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "LV_CTRL"
+        },
+        {
+          "kind": "R",
+          "ref": "R8",
+          "value": "10k",
+          "at": [
+            610,
+            110
+          ],
+          "footprint": "0603",
+          "mpn": "RC0603FR-0710KL",
+          "manufacturer": "Yageo",
+          "voltage_rating": "50V",
+          "power_rating": "0.1W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "LV_CTRL",
+          "role": "estop"
+        },
+        {
+          "kind": "R",
+          "ref": "R98",
+          "value": "1M",
+          "at": [
+            120,
+            180
+          ],
+          "footprint": "0603",
+          "mpn": "RC0603FR-071ML",
+          "manufacturer": "Yageo",
+          "voltage_rating": "75V",
+          "power_rating": "0.1W",
+          "domain": "SEC_OUT",
+          "isolation_zone": "SEC_HV"
+        }
+      ],
+      "ports": [
+        {
+          "name": "HV_BUS_P",
+          "at": [
+            40,
+            250
+          ],
+          "io_type": "input",
+          "width": 60
+        },
+        {
+          "name": "ADC_VBUS",
+          "at": [
+            720,
+            250
+          ],
+          "io_type": "output",
+          "width": 60
+        },
+        {
+          "name": "ADC_IPFC",
+          "at": [
+            520,
+            70
+          ],
+          "io_type": "output",
+          "width": 60
+        },
+        {
+          "name": "ESTOP_IN",
+          "at": [
+            720,
+            110
+          ],
+          "io_type": "input",
+          "width": 60
+        }
+      ],
+      "wires": [
+        [
+          [
+            100,
+            250
+          ],
+          "R4.1"
+        ],
+        [
+          "R4.2",
+          "R5.1"
+        ],
+        [
+          "R5.2",
+          "R6.1"
+        ],
+        [
+          "R6.2",
+          [
+            400,
+            250
+          ]
+        ],
+        [
+          [
+            400,
+            250
+          ],
+          "R7.1"
+        ],
+        [
+          [
+            400,
+            250
+          ],
+          "U7.2"
+        ],
+        [
+          "R7.2",
+          [
+            400,
+            170
+          ]
+        ],
+        [
+          [
+            490,
+            260
+          ],
+          "U7.1"
+        ],
+        [
+          [
+            490,
+            260
+          ],
+          [
+            410,
+            260
+          ]
+        ],
+        [
+          [
+            490,
+            260
+          ],
+          "C17.2"
+        ],
+        [
+          "C17.1",
+          [
+            490,
+            330
+          ]
+        ],
+        [
+          [
+            490,
+            330
+          ],
+          [
+            450,
+            330
+          ]
+        ],
+        [
+          [
+            450,
+            210
+          ],
+          "U7.4"
+        ],
+        [
+          "U7.5",
+          [
+            660,
+            210
+          ]
+        ],
+        [
+          "U7.6",
+          [
+            720,
+            250
+          ]
+        ],
+        [
+          "U7.8",
+          [
+            670,
+            260
+          ]
+        ],
+        [
+          [
+            670,
+            260
+          ],
+          "C18.2"
+        ],
+        [
+          "C18.1",
+          [
+            670,
+            330
+          ]
+        ],
+        [
+          [
+            670,
+            330
+          ],
+          [
+            720,
+            330
+          ]
+        ],
+        [
+          [
+            90,
+            120
+          ],
+          "U2.1"
+        ],
+        [
+          [
+            90,
+            80
+          ],
+          "U2.2"
+        ],
+        [
+          "U2.3",
+          [
+            390,
+            130
+          ]
+        ],
+        [
+          [
+            390,
+            130
+          ],
+          "C10.1"
+        ],
+        [
+          "C10.2",
+          [
+            390,
+            60
+          ]
+        ],
+        [
+          "U2.4",
+          [
+            310,
+            110
+          ]
+        ],
+        [
+          "U2.5",
+          [
+            340,
+            90
+          ]
+        ],
+        [
+          [
+            340,
+            90
+          ],
+          [
+            340,
+            70
+          ]
+        ],
+        [
+          [
+            340,
+            70
+          ],
+          [
+            520,
+            70
+          ]
+        ],
+        [
+          "U2.6",
+          [
+            300,
+            70
+          ]
+        ],
+        [
+          [
+            300,
+            70
+          ],
+          [
+            300,
+            60
+          ]
+        ],
+        [
+          [
+            300,
+            60
+          ],
+          [
+            390,
+            60
+          ]
+        ],
+        [
+          [
+            520,
+            110
+          ],
+          "R8.1"
+        ],
+        [
+          "R8.2",
+          [
+            720,
+            110
+          ]
+        ]
+      ],
+      "labels": [
+        {
+          "name": "AC_L_FUSED",
+          "at": [
+            90,
+            120
+          ]
+        },
+        {
+          "name": "PFC_SW",
+          "at": [
+            90,
+            80
+          ]
+        },
+        {
+          "name": "VCC_3V3",
+          "at": [
+            300,
+            130
+          ]
+        },
+        {
+          "name": "VREF",
+          "at": [
+            310,
+            110
+          ]
+        },
+        {
+          "name": "ESTOP_FILT",
+          "at": [
+            520,
+            110
+          ]
+        },
+        {
+          "name": "VCC_5V_ISO",
+          "at": [
+            410,
+            260
+          ]
+        },
+        {
+          "name": "VCC_3V3",
+          "at": [
+            670,
+            260
+          ]
+        },
+        {
+          "name": "PGND_PFC",
+          "at": [
+            450,
+            210
+          ]
+        }
+      ],
+      "power_ports": [
+        {
+          "name": "PGND_PFC",
+          "at": [
+            400,
+            170
+          ],
+          "ground": true
+        },
+        {
+          "name": "DGND",
+          "at": [
+            660,
+            210
+          ],
+          "ground": true
+        },
+        {
+          "name": "DGND",
+          "at": [
+            390,
+            60
+          ],
+          "ground": true
+        },
+        {
+          "name": "PGND_PFC",
+          "at": [
+            450,
+            330
+          ],
+          "ground": true
+        },
+        {
+          "name": "DGND",
+          "at": [
+            720,
+            330
+          ],
+          "ground": true
+        }
+      ],
+      "pin_map": {
+        "R4.1": "HV_BUS_P",
+        "R4.2": "DIV_N1",
+        "R5.1": "DIV_N1",
+        "R5.2": "DIV_N2",
+        "R6.1": "DIV_N2",
+        "R6.2": "VBUS_DIV_PRI",
+        "R7.1": "VBUS_DIV_PRI",
+        "R7.2": "PGND_PFC",
+        "U7.1": "VCC_5V_ISO",
+        "U7.2": "VBUS_DIV_PRI",
+        "U7.4": "PGND_PFC",
+        "U7.5": "DGND",
+        "U7.6": "ADC_VBUS",
+        "U7.8": "VCC_3V3",
+        "C17.2": "VCC_5V_ISO",
+        "C17.1": "PGND_PFC",
+        "C18.2": "VCC_3V3",
+        "C18.1": "DGND",
+        "U2.1": "AC_L_FUSED",
+        "U2.2": "PFC_SW",
+        "U2.3": "VCC_3V3",
+        "C10.1": "VCC_3V3",
+        "C10.2": "DGND",
+        "U2.4": "VREF",
+        "U2.5": "ADC_IPFC",
+        "U2.6": "DGND",
+        "R8.1": "ESTOP_FILT",
+        "R8.2": "ESTOP_IN",
+        "R98.1": "VOUT_P",
+        "R98.2": "VOUT_N"
+      }
+    },
+    {
+      "name": "06_AuxPSU",
+      "units": "10mil",
+      "grid": 10,
+      "canvas": [
+        600,
+        320
+      ],
+      "parts": [
+        {
+          "kind": "TRANSFORMER",
+          "ref": "T2",
+          "value": "AUX-FLYBACK",
+          "at": [
+            220,
+            200
+          ],
+          "primary_windings": 1,
+          "secondary_windings": 2,
+          "footprint": "TX-EFD25",
+          "mpn": "EFD25-AUX-7KW",
+          "manufacturer": "Custom",
+          "voltage_rating": "4000Vrms",
+          "current_rating": "2A",
+          "domain": "PFC_BUS",
+          "isolation_zone": "BARRIER",
+          "role": "transformer"
+        },
+        {
+          "kind": "DIODE",
+          "ref": "D2",
+          "value": "SS310",
+          "at": [
+            350,
+            250
+          ],
+          "footprint": "SMC",
+          "mpn": "SS310",
+          "manufacturer": "Vishay",
+          "voltage_rating": "100V",
+          "current_rating": "3A",
+          "domain": "LV_CTRL",
+          "isolation_zone": "LV_CTRL"
+        },
+        {
+          "kind": "C",
+          "ref": "C11",
+          "value": "100uF/35V",
+          "at": [
+            430,
+            230
+          ],
+          "vertical": true,
+          "footprint": "CAP-ELEC-8x10",
+          "mpn": "EEV-HA1V101P",
+          "manufacturer": "Panasonic",
+          "voltage_rating": "35V",
+          "current_rating": "0.5A",
+          "domain": "LV_CTRL",
+          "isolation_zone": "LV_CTRL"
+        },
+        {
+          "kind": "OPTOCOUPLER",
+          "ref": "U3",
+          "value": "TLP291",
+          "at": [
+            260,
+            70
+          ],
+          "footprint": "SO-4",
+          "mpn": "TLP291-GB",
+          "manufacturer": "Toshiba",
+          "voltage_rating": "3750Vrms",
+          "current_rating": "50mA",
+          "domain": "LV_CTRL",
+          "isolation_zone": "BARRIER",
+          "role": "isolator"
+        }
+      ],
+      "ports": [
+        {
+          "name": "HV_BUS_P",
+          "at": [
+            40,
+            250
+          ],
+          "io_type": "input",
+          "width": 60
+        },
+        {
+          "name": "VCC_15V",
+          "at": [
+            500,
+            250
+          ],
+          "io_type": "output",
+          "width": 60
+        },
+        {
+          "name": "VCC_5V",
+          "at": [
+            500,
+            190
+          ],
+          "io_type": "output",
+          "width": 60
+        },
+        {
+          "name": "VCC_3V3",
+          "at": [
+            500,
+            150
+          ],
+          "io_type": "output",
+          "width": 60
+        }
+      ],
+      "wires": [
+        [
+          [
+            100,
+            250
+          ],
+          "T2.1"
+        ],
+        [
+          [
+            110,
+            210
+          ],
+          "T2.2"
+        ],
+        [
+          "T2.3",
+          "D2.1"
+        ],
+        [
+          "D2.2",
+          [
+            430,
+            250
+          ]
+        ],
+        [
+          [
+            430,
+            250
+          ],
+          "C11.1"
+        ],
+        [
+          [
+            430,
+            250
+          ],
+          [
+            500,
+            250
+          ]
+        ],
+        [
+          "T2.4",
+          [
+            430,
+            210
+          ]
+        ],
+        [
+          "C11.2",
+          [
+            430,
+            210
+          ]
+        ],
+        [
+          "T2.5",
+          [
+            270,
+            190
+          ]
+        ],
+        [
+          [
+            270,
+            190
+          ],
+          [
+            270,
+            170
+          ]
+        ],
+        [
+          [
+            270,
+            170
+          ],
+          [
+            490,
+            170
+          ]
+        ],
+        [
+          [
+            490,
+            170
+          ],
+          [
+            490,
+            190
+          ]
+        ],
+        [
+          [
+            490,
+            190
+          ],
+          [
+            500,
+            190
+          ]
+        ],
+        [
+          "T2.6",
+          [
+            500,
+            150
+          ]
+        ],
+        [
+          [
+            150,
+            80
+          ],
+          "U3.1"
+        ],
+        [
+          [
+            150,
+            60
+          ],
+          "U3.2"
+        ],
+        [
+          "U3.3",
+          [
+            340,
+            80
+          ]
+        ],
+        [
+          "U3.4",
+          [
+            340,
+            60
+          ]
+        ]
+      ],
+      "labels": [
+        {
+          "name": "AUX_SW",
+          "at": [
+            110,
+            210
+          ]
+        },
+        {
+          "name": "AUX_FB_A",
+          "at": [
+            150,
+            80
+          ]
+        },
+        {
+          "name": "AUX_FB_K",
+          "at": [
+            150,
+            60
+          ]
+        },
+        {
+          "name": "AUX_CTRL_FB",
+          "at": [
+            340,
+            80
+          ]
+        }
+      ],
+      "power_ports": [
+        {
+          "name": "DGND",
+          "at": [
+            430,
+            210
+          ],
+          "ground": true
+        },
+        {
+          "name": "PGND_PFC",
+          "at": [
+            340,
+            60
+          ],
+          "ground": true
+        }
+      ],
+      "pin_map": {
+        "T2.1": "HV_BUS_P",
+        "T2.2": "AUX_SW",
+        "T2.3": "AUX_SEC1_P",
+        "T2.4": "DGND",
+        "T2.5": "VCC15V",
+        "T2.6": "VCC_3V3",
+        "D2.1": "AUX_SEC1_P",
+        "D2.2": "VCC_15V",
+        "C11.1": "VCC_15V",
+        "C11.2": "DGND",
+        "U3.1": "AUX_FB_A",
+        "U3.2": "AUX_FB_K",
+        "U3.3": "AUX_CTRL_FB",
+        "U3.4": "PGND_PFC"
+      }
+    },
+    {
+      "name": "07_MCU",
+      "units": "10mil",
+      "grid": 10,
+      "canvas": [
+        600,
+        320
+      ],
+      "parts": [
+        {
+          "kind": "component",
+          "ref": "U4",
+          "value": "TMS320F280049",
+          "body": [
+            210,
+            90,
+            360,
+            230
+          ],
+          "pins": [
+            {
+              "number": "1",
+              "name": "VDD",
+              "at": [
+                210,
+                210
+              ],
+              "direction": "left",
+              "electrical": "power"
+            },
+            {
+              "number": "2",
+              "name": "ADC1",
+              "at": [
+                210,
+                170
+              ],
+              "direction": "left",
+              "electrical": "input"
+            },
+            {
+              "number": "3",
+              "name": "RST",
+              "at": [
+                210,
+                130
+              ],
+              "direction": "left",
+              "electrical": "input"
+            },
+            {
+              "number": "4",
+              "name": "VSS",
+              "at": [
+                210,
+                110
+              ],
+              "direction": "left",
+              "electrical": "power"
+            },
+            {
+              "number": "5",
+              "name": "CANTX",
+              "at": [
+                360,
+                210
+              ],
+              "direction": "right",
+              "electrical": "output"
+            },
+            {
+              "number": "6",
+              "name": "CANRX",
+              "at": [
+                360,
+                170
+              ],
+              "direction": "right",
+              "electrical": "input"
+            },
+            {
+              "number": "7",
+              "name": "PWM1",
+              "at": [
+                360,
+                130
+              ],
+              "direction": "right",
+              "electrical": "output"
+            }
+          ],
+          "footprint": "LQFP-100",
+          "mpn": "TMS320F280049PZS",
+          "manufacturer": "TI",
+          "voltage_rating": "3.3V",
+          "current_rating": "0.2A",
+          "domain": "LV_CTRL",
+          "isolation_zone": "LV_CTRL"
+        },
+        {
+          "kind": "R",
+          "ref": "R9",
+          "value": "10k",
+          "at": [
+            140,
+            130
+          ],
+          "footprint": "0603",
+          "mpn": "RC0603FR-0710KL",
+          "manufacturer": "Yageo",
+          "voltage_rating": "50V",
+          "power_rating": "0.1W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "LV_CTRL"
+        }
+      ],
+      "ports": [
+        {
+          "name": "VCC_3V3",
+          "at": [
+            40,
+            210
+          ],
+          "io_type": "input",
+          "width": 60
+        },
+        {
+          "name": "ADC_VBUS",
+          "at": [
+            40,
+            170
+          ],
+          "io_type": "input",
+          "width": 60
+        },
+        {
+          "name": "CAN_TX",
+          "at": [
+            480,
+            210
+          ],
+          "io_type": "output",
+          "width": 60
+        },
+        {
+          "name": "CAN_RX",
+          "at": [
+            480,
+            170
+          ],
+          "io_type": "input",
+          "width": 60
+        }
+      ],
+      "wires": [
+        [
+          [
+            100,
+            210
+          ],
+          [
+            140,
+            210
+          ]
+        ],
+        [
+          [
+            140,
+            210
+          ],
+          "U4.1"
+        ],
+        [
+          [
+            140,
+            210
+          ],
+          [
+            140,
+            220
+          ]
+        ],
+        [
+          [
+            140,
+            280
+          ],
+          [
+            100,
+            280
+          ]
+        ],
+        [
+          [
+            100,
+            170
+          ],
+          "U4.2"
+        ],
+        [
+          [
+            100,
+            130
+          ],
+          "R9.1"
+        ],
+        [
+          "R9.2",
+          "U4.3"
+        ],
+        [
+          [
+            160,
+            110
+          ],
+          "U4.4"
+        ],
+        [
+          "U4.5",
+          [
+            480,
+            210
+          ]
+        ],
+        [
+          "U4.6",
+          [
+            480,
+            170
+          ]
+        ],
+        [
+          "U4.7",
+          [
+            440,
+            130
+          ]
+        ]
+      ],
+      "labels": [
+        {
+          "name": "RST_N",
+          "at": [
+            100,
+            130
+          ]
+        },
+        {
+          "name": "PWM_Q1",
+          "at": [
+            440,
+            130
+          ]
+        }
+      ],
+      "power_ports": [
+        {
+          "name": "DGND",
+          "at": [
+            100,
+            280
+          ],
+          "ground": true
+        },
+        {
+          "name": "DGND",
+          "at": [
+            160,
+            110
+          ],
+          "ground": true
+        }
+      ],
+      "pin_map": {
+        "U4.1": "VCC_3V3",
+        "U4.2": "ADC_VBUS",
+        "R9.1": "RST_N",
+        "R9.2": "MCU_RST",
+        "U4.3": "MCU_RST",
+        "U4.4": "DGND",
+        "U4.5": "CAN_TX",
+        "U4.6": "CAN_RX",
+        "U4.7": "PWM_Q1"
+      }
+    },
+    {
+      "name": "08_CAN",
+      "units": "10mil",
+      "grid": 10,
+      "canvas": [
+        600,
+        320
+      ],
+      "parts": [
+        {
+          "kind": "component",
+          "ref": "U5",
+          "value": "ISO1042DWV",
+          "body": [
+            200,
+            100,
+            340,
+            220
+          ],
+          "pins": [
+            {
+              "number": "1",
+              "name": "VCC1",
+              "at": [
+                200,
+                200
+              ],
+              "direction": "left",
+              "electrical": "power"
+            },
+            {
+              "number": "2",
+              "name": "TXD",
+              "at": [
+                200,
+                180
+              ],
+              "direction": "left",
+              "electrical": "input"
+            },
+            {
+              "number": "3",
+              "name": "RXD",
+              "at": [
+                200,
+                140
+              ],
+              "direction": "left",
+              "electrical": "output"
+            },
+            {
+              "number": "4",
+              "name": "GND1",
+              "at": [
+                200,
+                120
+              ],
+              "direction": "left",
+              "electrical": "power"
+            },
+            {
+              "number": "5",
+              "name": "VCC2",
+              "at": [
+                340,
+                200
+              ],
+              "direction": "right",
+              "electrical": "power"
+            },
+            {
+              "number": "6",
+              "name": "CANH",
+              "at": [
+                340,
+                180
+              ],
+              "direction": "right",
+              "electrical": "bidirectional"
+            },
+            {
+              "number": "7",
+              "name": "CANL",
+              "at": [
+                340,
+                140
+              ],
+              "direction": "right",
+              "electrical": "bidirectional"
+            },
+            {
+              "number": "8",
+              "name": "GND2",
+              "at": [
+                340,
+                120
+              ],
+              "direction": "right",
+              "electrical": "power"
+            }
+          ],
+          "footprint": "SOIC-8W",
+          "mpn": "",
+          "manufacturer": "TI",
+          "voltage_rating": "5000Vrms",
+          "current_rating": "0.1A",
+          "domain": "LV_CTRL",
+          "isolation_zone": "BARRIER",
+          "role": "isolator"
+        },
+        {
+          "kind": "C",
+          "ref": "C13",
+          "value": "100nF",
+          "at": [
+            140,
+            250
+          ],
+          "vertical": true,
+          "designator_at": [
+            154,
+            254
+          ],
+          "comment_at": [
+            154,
+            242
+          ],
+          "footprint": "0603",
+          "mpn": "GRM188R71H104KA93D",
+          "manufacturer": "Murata",
+          "voltage_rating": "50V",
+          "power_rating": "0.1W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "LV_CTRL"
+        },
+        {
+          "kind": "C",
+          "ref": "C14",
+          "value": "100nF",
+          "at": [
+            410,
+            250
+          ],
+          "vertical": true,
+          "designator_at": [
+            366,
+            254
+          ],
+          "comment_at": [
+            366,
+            242
+          ],
+          "footprint": "0603",
+          "mpn": "GRM188R71H104KA93D",
+          "manufacturer": "Murata",
+          "voltage_rating": "50V",
+          "power_rating": "0.1W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "LV_CTRL"
+        },
+        {
+          "kind": "R",
+          "ref": "R10",
+          "value": "120",
+          "at": [
+            430,
+            160
+          ],
+          "vertical": true,
+          "footprint": "1206",
+          "mpn": "CRCW1206120RFKEA",
+          "manufacturer": "Vishay",
+          "voltage_rating": "200V",
+          "power_rating": "0.25W",
+          "domain": "LV_CTRL",
+          "isolation_zone": "LV_CTRL"
+        }
+      ],
+      "ports": [
+        {
+          "name": "CAN_TX",
+          "at": [
+            40,
+            180
+          ],
+          "io_type": "input",
+          "width": 60
+        },
+        {
+          "name": "CAN_RX",
+          "at": [
+            40,
+            140
+          ],
+          "io_type": "output",
+          "width": 60
+        },
+        {
+          "name": "CAN_H",
+          "at": [
+            500,
+            180
+          ],
+          "io_type": "bidirectional",
+          "width": 60
+        },
+        {
+          "name": "CAN_L",
+          "at": [
+            500,
+            140
+          ],
+          "io_type": "bidirectional",
+          "width": 60
+        }
+      ],
+      "wires": [
+        [
+          [
+            140,
+            200
+          ],
+          "U5.1"
+        ],
+        [
+          [
+            140,
+            200
+          ],
+          [
+            140,
+            220
+          ]
+        ],
+        [
+          [
+            140,
+            220
+          ],
+          "C13.2"
+        ],
+        [
+          "C13.1",
+          [
+            140,
+            280
+          ]
+        ],
+        [
+          [
+            140,
+            280
+          ],
+          [
+            100,
+            280
+          ]
+        ],
+        [
+          [
+            100,
+            180
+          ],
+          "U5.2"
+        ],
+        [
+          [
+            100,
+            140
+          ],
+          "U5.3"
+        ],
+        [
+          [
+            150,
+            120
+          ],
+          "U5.4"
+        ],
+        [
+          "U5.5",
+          [
+            410,
+            200
+          ]
+        ],
+        [
+          [
+            410,
+            200
+          ],
+          [
+            410,
+            220
+          ]
+        ],
+        [
+          [
+            410,
+            220
+          ],
+          "C14.2"
+        ],
+        [
+          "C14.1",
+          [
+            410,
+            280
+          ]
+        ],
+        [
+          [
+            410,
+            280
+          ],
+          [
+            460,
+            280
+          ]
+        ],
+        [
+          "U5.6",
+          [
+            430,
+            180
+          ]
+        ],
+        [
+          [
+            430,
+            180
+          ],
+          [
+            500,
+            180
+          ]
+        ],
+        [
+          [
+            430,
+            180
+          ],
+          "R10.1"
+        ],
+        [
+          "R10.2",
+          [
+            430,
+            140
+          ]
+        ],
+        [
+          "U5.7",
+          [
+            430,
+            140
+          ]
+        ],
+        [
+          [
+            430,
+            140
+          ],
+          [
+            500,
+            140
+          ]
+        ],
+        [
+          "U5.8",
+          [
+            390,
+            120
+          ]
+        ]
+      ],
+      "labels": [
+        {
+          "name": "VCC_3V3",
+          "at": [
+            140,
+            200
+          ]
+        },
+        {
+          "name": "VCC_5V",
+          "at": [
+            370,
+            200
+          ]
+        }
+      ],
+      "power_ports": [
+        {
+          "name": "DGND",
+          "at": [
+            100,
+            280
+          ],
+          "ground": true
+        },
+        {
+          "name": "DGND",
+          "at": [
+            150,
+            120
+          ],
+          "ground": true
+        },
+        {
+          "name": "DGND",
+          "at": [
+            460,
+            280
+          ],
+          "ground": true
+        },
+        {
+          "name": "DGND",
+          "at": [
+            390,
+            120
+          ],
+          "ground": true
+        }
+      ],
+      "pin_map": {
+        "U5.1": "VCC_3V3",
+        "C13.2": "VCC_3V3",
+        "C13.1": "DGND",
+        "U5.2": "CAN_TX",
+        "U5.3": "CAN_RX",
+        "U5.4": "DGND",
+        "U5.5": "VCC_5V",
+        "C14.2": "VCC_5V",
+        "C14.1": "DGND",
+        "U5.6": "CAN_H",
+        "U5.7": "CAN_L",
+        "R10.1": "CAN_H",
+        "R10.2": "CAN_L",
+        "U5.8": "DGND"
+      }
+    }
+  ]
+}

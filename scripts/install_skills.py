@@ -13,8 +13,9 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = ('ad-schematic-layout', 'psim-simulation-layout')
-MARKER = '.installed-by-ad-and-psim-skill'
+SKILLS = ('ad-schematic', 'ad-pcb', 'psim-simulation')
+MARKER = '.installed-by-ad-psim-pcb'
+LEGACY_MARKERS = ('.installed-by-ad-and-psim-skill',)
 # 名称: (用户级目录, 项目级目录)
 AGENTS = {
     'universal': ('.agents/skills', '.agents/skills'),
@@ -50,7 +51,7 @@ def skill_files(directory):
 def ours(target, source):
     if target.is_symlink() or (os.name == 'nt' and target.is_dir() and target.resolve() != target):
         return target.resolve() == source.resolve()
-    return (target / MARKER).is_file()
+    return (target / MARKER).is_file() or any((target / m).is_file() for m in LEGACY_MARKERS)
 
 
 def link(target, source):

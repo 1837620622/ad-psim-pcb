@@ -1,0 +1,125 @@
+Procedure ExportProject;
+Var
+    Workspace : IWorkspace;
+    Project : IProject;
+    NativeDoc : IDocument;
+    Comp : Variant;
+    Param : Variant;
+    Net : INet;
+    NetPin : INetItem;
+    Violation : IViolation;
+    Inputs, OutLines : TStringList;
+    Requested, LevelText, FpText, SrcLibText, DescText : String;
+    I, J, K, L : Integer;
+    Ok, Found : Boolean;
+    Cancelled : LongBool;
+    ServerDoc : IServerDocument;
+Begin
+    Inputs := TStringList.Create;
+    Inputs.LoadFromFile('__INPUTS__');
+    Requested := Inputs.Strings(0);
+    Workspace := GetWorkspace;
+    Workspace.DM_OpenProject(Requested, True);
+    Found := False;
+    For I := 0 To Workspace.DM_ProjectCount - 1 Do
+    Begin
+        Project := Workspace.DM_Projects(I);
+        If UpperCase(Project.DM_ProjectFullPath) = UpperCase(Requested) Then
+        Begin
+            Found := True;
+            For J := 1 To Inputs.Count - 1 Do
+            Begin
+                ServerDoc := Client.OpenDocument('SCH', Inputs.Strings(J));
+                If ServerDoc <> Nil Then Client.ShowDocument(ServerDoc);
+            End;
+            Project.DM_SetAsCurrentProject;
+            Cancelled := False;
+            Ok := Project.DM_CompileEx(True, Cancelled);
+
+            OutLines := TStringList.Create;
+            OutLines.Add('META|PROJECT|' + Project.DM_ProjectFullPath);
+            If Ok Then OutLines.Add('META|COMPILE|True')
+            Else OutLines.Add('META|COMPILE|False');
+            If Cancelled Then OutLines.Add('META|CANCELLED|True')
+            Else OutLines.Add('META|CANCELLED|False');
+            OutLines.Add('META|DOC_COUNT|' + IntToStr(Project.DM_LogicalDocumentCount));
+
+            For J := 0 To Project.DM_LogicalDocumentCount - 1 Do
+            Begin
+                NativeDoc := Project.DM_LogicalDocuments(J);
+                OutLines.Add('DOC|' + IntToStr(J) + '|' + NativeDoc.DM_FullPath + '|' + NativeDoc.DM_FileName);
+
+                For K := 0 To NativeDoc.DM_ComponentCount - 1 Do
+                Begin
+                    Comp := NativeDoc.DM_Components(K);
+                    FpText := '';
+                    SrcLibText := '';
+                    DescText := '';
+                    Try FpText := Comp.DM_CurrentFootprint; Except End;
+                    Try SrcLibText := Comp.DM_SourceLibraryName; Except End;
+                    Try DescText := Comp.DM_Description; Except End;
+                    OutLines.Add(
+                        'COMP|' + NativeDoc.DM_FileName + '|' +
+                        Comp.DM_PhysicalDesignator + '|' +
+                        Comp.DM_LibraryReference + '|' +
+                        FpText + '|' +
+                        SrcLibText + '|' +
+                        DescText
+                    );
+                    For L := 0 To Comp.DM_ParameterCount - 1 Do
+                    Begin
+                        Param := Comp.DM_Parameters(L);
+                        OutLines.Add(
+                            'PARAM|' + NativeDoc.DM_FileName + '|' +
+                            Comp.DM_PhysicalDesignator + '|' +
+                            Param.DM_Name + '|' +
+                            Param.DM_Value
+                        );
+                    End;
+                End;
+
+                For K := 0 To NativeDoc.DM_NetCount - 1 Do
+                Begin
+                    Net := NativeDoc.DM_Nets(K);
+                    For L := 0 To Net.DM_PinCount - 1 Do
+                    Begin
+                        NetPin := Net.DM_Pins(L);
+                        OutLines.Add(
+                            'NETPIN|' + NativeDoc.DM_FileName + '|' +
+                            Net.DM_NetName + '|' +
+                            NetPin.DM_PhysicalPartDesignator + '|' +
+                            NetPin.DM_PinNumber + '|' +
+                            NetPin.DM_PinName
+                        );
+                    End;
+                End;
+            End;
+
+            For J := 0 To Project.DM_ViolationCount - 1 Do
+            Begin
+                Violation := Project.DM_Violations(J);
+                LevelText := 'Other';
+                If Violation.DM_ErrorLevel = eErrorLevelWarning Then LevelText := 'Warning';
+                If Violation.DM_ErrorLevel = eErrorLevelError Then LevelText := 'Error';
+                If Violation.DM_ErrorLevel = eErrorLevelFatal Then LevelText := 'Fatal';
+                OutLines.Add('ERC|' + LevelText + '|' + Violation.DM_DescriptorString + '|' + Violation.DM_DetailString);
+            End;
+
+            OutLines.SaveToFile('__DUMP__');
+            OutLines.Free;
+
+            OutLines := TStringList.Create;
+            OutLines.Add('Complete');
+            OutLines.SaveToFile('__STATUS__');
+            OutLines.Free;
+        End;
+    End;
+    If Not Found Then
+    Begin
+        OutLines := TStringList.Create;
+        OutLines.Add('Failed=Project not found in workspace: ' + Requested);
+        OutLines.SaveToFile('__STATUS__');
+        OutLines.Free;
+    End;
+    Inputs.Free;
+End;

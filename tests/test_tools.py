@@ -14,15 +14,16 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-AD = ROOT / 'skills/ad-schematic-layout/scripts'
-PSIM = ROOT / 'skills/psim-simulation-layout/scripts'
+AD = ROOT / 'skills/ad-schematic/scripts'
+PCB = ROOT / 'skills/ad-pcb/scripts'
+PSIM = ROOT / 'skills/psim-simulation/scripts'
 sys.path.insert(0, str(AD))
 import native_ad  # noqa: E402
 import plan_tools  # noqa: E402
 import schdoc  # noqa: E402
 
-AD_PLAN = ROOT / 'skills/ad-schematic-layout/assets/rc-filter-plan.json'
-PSIM_PLAN = ROOT / 'skills/psim-simulation-layout/assets/rc-filter-plan.json'
+AD_PLAN = ROOT / 'skills/ad-schematic/assets/rc-filter-plan.json'
+PSIM_PLAN = ROOT / 'skills/psim-simulation/assets/rc-filter-plan.json'
 # 示例 SchDoc 的固定哈希：生成器输出在任何系统上都必须逐字节相同；有意修改生成器时同步更新。
 EXAMPLE_SHA256 = 'bd8a32b1df5075a3ebedfcc4c89ce5359bd79a0842b54bbfa27505f85180cedc'
 SHARED = (
@@ -34,6 +35,9 @@ SHARED = (
     'compare_results.py',
     'native_job.py',
     'native_discovery.py',
+    'office_export.py',
+    'params_sync.py',
+    'reference_designs.py',
 )
 HAS_PILLOW = importlib.util.find_spec('PIL') is not None
 
@@ -305,17 +309,20 @@ class McpServer(unittest.TestCase):
         self.assertNotIn(None, replies)
 
     def test_relative_with_paths_from_the_docs_work_from_the_skill_folder(self):
-        # commands.md 的写法：在技能目录下运行，--with 相对 scripts 目录写成 ../../另一个技能/scripts。
-        for skill, other in ((AD, 'psim-simulation-layout'), (PSIM, 'ad-schematic-layout')):
-            with self.subTest(skill=skill.parent.name):
-                done = subprocess.run(
-                    [sys.executable, 'scripts/mcp_server.py', '--with', f'../../{other}/scripts', '--list'],
-                    capture_output=True,
-                    cwd=skill.parent,
-                    check=False,
-                )
+        # commands.md 的写法：在技能目录下运行，--with 相对 scripts 目录写成 ../../其他技能/scripts。
+        for skill, others, expected_count in (
+            (AD, ['psim-simulation'], 41),
+            (PSIM, ['ad-schematic'], 41),
+            (AD, ['ad-pcb', 'psim-simulation'], 48),
+        ):
+            with self.subTest(skill=skill.parent.name, others=others):
+                args = [sys.executable, 'scripts/mcp_server.py']
+                for other in others:
+                    args += ['--with', f'../../{other}/scripts']
+                args.append('--list')
+                done = subprocess.run(args, capture_output=True, cwd=skill.parent, check=False)
                 self.assertEqual(done.returncode, 0, done.stderr.decode())
-                self.assertEqual(len(json.loads(done.stdout)), 33)
+                self.assertEqual(len(json.loads(done.stdout)), expected_count)
         done = subprocess.run(
             [sys.executable, str(AD / 'mcp_server.py'), '--with', 'no-such-folder', '--list'],
             capture_output=True,
@@ -328,11 +335,11 @@ class McpServer(unittest.TestCase):
 class Installers(unittest.TestCase):
     def test_python_installer(self):
         with tempfile.TemporaryDirectory() as home:
-            foreign = Path(home, '.claude/skills/ad-schematic-layout')
+            foreign = Path(home, '.claude/skills/ad-schematic')
             foreign.mkdir(parents=True)
             code, result, _ = run(ROOT / 'scripts/install_skills.py', '--home', home)
             self.assertEqual(code, 1)
-            self.assertEqual(sum(e['passed'] for e in result['entries']), 3)
+            self.assertEqual(sum(e['passed'] for e in result['entries']), 5)
             shutil.rmtree(foreign)
             self.assertEqual(run(ROOT / 'scripts/install_skills.py', '--home', home)[0], 0)
             self.assertEqual(run(ROOT / 'scripts/install_skills.py', '--home', home, '--check')[0], 0)
@@ -373,6 +380,19 @@ class Installers(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn('安装完成', done.stdout.decode('utf-8'))
 
+    @unittest.skipIf(shutil.which('node') is None, 'Node 未安装')
+    def test_cli_first_passthrough(self):
+        for kind in ('ad', 'pcb', 'psim'):
+            with self.subTest(kind=kind):
+                done = subprocess.run(
+                    ['node', str(ROOT / 'bin/cli.mjs'), kind, 'env'],
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(done.returncode, 0, done.stderr.decode('utf-8', errors='replace'))
+                data = json.loads(done.stdout.decode('utf-8'))
+                self.assertIsInstance(data, dict)
+
 
 class ReadmeCommands(unittest.TestCase):
     def test_commands_create_missing_output_folders(self):
@@ -397,7 +417,8 @@ class ReadmeCommands(unittest.TestCase):
 class SharedFiles(unittest.TestCase):
     def test_shared_modules_are_identical(self):
         for name in SHARED:
-            self.assertEqual((AD / name).read_bytes(), (PSIM / name).read_bytes(), name)
+            self.assertEqual((AD / name).read_bytes(), (PCB / name).read_bytes(), f'ad vs pcb: {name}')
+            self.assertEqual((AD / name).read_bytes(), (PSIM / name).read_bytes(), f'ad vs psim: {name}')
 
     def test_png_writer(self):
         from capture import write_png

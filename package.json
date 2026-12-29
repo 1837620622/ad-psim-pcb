@@ -1,17 +1,17 @@
 {
-  "name": "ad-and-psim-skill",
-  "version": "1.3.0",
+  "name": "ad-psim-pcb",
+  "version": "2.0.0",
   "private": true,
-  "description": "Altium Designer and PSIM agent skills: native modeling, layout checks, portable rendering, MCP server.",
+  "description": "Industrial Altium Designer, KiCad 6-9 & PSIM skills (CLI-first, zero idle memory + optional MCP): 7kW SiC PFC+CLLC schematic, PCB review, thermal sweep and native verification.",
   "license": "SEE LICENSE IN LICENSE",
   "author": "传康Kk（万能程序员）",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/1837620622/ad-and-psim-skill.git"
+    "url": "git+https://github.com/1837620622/ad-psim-pcb.git"
   },
   "type": "module",
   "bin": {
-    "ad-and-psim-skill": "bin/cli.mjs"
+    "ad-psim-pcb": "bin/cli.mjs"
   },
   "files": [
     "bin/*.mjs",
@@ -21,6 +21,11 @@
     "skills/*/THIRD_PARTY_NOTICES.md",
     "skills/*/agents/*.yaml",
     "skills/*/assets/*.json",
+    "skills/*/assets/*/*.json",
+    "skills/*/assets/*/*.xml",
+    "skills/*/assets/*/*.kicad_sch",
+    "skills/*/assets/*/*.kicad_pcb",
+    "skills/*/assets/*/*.kicad_dru",
     "skills/*/scripts/*.py",
     "skills/*/references/*.md",
     "skills/*/references/native/*.pas",

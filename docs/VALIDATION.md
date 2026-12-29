@@ -91,6 +91,27 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - 旧格式在新版中打开和旧版求解器实测是不同结论；没验证过的软件版本不在承诺范围内。
 - 未逐个演练所有 DelphiScript 异常、取消组合以及所有厂商库器件；复杂工程仍须按当前任务进行原生验证。
 
+## v2.0.0 7kW 直流充电模块与三技能验证 / v2.0.0 Validation
+
+| 项目 | 环境 | 结果与状态 |
+| --- | --- | --- |
+| 7kW 9 页层次原理图（离线） | Python 3.12（标准库 + Pillow） | `preflight --require-bom` 0 error / 0 warning；`create` 生成 9 页 `.SchDoc`/`.PrjPcb` + 33 唯一料号 BOM `.xlsx`；`review --params` 正常版 `must_fix: 0`，埋错版 **9/9 全中**；`--annotate-dir` 在副本写入 `RECORD=209` Note 批注且原文件 SHA-256 不变 |
+| AD26 `Top.SchDoc` & `04_Driver.SchDoc` 原生验收 | Altium Designer Enterprise 26.4.1，Windows | 修复 `RECORD=16` `DISTANCEFROMTOP` 100mil 单位后，`verify` `Off sheet` 警告由 24 降至 **0**；原生 `export Top.SchDoc`（83 段文字零冲突、`passed=true`）与 `04_Driver.SchDoc`（116 段文字零冲突、`passed=true`）均已目视验收 |
+| AD26 `01_PFC.SchDoc` 原生导出 | Altium Designer Enterprise 26.4.1，Windows | 原生图清晰可读，但 `text_review` 报告 3 处 `C2` 文本与右侧端口线微擦（待后续微调文字偏移） |
+| 7kW PCB 12 维审板与渲染 | Python 3.12（标准库 + Pillow） | `pcb-good.json`（与 `good-plan.json` 51 器件 1:1 对齐）`review --fab jlcpcb-4l-2oz` 得 `must_fix: 0, suggest: 0, passed: true`；`pcb-faulty.json` 检出 `must_fix: 12, suggest: 1`；高清 PNG/SVG 标注预览已目视验收 |
+| KiCad 6–9 零依赖兼容 | Python 3.12（无 KiCad） | `charger-7kw-sample.kicad_sch` 审图 `must_fix: 0`；`charger-7kw-sample.kicad_pcb`（含 `Edge.Cuts` 开槽）联合审板 `must_fix: 0, suggest: 0`；`.kicad_dru` 高压规则导出不含覆盖 Net Class 的通用 clearance |
+| PSIM 2026 24 元件真机标定 | PSIM 2026.0.0.7209，`PsimConvertToPython` | 24/24 类元件 `PORTS`/`AREA`/`XFLIP` 与精确参数键名完成标定；确认 `TF_1F_1` 与 `TF_IDEAL` 副边端口顺序相反、`XFLIP=1` 先水平镜像再旋转 |
+| PSIM 2026 7kW 谐振 CLLC 级 | PSIM 2026.0.0.7209，Windows | `check --strict` 0 error / 0 warning；`review` 正常版 `must_fix: 0`、埋错版 `must_fix: 6`；此前 5ms 稳态真机仿真（含副边续流复位二极管 `D2`）测得 `V_SW = -1.21~451.21V`、`V_OUT = 547.04~549.86V`（mean **548.47V**，纹波 **2.82V / 0.51%**） |
+| 波形分析与热损扫工况 | Python 3.12 | `analyze_waveform.py` 支持纯标准库 DFT 2–40 次谐波 `THDi`/`DPF`、纹波、逐开关 `ZVS`、单信号统计与多页 `.xlsx`；`sweep.py` 支持 36 工况矩阵并已实测生成 `sweep_summary.xlsx` |
+
+### 明确未在原生环境验证的项 / Explicitly Unverified Items
+
+- **`ExportProject.pas`**：在 AD 26.4.1 实机两次运行仍超时无 `status.txt` 产出（疑似 DelphiScript 属性兼容或内部弹窗阻塞），暂未跑通；当前审图请优先使用离线二进制 `.SchDoc`/`.PrjPcb`、Protel 网表或 KiCad 零依赖解析路径。
+- **`ExportPcb.pas` / `ApplyPcbRules.pas`**：尚未在真实客户 `.PcbDoc` 工程上完成 AD 实机导出与规则写回验证。
+- **PSIM `DEVICE_MOSFET1` 原生热模块**：尚未在 PSIM 原生环境中跑通热网表损耗仿真；当前 `thermal_loss.py` 为基于器件手册参数的解析损耗估算。
+- **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
+- **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
+
 ## 待在 Windows 上复验 / Pending native re-check
 
 1.3.0 的以下部分只在 Linux 上做了可移植测试：

@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PSIM = ROOT / 'skills/psim-simulation-layout/scripts'
+PSIM = ROOT / 'skills/psim-simulation/scripts'
 # 放在末尾：同名模块仍按其他测试的约定先找 AD 副本，waveforms 只有 PSIM 有。
 sys.path.append(str(PSIM))
 import waveforms  # noqa: E402

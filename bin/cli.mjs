@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// AD and PSIM Skill 的 npx 入口：安装技能、启动 MCP 服务器、检查运行环境。只用 Node 内置模块。
+// AD-PSIM-PCB 的 npx 入口：安装三项技能、启动 MCP 服务器、检查运行环境。只用 Node 内置模块。
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,8 +7,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SKILLS = ['ad-schematic-layout', 'psim-simulation-layout'];
-const MARKER = '.installed-by-ad-and-psim-skill';
+const SKILLS = ['ad-schematic', 'ad-pcb', 'psim-simulation'];
+const MARKER = '.installed-by-ad-psim-pcb';
+const LEGACY_MARKERS = ['.installed-by-ad-and-psim-skill'];
 // 名称: [用户级目录, 项目级目录]，与 scripts/install_skills.py 保持一致。
 const AGENTS = {
   universal: ['.agents/skills', '.agents/skills'],
@@ -22,11 +23,12 @@ const AGENTS = {
 };
 const DEFAULT_AGENTS = ['universal', 'claude'];
 
-const REPO = 'github:1837620622/ad-and-psim-skill';
+const REPO = 'github:1837620622/ad-psim-pcb';
 const NPX = `npx -y ${REPO}`;
 const NATIVE = [
-  ['ad', 'ad-schematic-layout/scripts/native_ad.py'],
-  ['psim', 'psim-simulation-layout/scripts/native_psim.py'],
+  ['ad', 'ad-schematic/scripts/native_ad.py'],
+  ['pcb', 'ad-pcb/scripts/native_pcb.py'],
+  ['psim', 'psim-simulation/scripts/native_psim.py'],
 ];
 const HOSTS = {
   universal: 'Codex、Gemini CLI、GitHub Copilot、Cursor、OpenCode',
@@ -41,13 +43,17 @@ const HOSTS = {
 
 const HELP = `用法 / Usage:
   ${NPX}             一条命令：装好技能，检查并补齐 Python 依赖，检查 AD 与 PSIM
+  ${NPX} ad <子命令>  直接调用 AD 原理图工具（CLI-First，零常驻内存）
+  ${NPX} pcb <子命令> 直接调用 AD/KiCad PCB 工具（CLI-First，零常驻内存）
+  ${NPX} psim <子命令> 直接调用 PSIM 仿真工具（CLI-First，零常驻内存）
   ${NPX} install     只安装技能（JSON 输出）[--agent <名称>]... [--all] [--project <目录>] [--link]
   ${NPX} uninstall   只删除本安装器装过的目录 [--agent <名称>]... [--all] [--project <目录>]
   ${NPX} check       检查已安装的技能是否为最新
   ${NPX} doctor      检查 Python、Pillow、AD 与 PSIM（JSON 输出）
-  ${NPX} mcp         启动 MCP 服务器（stdio，AD 与 PSIM 工具）[--ad-only | --psim-only]
+  ${NPX} mcp         可选按需 stdio MCP 服务器（AD、PCB 与 PSIM 工具）[--ad-only | --pcb-only | --psim-only]
 
 一条命令安装的选项：--agent、--all、--project 同 install；--no-pillow 不自动安装 Pillow；--json 输出 JSON。
+CLI-First 推荐：ad / pcb / psim 命令执行即退出、无后台常驻进程、不占用额外上下文；需要时再启用 mcp。
 
 Agent: ${Object.keys(AGENTS).join(', ')}；默认 ${DEFAULT_AGENTS.join(' + ')}（一条命令安装时，存在 ~/.zcode 则加 zcode）
   universal = ~/.agents/skills（Codex、Gemini CLI、GitHub Copilot、Cursor、OpenCode 共用）
@@ -87,7 +93,8 @@ function targets(options) {
 function isOurs(target, source) {
   const stat = fs.lstatSync(target);
   if (stat.isSymbolicLink()) return fs.realpathSync(target) === fs.realpathSync(source);
-  return fs.existsSync(path.join(target, MARKER));
+  return fs.existsSync(path.join(target, MARKER))
+    || LEGACY_MARKERS.some((marker) => fs.existsSync(path.join(target, marker)));
 }
 
 function exists(target) {
@@ -238,14 +245,32 @@ function nativeEnv([command, prefix]) {
   return report;
 }
 
+function runNative(kind, rawArgs) {
+  const [command, prefix] = requirePython();
+  const entry = NATIVE.find(([key]) => key === kind);
+  if (!entry) throw new Error(`未知工具类型：${kind}`);
+  const scriptPath = path.join(ROOT, 'skills', entry[1]);
+  const child = spawn(command, [...prefix, scriptPath, ...rawArgs], {
+    stdio: 'inherit',
+    env: PYTHON_ENV,
+  });
+  child.on('error', (error) => {
+    console.error(JSON.stringify({ error: error.message }));
+    process.exit(1);
+  });
+  child.on('exit', (code) => process.exit(code ?? 0));
+}
+
 function mcp(rest) {
   const [command, prefix] = requirePython();
-  const ad = path.join(ROOT, 'skills', 'ad-schematic-layout', 'scripts');
-  const psim = path.join(ROOT, 'skills', 'psim-simulation-layout', 'scripts');
+  const ad = path.join(ROOT, 'skills', 'ad-schematic', 'scripts');
+  const pcb = path.join(ROOT, 'skills', 'ad-pcb', 'scripts');
+  const psim = path.join(ROOT, 'skills', 'psim-simulation', 'scripts');
   let args;
   if (rest.includes('--psim-only')) args = [path.join(psim, 'mcp_server.py')];
+  else if (rest.includes('--pcb-only')) args = [path.join(pcb, 'mcp_server.py')];
   else if (rest.includes('--ad-only')) args = [path.join(ad, 'mcp_server.py')];
-  else args = [path.join(ad, 'mcp_server.py'), '--with', psim];
+  else args = [path.join(ad, 'mcp_server.py'), '--with', pcb, '--with', psim];
   const child = spawn(command, [...prefix, ...args], { stdio: 'inherit' });
   child.on('exit', (code) => process.exit(code ?? 0));
 }
@@ -329,7 +354,7 @@ function setup(options) {
   const home = (file) => (file.startsWith(options.home) ? `~${file.slice(options.home.length)}` : file);
   const report = { passed: false };
 
-  say('AD and PSIM Skill 安装');
+  say('AD-PSIM-PCB 安装');
   say();
   say('1/3 安装技能');
   const skills = applySkills('install', setupAgents(options));
@@ -405,8 +430,12 @@ function setup(options) {
     say('  2. 直接说需求，例如：');
     say('       用 AD 画一个 RC 低通滤波器原理图，按参考图排版');
     say('       用 PSIM 搭一个 Buck 电路并仿真，给我波形曲线和 Excel 表');
-    say('  3. 可选：在 Claude Code 里接入 MCP 工具（修改电路图、排版、改文字）：');
-    say(`       claude mcp add ad-psim -- ${NPX} mcp`);
+    say('  3. 推荐零常驻内存 CLI-First 直接调用（即用即退，不占后台内存和上下文）：');
+    say(`       ${NPX} ad env`);
+    say(`       ${NPX} pcb env`);
+    say(`       ${NPX} psim env`);
+    say('  4. 可选按需 stdio MCP 模式（仅在宿主需要工具协议时启用）：');
+    say(`       claude mcp add ad-psim-pcb -- ${NPX} mcp`);
     say(`更新：再运行一次 ${NPX}；卸载：${NPX} uninstall`);
   } else {
     say(paint(31, '安装没有全部完成，按上面的提示处理后再运行一次即可。'));
@@ -419,6 +448,10 @@ function main() {
   const argv = process.argv.slice(2);
   const command = argv[0] && !argv[0].startsWith('-') ? argv.shift() : 'setup';
   try {
+    if (command === 'ad' || command === 'pcb' || command === 'psim') {
+      runNative(command, argv);
+      return null;
+    }
     if (command === 'help' || argv.includes('--help') || argv.includes('-h')) {
       console.log(HELP);
       return 0;

@@ -1,0 +1,236 @@
+"""AD PCB 命令行：环境检查、IPC-2152 载流/间距计算、规则包生成、审板与原理图一致性检查、预览与交付。"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+NATIVE = HERE.parent / 'references' / 'native'
+
+
+def find_ad(explicit=None):
+    if explicit is not None and str(explicit).strip():
+        p = Path(str(explicit).strip().strip('"'))
+        return p if p.is_file() else None
+    env_val = os.environ.get('AD_EXE', '').strip().strip('"')
+    if env_val:
+        p = Path(env_val)
+        return p if p.is_file() else None
+    if os.name != 'nt':
+        return None
+    found = []
+    for root in (os.environ.get('PROGRAMFILES', r'C:\Program Files'), os.environ.get('PROGRAMFILES(X86)', '')):
+        if root:
+            found += Path(root, 'Altium').glob('*/X2.EXE')
+    from native_discovery import installed_locations
+
+    for path in installed_locations(r'Altium Designer'):
+        candidate = path / 'X2.EXE' if path.is_dir() else path
+        if candidate.name.lower() == 'x2.exe' and candidate.is_file():
+            found.append(candidate)
+    return max(found, key=lambda p: [int(n) for n in re.findall(r'\d+', p.parent.name)] or [0]) if found else None
+
+
+def environment(ad_exe=None):
+    exe = find_ad(ad_exe)
+    kicad_cli = shutil.which('kicad-cli')
+    return {
+        'os': platform.system(),
+        'python': platform.python_version(),
+        'ad_exe': str(exe) if exe else None,
+        'native_available': os.name == 'nt' and exe is not None,
+        'kicad_cli': kicad_cli,
+        'kicad_offline_supported': True,
+        'portable_commands': ['env', 'calc', 'rules', 'ingest', 'review', 'render', 'deliver'],
+        'native_commands': ['export-pcb'],
+    }
+
+
+def export_pcb_native(ad_exe, pcb_path, folder, timeout=180.0):
+    from pcb_ingest import ingest_pcb_dump
+
+    pcb_path, folder = Path(pcb_path).resolve(), Path(folder).resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    job = Path(tempfile.mkdtemp(prefix='ad_pcb_'))
+    if not str(job).isascii():
+        raise ValueError('原生脚本需要 ASCII 临时目录，请把 TMP/TEMP 设为英文路径')
+    staged = job / 'board.PcbDoc'
+    shutil.copy2(pcb_path, staged)
+    (job / 'inputs.txt').write_text(str(staged), encoding='utf-16')
+    script = (NATIVE / 'ExportPcb.pas').read_text('ascii')
+    for k, name in (('__INPUTS__', 'inputs.txt'), ('__STATUS__', 'status.txt'), ('__DUMP__', 'dump.txt')):
+        script = script.replace(k, str(job / name))
+    pas = job / 'ExportPcb.pas'
+    pas.write_text(script, encoding='ascii')
+    proj = job / 'Job.PrjScr'
+    proj.write_text('[Design]\nVersion=1.0\n[Document1]\nDocumentPath=ExportPcb.pas\n', encoding='ascii')
+    arg = f'-RScriptingSystem:RunScript(ProjectName="{proj}"|ProcName="ExportPcb.pas>ExportPcb")'
+    subprocess.Popen(
+        f'"{ad_exe}" {arg}',
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    deadline, status = time.monotonic() + timeout, job / 'status.txt'
+    while time.monotonic() < deadline:
+        if status.exists():
+            txt = status.read_text(encoding='utf-8-sig', errors='replace')
+            if 'Failed=' in txt:
+                raise RuntimeError('AD PCB 原生脚本失败：' + txt.strip())
+            if 'Complete' in txt:
+                break
+        time.sleep(0.25)
+    else:
+        raise TimeoutError('等待 AD PCB 导出超时')
+    dump = folder / 'pcb-dump.txt'
+    shutil.copy2(job / 'dump.txt', dump)
+    ir = ingest_pcb_dump(dump)
+    ir_path = folder / 'pcb-ir.json'
+    ir_path.write_text(json.dumps(ir, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    return {
+        'dump': str(dump),
+        'pcb_ir': str(ir_path),
+        'components': len(ir['components']),
+        'tracks': len(ir['tracks']),
+        'vias': len(ir['vias']),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--ad-exe', type=Path)
+    parser.add_argument('--timeout', type=float, default=180.0)
+    sub = parser.add_subparsers(dest='command', required=True)
+    sub.add_parser('env', help='检查运行环境')
+    p = sub.add_parser('calc', help='IPC-2152 载流、过孔与安规间距参考计算书')
+    p.add_argument('output', type=Path)
+    p.add_argument('--copper-oz', type=float, default=2.0)
+    p.add_argument('--delta-t', type=float, default=20.0)
+    p = sub.add_parser('rules', help='导出 7kW 高压 PCB Net Class 规则 JSON 与可选 KiCad 9+ .kicad_dru')
+    p.add_argument('output', type=Path)
+    p.add_argument('--copper-oz', type=float, default=2.0)
+    p.add_argument('--kicad-dru', type=Path, help='可选：导出 KiCad 9+ 自定义高压规则文件 .kicad_dru')
+    p = sub.add_parser('ingest', help='离线读取 PCB JSON / .kicad_pcb / dump / Pick&Place CSV 为 pcb-ir.json')
+    p.add_argument('target', type=Path)
+    p.add_argument('output', type=Path)
+    p = sub.add_parser('review', help='12 维 PCB 审板与原理图-PCB 一致性审查，输出 JSON/XLSX/DOCX/SVG/PNG')
+    p.add_argument('target', type=Path)
+    p.add_argument('folder', type=Path)
+    p.add_argument(
+        '--sch-ir', type=Path, help='原理图 design-ir.json / plan.json / .kicad_sch / .net，用于双向一致性核对'
+    )
+    p.add_argument('--config', type=Path, help='自定义 PCB 审板规则配置 JSON')
+    p.add_argument(
+        '--fab',
+        default='hv-industrial-2oz',
+        choices=['hv-industrial-2oz', 'jlcpcb-4l-2oz', 'jlcpcb-2l', 'pcbway-2oz'],
+        help='板厂工艺预设',
+    )
+    p = sub.add_parser('render', help='生成 PCB 布局与问题点 SVG 预览')
+    p.add_argument('target', type=Path)
+    p.add_argument('output', type=Path)
+    p.add_argument('--review-json', type=Path)
+    p = sub.add_parser('export-pcb', help='Windows + AD：导出原生 .PcbDoc 数据为 pcb-ir.json')
+    p.add_argument('pcbdoc', type=Path)
+    p.add_argument('folder', type=Path)
+    p = sub.add_parser('deliver', help='整理 PCB 交付目录')
+    p.add_argument('work', type=Path)
+    p.add_argument('output', type=Path)
+    p.add_argument('--name')
+    p.add_argument('--clean', action='store_true')
+
+    args = parser.parse_args()
+    try:
+        cmd, failed = args.command, False
+        if cmd == 'env':
+            res = environment(args.ad_exe)
+        elif cmd == 'calc':
+            from pcb_calc import export_pcb_calc, generate_7kw_pcb_plan_and_rules
+
+            calc = generate_7kw_pcb_plan_and_rules(copper_oz=args.copper_oz, delta_t_c=args.delta_t)
+            files = export_pcb_calc(calc, args.output)
+            res = {'written': files, 'disclaimer': calc['disclaimer']}
+        elif cmd == 'rules':
+            from pcb_calc import export_kicad_dru, generate_7kw_pcb_plan_and_rules
+
+            calc = generate_7kw_pcb_plan_and_rules(copper_oz=args.copper_oz)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(
+                json.dumps(calc['net_classes'], ensure_ascii=False, indent=2) + '\n', encoding='utf-8'
+            )
+            res = {'rules_json': str(args.output), 'net_classes': len(calc['net_classes'])}
+            if args.kicad_dru:
+                res['kicad_dru'] = export_kicad_dru(args.kicad_dru)
+        elif cmd == 'ingest':
+            from pcb_ingest import ingest_pcb_auto
+
+            ir = ingest_pcb_auto(args.target)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(ir, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            res = {'pcb_ir': str(args.output), 'components': len(ir['components']), 'tracks': len(ir['tracks'])}
+        elif cmd == 'review':
+            from pcb_ingest import ingest_pcb_auto
+            from pcb_render import render_pcb_png, render_pcb_svg
+            from pcb_review import export_pcb_review_reports, review_pcb
+
+            ir = ingest_pcb_auto(args.target)
+            sch_comps = None
+            if args.sch_ir:
+                sfx = args.sch_ir.suffix.lower()
+                if sfx in ('.kicad_sch', '.kicad_pro', '.net'):
+                    sch_scripts = HERE.parents[1] / 'ad-schematic' / 'scripts'
+                    if str(sch_scripts) not in sys.path:
+                        sys.path.insert(0, str(sch_scripts))
+                    from design_ingest import ingest_auto
+
+                    sch_data = ingest_auto(args.sch_ir)
+                else:
+                    sch_data = json.loads(args.sch_ir.read_text(encoding='utf-8-sig'))
+                if 'components' in sch_data:
+                    sch_comps = sch_data['components']
+                elif 'sheets' in sch_data:
+                    sch_comps = [p for s in sch_data['sheets'] for p in s.get('parts', [])]
+                else:
+                    sch_comps = sch_data.get('parts', [])
+            report = review_pcb(ir, sch_components=sch_comps, config_path=args.config, fab_preset=args.fab)
+            files = export_pcb_review_reports(report, args.folder)
+            svg = render_pcb_svg(ir, args.folder / 'pcb_review_preview.svg', review_report=report)
+            png = render_pcb_png(ir, args.folder / 'pcb_review_preview.png', review_report=report)
+            files['svg'] = svg['render']
+            files['png'] = png['render']
+            res = {'summary': report['summary'], 'reports': files, 'scope_statement': report['meta']['scope_statement']}
+            failed = not report['summary']['passed']
+        elif cmd == 'render':
+            from pcb_ingest import ingest_pcb_auto
+            from pcb_render import render_pcb_svg
+
+            ir = ingest_pcb_auto(args.target)
+            rev = json.loads(args.review_json.read_text(encoding='utf-8-sig')) if args.review_json else None
+            res = render_pcb_svg(ir, args.output, review_report=rev)
+        elif cmd == 'export-pcb':
+            exe = find_ad(args.ad_exe)
+            if os.name != 'nt' or exe is None:
+                raise RuntimeError('此操作需要 Windows 与 Altium Designer')
+            res = export_pcb_native(exe, args.pcbdoc, args.folder, args.timeout)
+        elif cmd == 'deliver':
+            from deliver import deliver
+
+            res = deliver(args.work, args.output, args.name, clean_cache=args.clean)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1 if failed else 0
+    except Exception as error:
+        print(json.dumps({'error': str(error), 'type': type(error).__name__}, ensure_ascii=False), file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    raise SystemExit(main())
