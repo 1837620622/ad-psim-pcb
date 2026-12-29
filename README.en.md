@@ -26,27 +26,29 @@ Industrial-grade three-skill suite for power electronics and AI coding agents: *
 
 The second row was produced on Linux without AD or PSIM. Compared pixel by pixel with the Windows native exports, dimensions match and 97.8% (AD) / 97.0% (PSIM) of non-background pixels line up within one pixel. See [docs/VALIDATION.md](docs/VALIDATION.md).
 
-## 7kW SiC DC Charger Showcase (v2.1.0)
+## 7kW SiC DC Charger Showcase (v2.2.0 · 100% Native EDA Exports)
 
-Anchored on **12 × 1200V SiC MOSFETs** (4 totem-pole PFC + 4 CLLC primary + 4 secondary SR), an **11-sheet hierarchical schematic (167 parts)**, a **4-layer 2oz industrial PCB**, and a **PSIM 2026 resonant-stage model**. Below we explicitly distinguish **native EDA exports**, **portable review previews**, and **offline analytical estimates**:
+Anchored on **12 × 1200V SiC MOSFETs** (4 totem-pole PFC + 4 CLLC primary + 4 secondary SR), an **11-sheet hierarchical schematic (172 parts, 141 nets, 579 pins)**, and a **PSIM 2026 resonant-stage model**. Every figure below is a **native white-background export** directly from **Altium Designer 26.4.1** or **PSIM 2026.0.0.7209** (no decorative Python stand-in plots):
+
+- AD 26.4.1 live compile: **`0 Error + 0 Warning`**, **`579/579` pins 100% identical**, **`0 ERC`**;
+- Offline `design_ingest.py` vs AD 26 `verify/nets.txt` and `export-project`: **`579/579` pins 100% match**;
+- Single-session batch export: `native_ad.py export Charger_7kW_Module.PrjPcb out/sheets --dpi 35` → **`11/11 text_review: passed`** (0 overlaps, 0 outside, 0 text-line conflicts).
 
 | AD26 native export · 11-sheet top overview (`text_review: passed`) | AD26 native export · 4-switch totem-pole PFC (`text_review: passed`) |
 | --- | --- |
 | ![AD26 7kW 11-sheet overview](docs/images/ad-7kw-top.png) | ![AD26 7kW 4-switch totem-pole PFC](docs/images/ad-7kw-pfc.png) |
 
-| AD26 native export · 4-ch isolated SiC driver (`UCC21750` + bipolar rails) | PSIM 2026 native export · CLLC resonant tank (`text_review: passed`) |
+| AD26 native export · Full-bridge CLLC primary (`text_review: passed`) | AD26 native export · 4-switch SiC SR secondary (`text_review: passed`) |
 | --- | --- |
-| ![AD26 7kW isolated SiC driver](docs/images/ad-7kw-driver.png) | ![PSIM 2026 7kW CLLC tank](docs/images/psim-7kw-cllc.png) |
+| ![AD26 7kW CLLC primary](docs/images/ad-7kw-cllc-pri.png) | ![AD26 7kW CLLC secondary SR](docs/images/ad-7kw-cllc-sec.png) |
 
-| Portable review preview · 12-SiC 4L 2oz layout (`Must-Fix: 0`) | Portable review preview · Faulty callouts (`Must-Fix: 12`) |
+| AD26 native export · 4-ch isolated SiC driver (`UCC21750`) | AD26 native export · Dual-winding flyback AuxPSU + dual LDOs |
 | --- | --- |
-| ![7kW PCB good portable preview](docs/images/pcb-7kw-good.png) | ![7kW PCB faulty portable preview](docs/images/pcb-7kw-faulty.png) |
+| ![AD26 7kW isolated SiC driver](docs/images/ad-7kw-driver.png) | ![AD26 7kW AuxPSU](docs/images/ad-7kw-auxpsu.png) |
 
-| KiCad 8/9 `.kicad_pcb` offline review preview (`Must-Fix: 0`) | 36-point efficiency curve (**estimated, not simulated** · 32A input limit) |
+| PSIM 2026 native export · CLLC resonant tank (`text_review: passed`) | Delivery boundary |
 | --- | --- |
-| ![KiCad 8/9 7kW PCB preview](docs/images/pcb-7kw-kicad.png) | ![36-point efficiency curve estimated](docs/images/psim-sweep-eff-est.png) |
-
-> Note: PCB figures above are portable layout previews (not native `.PcbDoc` exports). The efficiency plot is explicitly labeled **estimated, not simulated**, including fixed losses, EMI/LF-leg/ESR, secondary SiC synchronous rectification `Rds_on`, and single-phase 32A input-current derating.
+| ![PSIM 2026 7kW CLLC tank](docs/images/psim-7kw-cllc.png) | PCB reviews and 36-point sweeps emit structured JSON / XLSX / DOCX reports for native EDA verification rather than substituting Python mock plots. |
 
 ## Three-Skill Overview
 
@@ -87,6 +89,7 @@ npx -y github:1837620622/ad-psim-pcb psim env
 python skills/ad-schematic/scripts/native_ad.py preflight skills/ad-schematic/assets/charger-7kw/good-plan.json work/ad-pre --require-bom
 python skills/ad-schematic/scripts/native_ad.py review skills/ad-schematic/assets/charger-7kw/good-plan.json work/ad-rev --params skills/ad-schematic/assets/charger-7kw/params-7kw.json
 python skills/ad-schematic/scripts/native_ad.py review skills/ad-schematic/assets/charger-7kw/charger-7kw-sample.kicad_sch work/kicad-rev
+python skills/ad-schematic/scripts/native_ad.py export proj/Charger_7kW_Module.PrjPcb out/sheets --dpi 35  # Windows + AD single-session batch export
 python skills/ad-pcb/scripts/native_pcb.py rules work/rules.json --copper-oz 2.0 --kicad-dru work/hv.kicad_dru
 python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7kw/pcb-good.json work/pcb-rev --fab jlcpcb-4l-2oz --sch-ir skills/ad-schematic/assets/charger-7kw/good-plan.json
 python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7kw/charger-7kw-sample.kicad_pcb work/kpcb-rev --sch-ir skills/ad-schematic/assets/charger-7kw/charger-7kw-sample.kicad_sch
@@ -124,6 +127,6 @@ ad-psim-pcb/
 
 ## Validation & License
 
-See [docs/VALIDATION.md](docs/VALIDATION.md) for verified native evidence (`ExportProject.pas` verified live on AD 26.4.1 against both `RC_Filter` and the 11-sheet 167-part 7kW project) and explicitly unverified items (`ExportPcb.pas`/`ApplyPcbRules.pas` not yet tested on customer `.PcbDoc` files, native `DEVICE_MOSFET1` thermal module not yet run, `kicad-cli` not present on the validation host). Run `python -m unittest discover -s tests -v` for portable verification.
+See [docs/VALIDATION.md](docs/VALIDATION.md) for verified native evidence (`ExportProject.pas` and single-session batch `export` verified live on AD 26.4.1 against both `RC_Filter` and the 11-sheet 172-part 7kW project: `0 Error + 0 Warning`, `579/579` pins match, `11/11 text_review: passed`) and explicitly unverified items (`ExportPcb.pas`/`ApplyPcbRules.pas` not yet tested on customer `.PcbDoc` files, native `DEVICE_MOSFET1` thermal module not yet run, `kicad-cli` not present on the validation host). Run `python -m unittest discover -s tests -v` for portable verification.
 
 Proprietary commercial license; see [LICENSE](LICENSE). Contact: **<chuankangkk1@gmail.com>**. Product names indicate compatibility targets only; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -252,7 +252,7 @@ def add_power_symbol(sheet, part, font=1):
         pins['1'] = _add_pin(sheet, idx, '1', 'IP+', x - 40, y + 20, 2, length=10, show_name=True)
         pins['2'] = _add_pin(sheet, idx, '2', 'IP-', x - 40, y - 20, 2, length=10, show_name=True)
         pins['3'] = _add_pin(sheet, idx, '3', 'VCC', x + 40, y + 30, 0, length=10, electrical=7, show_name=True)
-        pins['4'] = _add_pin(sheet, idx, '4', 'VREF', x + 40, y + 10, 0, length=10, show_name=True)
+        pins['4'] = _add_pin(sheet, idx, '4', 'VREF', x + 40, y + 10, 0, length=10, electrical=2, show_name=True)
         pins['5'] = _add_pin(sheet, idx, '5', 'VOUT', x + 40, y - 10, 0, length=10, electrical=2, show_name=True)
         pins['6'] = _add_pin(sheet, idx, '6', 'GND', x + 40, y - 30, 0, length=10, electrical=7, show_name=True)
         des_pos = des_pos or (x - 40, y + 44)
@@ -273,7 +273,7 @@ def add_power_symbol(sheet, part, font=1):
             ('6', 'VCC2', 50, 7),
             ('7', 'OUT', 30, 2),
             ('8', 'CLAMP', 10, 1),
-            ('9', 'DESAT', -10, 0),
+            ('9', 'DESAT', -10, 4),
             ('10', 'VEE2', -30, 7),
             ('11', 'GND2', -50, 7),
         ]

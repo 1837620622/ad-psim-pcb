@@ -20,6 +20,7 @@ python skills/ad-schematic/scripts/native_ad.py env
 python skills/ad-schematic/scripts/native_ad.py check <plan.json> --preview draft.png
 python skills/ad-schematic/scripts/native_ad.py preflight <plan.json> preflight/ --require-bom
 python skills/ad-schematic/scripts/native_ad.py create <plan.json> out/
+python skills/ad-schematic/scripts/native_ad.py export <project.PrjPcb|sheet.SchDoc> sheets_out/ --dpi 35
 python skills/ad-schematic/scripts/native_ad.py review <plan.json|SchDoc|net|.kicad_sch> review_out/ --params <params.json> --annotate-dir annotated/
 python skills/ad-schematic/scripts/native_ad.py bom <plan.json|SchDoc> bom.xlsx
 python skills/ad-schematic/scripts/native_ad.py calc <params.json> calc_out/
@@ -51,7 +52,7 @@ npx -y github:1837620622/ad-psim-pcb ad review <plan.json|.kicad_sch> review_out
    - 支持优先引用原生库（`SchLib`/`IntLib`/`PcbLib`），缺失时生成 10 类专业电力电子符号（含体二极管与四脚开尔文源 SiC MOSFET、多绕组变压器同名端、继电器/接触器、保险丝、压敏、霍尔传感器、隔离驱动、光耦）；
    - 用 `calc` 生成设计计算书，用 `sync-params` 从单一参数源同步输出 AD 器件值、PSIM 参数与 Simulink `.m` 文件。
 3. **排版预检与离线预测**：`check` 修到 0 error（文字冲突用 `edit` 的 `place_text` 自动摆放）；`preflight --require-bom` 校验封装/MPN/厂家/耐压/电流功率并输出仿原生预览。
-4. **生成与原生确认**：`create` 生成多页 `.SchDoc` + `.PrjPcb` + `.xlsx` BOM；在装有 AD 的 Windows 上运行 `verify`（编译与逐引脚网表核对）和 `export`（原生 EMF/PNG + `text_review`）。
+4. **生成与原生确认**：`create` 生成多页 `.SchDoc` + `.PrjPcb` + `.xlsx` BOM；在装有 AD 的 Windows 上运行 `verify --expected`（编译与逐引脚网表核对）和 `export <project.PrjPcb> <out> --dpi 35`（单次 AD 会话批量导出全部图纸 EMF/PNG + 逐页 `text_review` 与 `batch-export-report.json`），再按「批量出图 → 逐张看图自审 → 反馈迭代至 `0 Error / 0 Warning / 0 压线`」完成工业级定稿。
 5. **工业级审图 (`review`)**：支持直接读取 AD 计划 JSON、离线 `.SchDoc`/`.PrjPcb`、Protel 网表、BOM CSV/XLSX、以及 **KiCad 6/7/8/9 `.kicad_sch` / `.kicad_pro` / `.net`**；输出 JSON / XLSX / DOCX 审图报告（标明“脚本判/人工判”、隔离与高压 net class 说明），可选 `--annotate-dir` 在 `.SchDoc` 副本写入 `RECORD=209` 批注而不修改原文件。
 6. **交付 (`deliver --clean`)**：客户目录只放工程、BOM（如有）和原生正式图纸，自动拦截过程 JSON、脚本、批处理和日志，不打压缩包。
 
@@ -60,7 +61,7 @@ Mac/Linux 跨系统交接（`handoff` → Windows `run.bat` → `receive`）见 
 ## 内置样例
 
 - 基础回归：`assets/rc-filter-plan.json`（生成 `RC_Filter.SchDoc` SHA-256 跨系统固定）。
-- 7kW 11 页直流充电模块：`assets/charger-7kw/good-plan.json`（`Top` + 10 子页、167 器件、12 颗 SiC MOSFET、0 单脚网络、`preflight --require-bom` 0/0、`review` 0 必改 0 建议）、`faulty-plan.json`（14 类 15 条必改全中）、`params-7kw.json`。
+- 7kW 11 页直流充电模块：`assets/charger-7kw/good-plan.json`（`Top` + 10 子页、172 器件、12 颗 SiC MOSFET、0 单脚网络、`preflight --require-bom` 0/0、AD26 编译 `0 Error + 0 Warning`、`579/579` 引脚一致、`11/11 text_review: passed`、`review` 0 必改 0 建议）、`faulty-plan.json`（14 类 15 条必改全中）、`params-7kw.json`。
 - KiCad 8/9 样例：`assets/charger-7kw/charger-7kw-sample.kicad_sch`（零依赖解析并审图通过）。
 - 6 套子电路模板：`assets/templates/`。
 

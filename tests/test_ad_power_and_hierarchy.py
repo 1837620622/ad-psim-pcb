@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 AD = ROOT / 'skills/ad-schematic/scripts'
@@ -84,7 +85,60 @@ class AdPowerAndHierarchyTests(unittest.TestCase):
             bom_result = bom_export.export_bom_xlsx(all_parts, bom_path)
             self.assertTrue(bom_path.is_file())
             self.assertGreater(bom_result['unique_lines'], 20)
-            self.assertEqual(bom_result['total_parts'], 167)
+            self.assertEqual(bom_result['total_parts'], 172)
+
+    def test_batch_export_prjpcb_invokes_single_ad_session(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            proj_dir = root / 'proj'
+            out_dir = root / 'out'
+            proj_dir.mkdir()
+            (proj_dir / 'Top.SchDoc').write_bytes(b'top')
+            (proj_dir / 'Sub1.SchDoc').write_bytes(b'sub1')
+            prj = proj_dir / 'Demo.PrjPcb'
+            prj.write_text(
+                '[Design]\r\nVersion=1.0\r\n[Document1]\r\nDocumentPath=Top.SchDoc\r\n'
+                '[Document2]\r\nDocumentPath=Sub1.SchDoc\r\n',
+                encoding='utf-8-sig',
+            )
+            captured = {}
+
+            def fake_invoke(_exe, _script, proc, job, _timeout):
+                captured['proc'] = proc
+                lines = (job / 'inputs.txt').read_text(encoding='utf-16').splitlines()
+                captured['lines'] = lines
+                for line in lines:
+                    _, dst = line.split('|', 1)
+                    Path(dst).write_bytes(b'emf-stub')
+                return 'Complete'
+
+            fake_finalize = lambda raw, fld, stem, dpi, orig: {  # noqa: E731
+                'emf': str(fld / f'{stem}.emf'),
+                'native_original': str(orig),
+                'graphics_unchanged': True,
+                'text_review': {
+                    'passed': True,
+                    'text_count': 1,
+                    'overlaps': [],
+                    'outside': [],
+                    'text_line_conflicts': [],
+                },
+            }
+            with (
+                mock.patch.object(native_ad, 'invoke', side_effect=fake_invoke) as mocked,
+                mock.patch.object(native_ad, '_finalize_emf_and_png', side_effect=fake_finalize),
+            ):
+                res = native_ad.export(Path('X2.EXE'), prj, out_dir, 60, 35)
+            self.assertEqual(mocked.call_count, 1)
+            self.assertEqual(captured['proc'], 'ExportSchematic')
+            self.assertEqual(len(captured['lines']), 2)
+            self.assertTrue(res['batch'])
+            self.assertTrue(res['passed'])
+            self.assertEqual(res['sheet_count'], 2)
+            self.assertEqual(res['passed_count'], 2)
+            self.assertTrue(res['text_review']['passed'])
+            report = json.loads((out_dir / 'batch-export-report.json').read_text(encoding='utf-8'))
+            self.assertEqual([s['sheet'] for s in report['sheets']], ['Top.SchDoc', 'Sub1.SchDoc'])
 
     def test_rc_filter_sha256_remains_frozen(self):
         plan = json.loads(RC_PLAN.read_text(encoding='utf-8'))

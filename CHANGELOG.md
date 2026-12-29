@@ -1,5 +1,22 @@
 # 更新记录 / Changelog
 
+## 2.2.0
+
+### 零警告工业级图纸、批量原生导出与 CI 修复 / Zero-Warning AD26, Batch Export & CI Fix
+
+- **AD26 7kW 11 页全量清零 Warning 并重构辅助电源**：
+  - `symbols.py` 将 `ISO_DRIVER` 的 `DESAT` 引脚设为 `Passive`、`HALL_SENSOR` 的 `VREF` 设为 `Output`；`05_Sensing`/`06_AuxPSU`/`07_MCU` 修正被动引脚电气类型；
+  - `06_AuxPSU` 重构为真实双绕组反激整流（`D2/C11`→15V、`D3/C20`→5V）+ 双线性稳压器（`LM7812`→12V、`AMS1117-3.3`→3.3V）+ 光耦反馈，全工程扩展至 **172 器件**，彻底消除倒吊地符号、假降压电阻与撞磁芯；
+  - 补全 `01_PFC`/`02_CLLC_Pri`/`03_CLLC_Sec` 母线与开关节点 `Net Label`（`HV_BUS_P`、`PGND_PFC`、`PFC_SW`、`VOUT_INT_P`、`VOUT_P`、`VOUT_N`），精修 `Top.png` 短线避免贴邻框；
+  - **AD26.4.1 真机终验**：`check_layout` 11/11 页 `0 Error + 0 Warning`、`verify --expected` **`0 Error + 0 Warning`**、**`579/579` 引脚 100% 一致（0 漏 / 0 多 / 0 差异）**、`export-project` **11 页 / 172 器件 / 141 网 / 0 ERC**，离线 `design_ingest.py` vs AD26 展平网表 **579/579 一致**；`review` 正常版 `0/0`、埋错版 `15` 条必改，PCB 4 大板厂预设全部 `0/0`。
+- **单次 AD 会话工业级批量出图（`native_ad.py export`）**：
+  - `export` 支持直接传入 `.PrjPcb`，复用 `ExportSchematic.pas` 多行循环在单次 AD 会话中批量导出全部 `.SchDoc` 的 EMF/PNG，汇总写出 `batch-export-report.json`；AD26.4.1 实测 7kW 11 页一次性 **`11/11 text_review: passed`**（0 重叠 / 0 越界 / 0 压线）；
+  - `ad_export` MCP 工具描述同步更新并支持可选 `dpi` 参数（工具总数保持 48 个）；补充单元测试 `test_batch_export_prjpcb_invokes_single_ad_session`。
+- **100% 原生软件导出展示**：移除 `docs/images/` 下 4 张 Python 模拟/估算图（`pcb-7kw-*.png`、`psim-sweep-eff-est.png`），替换为 6 张 AD26.4.1 原生白底导出图（`ad-7kw-top.png`、`ad-7kw-pfc.png`、`ad-7kw-cllc-pri.png`、`ad-7kw-cllc-sec.png`、`ad-7kw-driver.png`、`ad-7kw-auxpsu.png`）与 PSIM 2026 原生图 `psim-7kw-cllc.png`。
+- **GitHub Actions 跨平台修复（`.github/workflows/checks.yml`）**：
+  - `portable` job 显式指定 `shell: bash` 并改用纯 Python `subprocess.run([shutil.which('npm'), 'pack', ...])` 执行打包完整性检查，消除 Windows `$RUNNER_TEMP` 空路径问题；
+  - 排除 `(macos-latest, 3.10)` 并将 `beginner-macos` 串行在 `portable` 之后，避免并发争抢 macOS arm64 runner 超时。
+
 ## 2.1.1
 
 ### 深度修复与真机 100% 验收 / Hardening & Native Verification

@@ -57,7 +57,7 @@ npx -y github:1837620622/ad-psim-pcb pcb review <pcb.json|.kicad_pcb> <out_dir> 
 
 ## 内置 7kW 直流充电模块样例
 
-- 正常 AD PCB 样例：`assets/charger-7kw/pcb-good.json`（280×160mm、4 层 2oz、167 器件与 12 颗 SiC MOSFET 1:1 对齐、顶边散热冷板对齐、全正交叠层母排、IEC 60664-1:2020 统一安规间距与隔离槽、4 大板厂预设均 0 必改 0 建议）。
+- 正常 AD PCB 样例：`assets/charger-7kw/pcb-good.json`（280×160mm、4 层 2oz、172 器件与 12 颗 SiC MOSFET 1:1 对齐、顶边散热冷板对齐、全正交叠层母排、IEC 60664-1:2020 统一安规间距与隔离槽、4 大板厂预设均 0 必改 0 建议）。
 - 埋错 AD PCB 样例：`assets/charger-7kw/pcb-faulty.json`（12 项必改全覆盖）。
 - KiCad 8/9 样例：`assets/charger-7kw/charger-7kw-sample.kicad_pcb`（零依赖解析、审板 0 必改 0 建议）。
 

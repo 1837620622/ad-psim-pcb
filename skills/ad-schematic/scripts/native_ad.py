@@ -598,31 +598,19 @@ def text_review(raw):
     }
 
 
-def export(ad_exe, schematic, folder, timeout, dpi):
-    """原生 RedrawToDC 导出 EMF，修正容器物理尺寸，附 PNG 与文字审查。"""
-    folder, schematic = Path(folder).resolve(), Path(schematic).resolve()
-    folder.mkdir(parents=True, exist_ok=True)
-    job = job_folder()
-    source = job / 'source.SchDoc'
-    shutil.copy2(schematic, source)
-    (job / 'inputs.txt').write_text(f'{source}|{job / "native.emf"}', encoding='utf-16')
-    script = (NATIVE / 'ExportSchematic.pas').read_text('ascii')
-    script = script.replace('__INPUTS__', str(job / 'inputs.txt')).replace('__STATUS__', str(job / 'status.txt'))
-    target = job / 'Export.pas'
-    target.write_text(script, encoding='ascii')
-    invoke(ad_exe, target, 'ExportSchematic', job, timeout)
-    raw = (job / 'native.emf').read_bytes()
+def _finalize_emf_and_png(raw, folder, stem, dpi, native_original):
+    """修正 EMF 容器物理帧、执行文字审查并按 dpi 转 PNG。"""
     data = bytearray(raw)
     bounds, device = struct.unpack_from('<4i', data, 8), struct.unpack_from('<4i', data, 72)
     if min(device) <= 0:
-        raise RuntimeError('EMF 设备信息无效')
+        raise RuntimeError(f'EMF 设备信息无效：{stem}')
     frame = [round(bounds[i] * device[2 + i % 2] * 100 / device[i % 2]) for i in range(4)]
     struct.pack_into('<4i', data, 24, *frame)
-    emf = folder / f'{schematic.stem}.emf'
+    emf = folder / f'{stem}.emf'
     emf.write_bytes(data)
     result = {
         'emf': str(emf),
-        'native_original': str(job / 'native.emf'),
+        'native_original': str(native_original),
         'graphics_unchanged': data[:24] == raw[:24] and data[40:] == raw[40:],
         'text_review': text_review(bytes(data)),
         'electrical_review_note': 'text_review 仅检查文字重叠、越界与压线，不属于电气审查或制板验收。',
@@ -634,11 +622,90 @@ def export(ad_exe, schematic, folder, timeout, dpi):
         with Image.open(emf) as source:
             source.load(dpi=dpi)
             picture = source.convert('RGB')
-        picture.save(folder / f'{schematic.stem}.png')
-        result.update(png=str(folder / f'{schematic.stem}.png'), pixel_size=list(picture.size))
+        png_path = folder / f'{stem}.png'
+        picture.save(png_path)
+        result.update(png=str(png_path), pixel_size=list(picture.size))
     except ImportError:
         result['png_status'] = '需要 Pillow 才能转 PNG；原生 EMF 已保留'
     return result
+
+
+def _collect_project_schematics(project):
+    """从 .PrjPcb 中按顺序收集全部不重复且存在的 .SchDoc 路径。"""
+    text = _decode(project.read_bytes())
+    documents = []
+    seen = set()
+    for match in re.finditer(r'(?m)^DocumentPath=([^\r\n]+)', text):
+        rel = match.group(1).strip()
+        if not rel.lower().endswith('.schdoc'):
+            continue
+        source = (project.parent / rel).resolve()
+        if not source.is_file():
+            raise FileNotFoundError(source)
+        if source not in seen:
+            seen.add(source)
+            documents.append(source)
+    if not documents:
+        raise ValueError('工程没有引用 SchDoc')
+    return documents
+
+
+def export(ad_exe, schematic, folder, timeout, dpi):
+    """原生 RedrawToDC 导出 EMF，修正容器物理尺寸，附 PNG 与文字审查；传入 .PrjPcb 时单次会话批量导出全部图纸。"""
+    folder, schematic = Path(folder).resolve(), Path(schematic).resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    job = job_folder()
+    script = (NATIVE / 'ExportSchematic.pas').read_text('ascii')
+    script = script.replace('__INPUTS__', str(job / 'inputs.txt')).replace('__STATUS__', str(job / 'status.txt'))
+    target = job / 'Export.pas'
+    target.write_text(script, encoding='ascii')
+
+    if schematic.suffix.lower() == '.prjpcb':
+        schematics = _collect_project_schematics(schematic)
+        pairs = []
+        input_lines = []
+        for idx, orig in enumerate(schematics):
+            staged_src = job / f's{idx:02d}.SchDoc'
+            raw_emf = job / f's{idx:02d}.emf'
+            shutil.copy2(orig, staged_src)
+            pairs.append((orig, raw_emf))
+            input_lines.append(f'{staged_src}|{raw_emf}')
+        (job / 'inputs.txt').write_text('\n'.join(input_lines), encoding='utf-16')
+        invoke(ad_exe, target, 'ExportSchematic', job, timeout)
+        sheets = []
+        failed_sheets = []
+        for orig, raw_emf in pairs:
+            one = _finalize_emf_and_png(raw_emf.read_bytes(), folder, orig.stem, dpi, raw_emf)
+            one['sheet'] = orig.name
+            sheets.append(one)
+            if not one['text_review'].get('passed', False):
+                failed_sheets.append(orig.name)
+        all_passed = not failed_sheets
+        passed_count = len(sheets) - len(failed_sheets)
+        batch_result = {
+            'project': str(schematic),
+            'batch': True,
+            'sheet_count': len(sheets),
+            'passed_count': passed_count,
+            'passed': all_passed,
+            'sheets': sheets,
+            'text_review': {
+                'passed': all_passed,
+                'sheet_count': len(sheets),
+                'passed_count': passed_count,
+                'failed_sheets': failed_sheets,
+            },
+            'report': str(folder / 'batch-export-report.json'),
+            'electrical_review_note': 'text_review 仅检查文字重叠、越界与压线，不属于电气审查或制板验收。',
+        }
+        write_json(folder / 'batch-export-report.json', batch_result)
+        return batch_result
+
+    source = job / 'source.SchDoc'
+    shutil.copy2(schematic, source)
+    (job / 'inputs.txt').write_text(f'{source}|{job / "native.emf"}', encoding='utf-16')
+    invoke(ad_exe, target, 'ExportSchematic', job, timeout)
+    return _finalize_emf_and_png((job / 'native.emf').read_bytes(), folder, schematic.stem, dpi, job / 'native.emf')
 
 
 def export_project(ad_exe, project, folder, timeout):
@@ -871,8 +938,8 @@ def main():
     item.add_argument('project', type=Path)
     item.add_argument('folder', type=Path)
     item.add_argument('--expected', type=Path)
-    item = sub.add_parser('export', help='原生导出 EMF/PNG 并审查文字')
-    item.add_argument('schematic', type=Path)
+    item = sub.add_parser('export', help='原生导出单页 .SchDoc 或整工程 .PrjPcb 全部图纸 EMF/PNG 并汇总文字审查')
+    item.add_argument('schematic', type=Path, help='.SchDoc 或 .PrjPcb 路径')
     item.add_argument('folder', type=Path)
     item.add_argument('--dpi', type=int, default=20)
     item = sub.add_parser('run-script', help='执行本地 DelphiScript')

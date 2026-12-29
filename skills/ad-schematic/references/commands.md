@@ -16,8 +16,8 @@
 | `screenshot SCHDOC OUT` | 有 AD：打开软件截取窗口；没有：改用仿原生渲染 | 任何 |
 | `open PRJPCB/SCHDOC` | 用 AD 打开工程或图纸（不等待窗口关闭）；Mac/Linux 生成的文件拷过去即可直接打开 | Windows + AD |
 | `verify PRJPCB DIR [--expected JSON]` | 在副本上原生编译，导出逐引脚网表并比较 | Windows + AD |
-| `export SCHDOC DIR [--dpi N]` | 原生导出 EMF 与 PNG，附文字审查 `text_review` | Windows + AD |
-| `export-project PRJPCB DIR` | 调用 `ExportProject.pas` 导出原生工程 JSON（已在 AD26.4.1 真机跑通 `RC_Filter` 及 11 页 167 器件 7kW 工程，含实时 `__TRACE__` 日志；无 AD 时用离线 `.SchDoc`/`.PrjPcb` 或网表） | Windows + AD |
+| `export SCHDOC/PRJPCB DIR [--dpi N]` | 原生导出单页 `.SchDoc` 或单次 AD 会话批量导出 `.PrjPcb` 全部图纸 EMF 与 PNG，附逐页文字审查 `text_review`（批量模式下写出 `batch-export-report.json`） | Windows + AD |
+| `export-project PRJPCB DIR` | 调用 `ExportProject.pas` 导出原生工程 JSON（已在 AD26.4.1 真机跑通 `RC_Filter` 及 11 页 172 器件 7kW 工程，`0 ERC`；无 AD 时用离线 `.SchDoc`/`.PrjPcb` 或网表） | Windows + AD |
 | `review INPUT DIR [--params JSON] [--config JSON] [--bom FILE] [--annotate-dir DIR]` | 工业级审图：支持计划 JSON、`.SchDoc`、Protel 网表、KiCad `.kicad_sch`/`.kicad_pro`/`.net`；导出 JSON/XLSX/DOCX 报告，可选在副本写入 `RECORD=209` Note 批注 | 任何 |
 | `bom INPUT OUT.xlsx` | 导出带 Footprint/MPN/厂家/耐压/电流功率的 Excel BOM | 任何 |
 | `calc PARAMS_OR_SPEC OUT_DIR` | 输出 7kW PFC 电感、母线电容、CLLC 谐振参数、驱动功率与采样分压计算书 | 任何 |

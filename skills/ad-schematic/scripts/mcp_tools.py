@@ -266,9 +266,13 @@ TOOLS = [
     },
     {
         'name': 'ad_export',
-        'description': 'Windows + AD: native EMF/PNG export with a text overlap/clipping/text-over-line review.',
-        'schema': _schema({'schematic': PATH, 'folder': PATH}, ['schematic', 'folder']),
-        'args': lambda a, m: ['export', a['schematic'], a['folder']],
+        'description': 'Windows + AD: native EMF/PNG export for a single .SchDoc or batch export for an entire '
+        '.PrjPcb project in one AD session, with per-sheet text overlap/clipping/text-over-line review.',
+        'schema': _schema(
+            {'schematic': PATH, 'folder': PATH, 'dpi': {'type': 'integer'}},
+            ['schematic', 'folder'],
+        ),
+        'args': lambda a, m: ['export', a['schematic'], a['folder'], *_optional(a, '--dpi', 'dpi')],
     },
     {
         'name': 'ad_deliver',

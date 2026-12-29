@@ -54,7 +54,7 @@ npx -y github:1837620622/ad-psim-pcb psim review <plan.json> review_out/
 4. **建模与仿真**：
    - 无 PSIM：`package` 生成 Windows 构建包（`build.bat`），或 `handoff` 跨系统交接；
    - 有 Windows + PSIM：`create` 生成 `.psimsch`，`simulate` 求解并自动输出 `waveforms.png` + `waveforms.xlsx`，`export` 输出原生 EMF/PNG + `text_review`。
-5. **波形核验与热损扫工况**：用 `analyze_waveform.py` 计算功率、效率、THDi、DPF、输出纹波及逐开关 ZVS 判定（`--switch Name:gate:vds:id`），并支持 `--xlsx` 多页报表；用 `sweep` 生成 7kW 36 工况矩阵（Vin 176/220/264V × Vout 200/350/500/750V × 负载 20/50/100%）与解析损耗 Excel。
+5. **波形核验与热损扫工况**：用 `analyze_waveform.py` 计算功率、效率、THDi、DPF、输出纹波及逐开关 ZVS 判定（`--switch Name:gate:vds:id`），并支持 `--xlsx` 多页报表；用 `sweep` 生成 7kW 36 工况矩阵（Vin 176/220/264V × Vout 200/350/500/750V × 负载 20/50/100%）与解析损耗 Excel（估算非仿真）；原生出图后逐张目视审查压线与清晰度并按需迭代。
 6. **交付 (`deliver --clean`)**：客户目录只放 `.psimsch`、原生图纸、`.smv`、`.csv`、`.xlsx` 和波形曲线 PNG，拦截所有 JSON、脚本、批处理、日志和预仿真中间文件。
 
 ## 内置样例
