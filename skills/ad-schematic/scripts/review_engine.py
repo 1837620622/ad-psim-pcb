@@ -7,7 +7,8 @@
 底线：本审查与 AD 编译 0 error 都不构成可直接制板或安规认证结论。
 """
 
-from collections import defaultdict, deque
+from collections import defaultdict
+import heapq
 import re
 
 from params_sync import compare_params_with_design, parse_si
@@ -174,7 +175,15 @@ def _is_power_pin(comp, pin):
     pno = str(pin.get('number', ''))
     pname = str(pin.get('name', '')).upper()
     if ct == 'mosfet':
-        return pname in ('D', 'S') or (pname not in ('G', 'KS', 'KELVIN') and pno in ('1', '2'))
+        if pname in ('D', 'DRAIN', 'S', 'SOURCE'):
+            return True
+        if pname in ('G', 'GATE', 'KS', 'KELVIN'):
+            return False
+        # 无引脚名且为 3 脚封装（如 TO-247: 1=G, 2=D, 3=S）时，避免把脚 1 误判为漏极
+        total_pins = len(comp.get('pins') or [])
+        if not pname and total_pins == 3:
+            return pno in ('2', '3')
+        return pno in ('1', '2')
     if ct == 'diode':
         return True
     if kind == 'FUSE' or str(comp.get('ref', '')).upper().startswith('F'):
@@ -184,7 +193,11 @@ def _is_power_pin(comp, pin):
     if kind == 'TRANSFORMER' or str(comp.get('ref', '')).upper().startswith('T'):
         return True
     if kind in ('CONTACTOR', 'RELAY'):
-        return pname in ('NO1', 'NO2', 'COM', 'NC') or pno in ('3', '4')
+        if any(k in pname for k in ('COIL', 'A1', 'A2')):
+            return False
+        if any(k in pname for k in ('NO', 'NC', 'COM', 'LOAD', 'SW', 'OUT')):
+            return True
+        return not pname and pno in ('3', '4')
     return False
 
 
@@ -215,16 +228,32 @@ def _propagation_edges(comp, max_pass_res_ohm=10.0):
         if r_val is not None and r_val <= max_pass_res_ohm:
             return [(pins[0]['net'], pins[1]['net'])]
         return []
-    # 继电器/接触器仅触点 (3 <-> 4) 传播，绝不跨线圈
+    # 继电器/接触器优先按引脚名识别触点对，排除线圈 A1/A2/COIL；仅无有效名时兜底 3<->4
     if kind in ('RELAY', 'CONTACTOR'):
-        by_no = {str(p.get('number', '')): p['net'] for p in pins}
-        if '3' in by_no and '4' in by_no:
-            return [(by_no['3'], by_no['4'])]
+        contacts = []
+        for p in pins:
+            pn = str(p.get('name', '')).upper()
+            if any(k in pn for k in ('COIL', 'A1', 'A2')):
+                continue
+            if any(k in pn for k in ('NO', 'NC', 'COM', 'LOAD', 'SW', 'OUT')):
+                contacts.append(p['net'])
+        if len(contacts) >= 2:
+            return [(contacts[0], contacts[1])]
+        has_any_name = any(str(p.get('name', '')).strip() for p in pins)
+        if not has_any_name:
+            by_no = {str(p.get('number', '')): p['net'] for p in pins}
+            if '3' in by_no and '4' in by_no:
+                return [(by_no['3'], by_no['4'])]
         return []
-    # MOSFET 仅功率脚 D <-> S 传播，绝不传向 G/KS
+    # MOSFET 仅功率脚 D <-> S 传播，绝不传向 G/KS（优先按引脚名识别，3 脚无名不猜脚 1 为 D）
     if ct == 'mosfet':
-        d_net = next((p['net'] for p in pins if str(p.get('name', '')).upper() == 'D' or str(p['number']) == '1'), '')
-        s_net = next((p['net'] for p in pins if str(p.get('name', '')).upper() == 'S' or str(p['number']) == '2'), '')
+        d_net = next((p['net'] for p in pins if str(p.get('name', '')).upper() in ('D', 'DRAIN')), '')
+        s_net = next((p['net'] for p in pins if str(p.get('name', '')).upper() in ('S', 'SOURCE')), '')
+        if not d_net or not s_net:
+            has_any_name = any(str(p.get('name', '')).strip() for p in pins)
+            if not has_any_name and len(pins) >= 4:
+                d_net = d_net or next((p['net'] for p in pins if str(p['number']) == '1'), '')
+                s_net = s_net or next((p['net'] for p in pins if str(p['number']) == '2'), '')
         return [(d_net, s_net)] if (d_net and s_net) else []
     # 二极管 A <-> K 传播
     if ct == 'diode':
@@ -239,42 +268,47 @@ def _propagation_edges(comp, max_pass_res_ohm=10.0):
 
 
 def propagate_voltage_domains(components, nets, cfg, explicit_domains=None, explicit_iso=None):
-    """从源头种子按导电路径传播电压域，返回 {net_name: (dom, voltage_v, iso, net_class)}。"""
+    """从源头种子按电压从高到低优先传播电压域，且禁止 LV_CTRL (<60V) 越过功率器件污染高压未知节点。"""
     max_r = float((cfg.get('propagation') or {}).get('max_pass_res_ohm', 10.0))
     info_map = {}
-    queue = deque()
+    heap = []  # (-voltage_v, seq, net_name)
+    seq = 0
 
-    # 种子 1：显式 net_domains 与正则匹配
     for net_name in nets:
         res = classify_net(net_name, cfg, explicit_domains, explicit_iso)
         if res[0] or res[2]:
             info_map[net_name] = res
-            if res[0]:
-                queue.append(net_name)
+            if res[0] and res[0] != 'PE':
+                heapq.heappush(heap, (-float(res[1] or 0.0), seq, net_name))
+                seq += 1
 
-    # 构建可传播邻接表
-    adj = defaultdict(set)
+    # 记录每条可传播边是否经过功率器件（MOSFET/二极管/继电器/电感/保险丝）
+    adj = defaultdict(list)
     for comp in components:
+        ct = _comp_type(comp)
+        kind = str(comp.get('kind', '')).upper()
+        is_power_edge = ct in ('mosfet', 'diode', 'ind') or kind in ('FUSE', 'RELAY', 'CONTACTOR', 'HALL_SENSOR')
         for na, nb in _propagation_edges(comp, max_pass_res_ohm=max_r):
             if na and nb and na != nb:
-                adj[na].add(nb)
-                adj[nb].add(na)
+                adj[na].append((nb, is_power_edge))
+                adj[nb].append((na, is_power_edge))
 
-    # BFS 传播（只向未归类网络传播，不覆盖已有显式域或隔离域；LV_CTRL 不往未知功率网瞎传）
-    while queue:
-        cur = queue.popleft()
-        cur_info = info_map[cur]
-        dom, v_dom, iso, ncls = cur_info
-        if not dom:
+    while heap:
+        neg_v, _s, cur = heapq.heappop(heap)
+        cur_v = -neg_v
+        dom, v_dom, iso, ncls = info_map[cur]
+        if not dom or dom == 'PE' or float(v_dom or 0.0) < cur_v - 1e-6:
             continue
-        for nxt in adj.get(cur, ()):
+        for nxt, is_power_edge in adj.get(cur, ()):
+            # 禁止 LV_CTRL (<60V) 越过功率器件污染未知高压节点
+            if (dom == 'LV_CTRL' or float(v_dom or 0.0) < 60.0) and is_power_edge:
+                continue
             prev = info_map.get(nxt)
             if prev and prev[0]:
                 continue
-            if dom == 'PE':
-                continue
             info_map[nxt] = (dom, v_dom, (prev[2] if prev and prev[2] else iso), ncls)
-            queue.append(nxt)
+            heapq.heappush(heap, (-float(v_dom or 0.0), seq, nxt))
+            seq += 1
 
     return info_map
 
@@ -1029,6 +1063,43 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
             )
 
         rgs_correct = has_res_between(g_net, ret_net) if (g_net and ret_net) else []
+        # 阻值合理性：Rg > 200Ω 建议复核；Rgs < 1kΩ 必改（去重）
+        for rg_ref in dict.fromkeys(rg_found):
+            rc = comp_by_ref.get(rg_ref)
+            if rc:
+                rv = parse_si(rc.get('value') or rc.get('params', {}).get('Value', ''))
+                if rv is not None and rv > 200.0:
+                    add(
+                        '建议',
+                        '4.SiC驱动',
+                        qsheet,
+                        [qref, rg_ref],
+                        [g_net],
+                        f'{qref} 栅极电阻 {rg_ref} 阻值偏高（{rv:g}Ω > 200Ω）',
+                        'SiC MOSFET 栅极驱动电阻通常为几欧至几十欧，过高将显著增大开关损耗',
+                        f'核对 {rg_ref} 阻值与器件规格书推荐值',
+                        '脚本判',
+                        'DRV_RG_VALUE_ABNORMAL',
+                        qloc,
+                    )
+        for rgs_ref in rgs_correct:
+            rc = comp_by_ref.get(rgs_ref)
+            if rc:
+                rv = parse_si(rc.get('value') or rc.get('params', {}).get('Value', ''))
+                if rv is not None and rv < 1000.0:
+                    add(
+                        '必改',
+                        '4.SiC驱动',
+                        qsheet,
+                        [qref, rgs_ref],
+                        [g_net, ret_net],
+                        f'{qref} 栅源下拉电阻 {rgs_ref} 阻值过低（{rv:g}Ω < 1kΩ）',
+                        '过低的下拉电阻会导致驱动静态功耗激增、拉低开通栅压甚至烧毁驱动输出',
+                        f'将 {rgs_ref} 调整为典型 10kΩ~47kΩ',
+                        '脚本判',
+                        'DRV_RGS_VALUE_TOO_LOW',
+                        qloc,
+                    )
         rgs_to_power_s = has_res_between(g_net, s_net) if (ks_pin and g_net and s_net and s_net != ks_net) else []
         if rgs_to_power_s and not rgs_correct:
             add(
@@ -1181,6 +1252,7 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                 desat_net = desat_pin['net']
                 has_blk_cap = has_cap_between(desat_net, gnd2_net or ks_net)
                 has_hv_diode_to_d = False
+                desat_diodes = []
                 # 允许 DESAT -> D -> (可选限流电阻) -> Q.D
                 frontier = [(desat_net, 0)]
                 seen_d = {desat_net}
@@ -1199,6 +1271,7 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                                 if dn and dn != cn:
                                     if dn == d_net:
                                         has_hv_diode_to_d = True
+                                        desat_diodes.append((dc, cn, dn))
                                     elif dn not in seen_d:
                                         seen_d.add(dn)
                                         frontier.append((dn, hops + 1))
@@ -1208,25 +1281,80 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                                 if rn and rn != cn and rn not in seen_d:
                                     seen_d.add(rn)
                                     frontier.append((rn, hops + 1))
-                if (not has_hv_diode_to_d or not has_blk_cap) and not has_hw_ocp_path:
-                    miss_parts = []
-                    if not has_hv_diode_to_d:
-                        miss_parts.append(f'至漏极({d_net or "?"})的高压快恢复二极管')
-                    if not has_blk_cap:
-                        miss_parts.append(f'至参考地({gnd2_net or ks_net or "?"})的消隐电容')
-                    add(
-                        '必改',
-                        '4.SiC驱动',
-                        qsheet,
-                        [qref, dref],
-                        [desat_net, d_net],
-                        f'{qref} 驱动器 {dref} 的 DESAT({desat_net}) 回路不完整，缺少：{"、".join(miss_parts)}',
-                        '不完整的 DESAT 回路无法检测短路且未检测到替代硬件过流比较器封锁 PWM 路径',
-                        '补齐高压快恢复二极管至对应漏极与消隐电容，或提供直封 PWM 的硬件过流比较器',
-                        '脚本判',
-                        'DRV_DESAT_INCOMPLETE',
-                        drv_comp.get('location'),
-                    )
+                # 核查 DESAT 高压二极管耐压与 A/K 极性
+                d_dom_v = net_info(d_net)[1] if d_net else 0.0
+                for dc, des_side_net, drain_side_net in desat_diodes:
+                    d_vr = _parse_rating(dc.get('voltage_rating') or dc.get('params', {}).get('VoltageRating', ''), 'V')
+                    req_d_vr = max(600.0, d_dom_v)
+                    if d_vr is not None and d_vr < req_d_vr:
+                        add(
+                            '必改',
+                            '4.SiC驱动',
+                            qsheet,
+                            [qref, dref, dc['ref']],
+                            [des_side_net, drain_side_net],
+                            f'{qref} 的 DESAT 二极管 {dc["ref"]} 耐压 {d_vr:.0f}V 不足（需 >= {req_d_vr:.0f}V）',
+                            'DESAT 阻塞二极管必须承受对应 MOSFET 关断时的全部漏源母线高压',
+                            f'更换耐压 >= {max(1200.0, req_d_vr):.0f}V 的高压快恢复二极管',
+                            '脚本判',
+                            'DRV_DESAT_DIODE_VOLTAGE_LOW',
+                            dc.get('location'),
+                        )
+                    dp_by_name = {
+                        str(p.get('name', '')).upper(): p.get('net', '')
+                        for p in dc.get('pins', [])
+                        if str(p.get('name', '')).upper() in ('A', 'K', 'ANODE', 'CATHODE')
+                    }
+                    a_net = dp_by_name.get('A') or dp_by_name.get('ANODE') or ''
+                    k_net = dp_by_name.get('K') or dp_by_name.get('CATHODE') or ''
+                    if a_net and k_net and (a_net == drain_side_net or k_net == des_side_net):
+                        add(
+                            '必改',
+                            '4.SiC驱动',
+                            qsheet,
+                            [qref, dref, dc['ref']],
+                            [des_side_net, drain_side_net],
+                            f'{qref} 的 DESAT 二极管 {dc["ref"]} 极性反接（A 接 {a_net}、K 接 {k_net}）',
+                            'DESAT 二极管须阳极(A)朝驱动 DESAT 端、阴极(K)朝 MOSFET 漏极(D)，反接会引入高压击穿驱动',
+                            f'将 {dc["ref"]} 翻转，使 A 接 {des_side_net} 侧、K 接 {drain_side_net} 侧',
+                            '脚本判',
+                            'DRV_DESAT_DIODE_REVERSED',
+                            dc.get('location'),
+                        )
+                if not has_hv_diode_to_d or not has_blk_cap:
+                    if has_hw_ocp_path:
+                        add(
+                            '提示',
+                            '4.SiC驱动',
+                            qsheet,
+                            [qref, dref],
+                            [desat_net, d_net],
+                            f'{qref} 驱动器 {dref} 的 DESAT 回路未完备，已检测到硬件过流比较器封锁 PWM 路径作为替代',
+                            '硬件 OCP 替代 DESAT 须人工核对比较器是否确实覆盖该桥臂与响应延时（<2us）',
+                            '确认硬件过流检测通道覆盖本管并在设计说明中归档',
+                            '人工判',
+                            'DRV_DESAT_REPLACED_BY_HW_OCP',
+                            drv_comp.get('location'),
+                        )
+                    else:
+                        miss_parts = []
+                        if not has_hv_diode_to_d:
+                            miss_parts.append(f'至漏极({d_net or "?"})的高压快恢复二极管')
+                        if not has_blk_cap:
+                            miss_parts.append(f'至参考地({gnd2_net or ks_net or "?"})的消隐电容')
+                        add(
+                            '必改',
+                            '4.SiC驱动',
+                            qsheet,
+                            [qref, dref],
+                            [desat_net, d_net],
+                            f'{qref} 驱动器 {dref} 的 DESAT({desat_net}) 回路不完整，缺少：{"、".join(miss_parts)}',
+                            '不完整的 DESAT 回路无法检测短路且未检测到替代硬件过流比较器封锁 PWM 路径',
+                            '补齐高压快恢复二极管至对应漏极与消隐电容，或提供直封 PWM 的硬件过流比较器',
+                            '脚本判',
+                            'DRV_DESAT_INCOMPLETE',
+                            drv_comp.get('location'),
+                        )
             if vcc2_pin and vcc2_pin.get('net'):
                 sup = vcc2_pin['net']
                 if sup in drv_supplies_used:

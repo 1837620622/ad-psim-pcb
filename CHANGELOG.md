@@ -1,5 +1,29 @@
 # 更新记录 / Changelog
 
+## 2.1.1
+
+### 深度修复与真机 100% 验收 / Hardening & Native Verification
+
+- **AD26 跨页展平网表修复（`VerifyProject.pas` / `ExportProject.pas` / `design_ingest.py`）**：
+  - `VerifyProject.pas` 与 `ExportProject.pas` 在 `DM_CompileEx` 后优先读取 `Project.DM_DocumentFlattened` 导出跨页合并后的项目级总网表（`ExportProject.pas` 器件仍按页输出、`NETPIN|FLAT|` 按 `ref` 回填并记录 `META|FLATTENED|True`；无展平对象时回退逐页循环）；
+  - **AD26.4.1 真机 100% 闭环验证**：7kW 11 页 167 器件工程离线 `design_ingest.py` vs AD26 `verify/nets.txt`（展平）与 `export-project` `native-dump.txt` 均为 **`567 / 567` 引脚 100% 一致（0 漏脚、0 多脚、0 差异，`match: True`）**，彻底消除 v2.1.0 中 30 个纯 `Port` 端差异；
+  - 经 AD26.4.1 真机实证 `HierarchyMode` 枚举（`0=Automatic, 1=Flat, 2=Hierarchical, 3=Global`），`design_ingest.py` 与 `native_ad.py create()` 均已对齐一致；
+  - 补齐离线 Bus（`RECORD=26`）与 BusEntry（`RECORD=37`）成员语法展开（`_expand_bus_name`）及 `Hierarchical` 模式下父子页总线 `SheetEntry`/`Port` 按成员名跨页连通（绝不短接总线内不同成员）。
+- **审图引擎加固（`review_engine.py`）**：
+  - `propagate_voltage_domains()` 改为高压优先（`heapq` 最大堆）传播，并禁止 `LV_CTRL`（<60V）越过功率器件污染高压未知节点；
+  - 继电器触点与 3 脚 MOSFET 改为优先按引脚名识别（无引脚名且 3 脚 TO-247 不把脚 1 误判为漏极）；
+  - 新增 `DESAT` 高压快恢复二极管耐压（`DRV_DESAT_DIODE_VOLTAGE_LOW`）与 `A`/`K` 极性检查（`DRV_DESAT_DIODE_REVERSED`）、`Rg > 200Ω` 去重建议（`DRV_RG_VALUE_ABNORMAL`）、`Rgs < 1kΩ` 必改（`DRV_RGS_VALUE_TOO_LOW`）以及硬件过流比较器替代提示（`DRV_DESAT_REPLACED_BY_HW_OCP`）；
+  - `good-plan.json` 与 `faulty-plan.json` 补齐 `"AUX_SEC1_P": "LV_CTRL"` 声明（正常版 `0/0`，埋错版精准 `15` 条必改）。
+- **PCB 审板与安规计算加固（`pcb_review.py` / `pcb_calc.py`）**：
+  - 隔离槽判定升级为二维线段求交几何验证（`_slot_separates`）：仅当机械槽真正隔开该对跨带走线时才按电气间隙校验，否则严格按爬电距离校验；
+  - 修正 `_zone_of_net()` 中 `ADC_VBUS`/`SNS_*` 等采样信号被误判为 `PRI_HV` 的缺陷（优先匹配低压控制/采样前缀）；
+  - 高压分压电阻下方禁走低压线改为通用识别（`role`/`HV_DIV`/`DIVIDER`/原理图高压且 `>=50kΩ` 电阻，兼容 `R4–R6`）；
+  - `pcb_calc.py` 在 `PD=3`、`CTI=IIIB`、`>630V` 时输出 `cti_warning` 脚注提示。
+- **PSIM 热损模型精细化与 7kW 实机求解（`thermal_loss.py`）**：
+  - 新增可配 `rds_sr_ohm` 与 `l_m_h`，叠加 CLLC 励磁环流有效值并输出 `cllc_sec_sr_mosfet_each` 单管损耗与结温估计；更新 `docs/images/psim-sweep-eff-est.png`（220V/500V 下 20%=93.56%、50%=95.15%、100%=94.73%）；
+  - 实跑 PSIM 2026 真机 `create` + `simulate`（25000 点，75003 格 `xlsx_check` 逐格一致，3.5–5ms 稳态 `V_OUT = 547.02~550.24V`、均值 `548.55V`、纹波 `3.22V / 0.59%`）。
+- **测试**：`tests/test_audit_fixes.py` 新增 9 项回归测试（合计 31 项深度审计测试、全仓 209 项单元测试）。
+
 ## 2.1.0
 
 ### 新增与深修 / Added & Fixed

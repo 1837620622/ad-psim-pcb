@@ -110,6 +110,8 @@ DEFAULT_SYSTEM_LOSS_PARAMS = {
     't_dead_s': 200e-9,  # 同步整流死区时间
     'vf_body_v': 2.2,  # SiC MOSFET 死区体二极管压降
     'pf_est': 0.99,  # 满载目标功率因数
+    'rds_sr_ohm': DEFAULT_SIC_DEVICE['rds_on_125c_ohm'],  # 副边 SiC 同步整流单管高温导通电阻
+    'l_m_h': 85e-6,  # CLLC 主变励磁电感（用于轻载励磁环流有效值计算）
 }
 
 
@@ -132,9 +134,12 @@ def summarize_charger_7kw_losses(
     # 固定损耗（轻载不随输出归零，避免 20% 负载效率倒挂）
     p_fixed = sp['p_aux_psu_w'] + sp['p_fan_w'] + sp['p_drivers_12ch_w'] + sp['p_ctrl_sensing_w'] + sp['p_core_fixed_w']
 
-    # 输入侧电流（含固定损耗估算迭代）
+    # 输入侧电流（含固定损耗估算迭代）与 CLLC 励磁环流有效值
     i_in_rms = (p_out_w + p_fixed) / (0.965 * sp['pf_est'] * v_ac_rms)
-    i_cllc_pri_rms = (p_out_w / 0.98) / (v_bus * 0.9) * math.sqrt(1.15)
+    i_load_pri_rms = (p_out_w / 0.98) / (v_bus * 0.9) * math.sqrt(1.15)
+    l_m_h = max(float(sp.get('l_m_h', 85e-6)), 1e-6)
+    i_m_rms = v_bus / (4.0 * math.sqrt(3.0) * max(float(fsw_cllc), 1.0) * l_m_h)
+    i_cllc_pri_rms = math.hypot(i_load_pri_rms, i_m_rms)
     i_out = p_out_w / v_out
     i_sec_rms = i_out * math.pi / (2.0 * math.sqrt(2.0))
 
@@ -148,12 +153,26 @@ def summarize_charger_7kw_losses(
         fsw_hz=fsw_cllc,
         zvs_turn_on=True,
     )
-    # 副边 4 颗 SiC MOSFET 同步整流 Rds_on + 死区体二极管导通模型（取代旧版二极管 1.1V 压降）
-    sr_rds = DEFAULT_SIC_DEVICE['rds_on_125c_ohm']
+    # 副边 4 颗 SiC MOSFET 同步整流 Rds_on + 死区体二极管导通模型（支持配置 rds_sr_ohm）
+    sr_rds = float(sp.get('rds_sr_ohm', DEFAULT_SIC_DEVICE['rds_on_125c_ohm']))
     duty_dead = min(0.15, 2.0 * sp['t_dead_s'] * fsw_cllc)
-    p_sr_cond = 2.0 * ((i_sec_rms / math.sqrt(2.0)) ** 2) * sr_rds * 2.0  # 每半周期 2 管串联导通
+    p_sr_cond = 4.0 * ((i_sec_rms / math.sqrt(2.0)) ** 2) * sr_rds  # 4 颗 SR 管（每半周期 2 管串联）
     p_sr_dead = 2.0 * i_out * sp['vf_body_v'] * duty_dead
     p_sec_sr = p_sr_cond + p_sr_dead
+    sr_each_w = p_sec_sr / 4.0
+    sr_rth_ja = DEFAULT_SIC_DEVICE['rth_jc_c_w'] + DEFAULT_SIC_DEVICE['rth_cs_c_w'] + 0.6
+    sr_tj_est = 45.0 + sr_each_w * sr_rth_ja
+    cllc_sec_sr_q = {
+        'device': DEFAULT_SIC_DEVICE['part'],
+        'rds_sr_ohm': sr_rds,
+        'p_cond_w_each': round(p_sr_cond / 4.0, 3),
+        'p_dead_w_each': round(p_sr_dead / 4.0, 3),
+        'p_total_w_each': round(sr_each_w, 3),
+        'p_total_w_all': round(p_sec_sr, 3),
+        'tj_est_c': round(sr_tj_est, 1),
+        'tj_margin_c': round(DEFAULT_SIC_DEVICE['tj_max_c'] - sr_tj_est, 1),
+        'over_temp': sr_tj_est > DEFAULT_SIC_DEVICE['tj_max_c'],
+    }
 
     p_pfc_hf = pfc_q['p_total_w_each'] * 2
     p_pfc_lf = 2.0 * ((i_in_rms / math.sqrt(2.0)) ** 2) * sp['rds_pfc_lf_ohm']
@@ -169,6 +188,7 @@ def summarize_charger_7kw_losses(
         'operating_point': {'p_out_w': p_out_w, 'v_ac_rms': v_ac_rms, 'v_bus': v_bus, 'v_out': v_out},
         'pfc_hf_mosfet_each': pfc_q,
         'cllc_pri_mosfet_each': cllc_pri_q,
+        'cllc_sec_sr_mosfet_each': cllc_sec_sr_q,
         'totals_w': {
             'fixed_aux_fan_drv_core': round(p_fixed, 2),
             'emi_and_relay': round(p_emi_relay, 2),

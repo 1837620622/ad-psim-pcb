@@ -168,7 +168,13 @@ def clearance_creepage_ref(
     if reinforced:
         base_crp *= 2.0
     ref_crp = round(max(base_crp, ref_clr), 2)
-    return {
+    cti_warning = ''
+    if pd == 3 and cti == 'IIIB' and voltage_v > 630:
+        cti_warning = (
+            'IEC 60664-1 Table F.4 脚注提示：污染等级 3 下材料组 IIIb 不建议用于 >630V 工作电压，'
+            '请改用 CTI 更高的 IIIa/II/I 板材并由安规工程师核定。'
+        )
+    result = {
         'working_voltage_v': voltage_v,
         'insulation_type': '加强绝缘' if reinforced else '基本绝缘',
         'pollution_degree': pd,
@@ -185,6 +191,9 @@ def clearance_creepage_ref(
             '依据适用产品标准（IEC 61851 / GB/T 18487 / IEC 60664-1）核定！'
         ),
     }
+    if cti_warning:
+        result['cti_warning'] = cti_warning
+    return result
 
 
 def default_isolation_spacings(pollution_degree=2, altitude_m=2000, cti_group='IIIA', ovc='II'):

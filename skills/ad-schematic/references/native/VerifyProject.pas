@@ -10,7 +10,7 @@ Var
     I, J, K, L : Integer;
     Ok : Boolean;
     ServerDoc : IServerDocument;
-    NativeDoc : IDocument;
+    NativeDoc, FlatDoc : IDocument;
     Net : INet;
     NetPin : INetItem;
     Cancelled : LongBool;
@@ -46,13 +46,35 @@ Begin
                 Lines.Add('Document=' + NativeDoc.DM_FullPath);
                 Lines.Add('ComponentCount=' + IntToStr(NativeDoc.DM_ComponentCount));
                 Lines.Add('NetCount=' + IntToStr(NativeDoc.DM_NetCount));
-                For K := 0 To NativeDoc.DM_NetCount - 1 Do
+            End;
+            FlatDoc := Project.DM_DocumentFlattened;
+            If (FlatDoc <> Nil) And (FlatDoc.DM_NetCount > 0) Then
+            Begin
+                Lines.Add('FlattenedNetCount=' + IntToStr(FlatDoc.DM_NetCount));
+                For K := 0 To FlatDoc.DM_NetCount - 1 Do
                 Begin
-                    Net := NativeDoc.DM_Nets(K);
+                    Net := FlatDoc.DM_Nets(K);
                     For L := 0 To Net.DM_PinCount - 1 Do
                     Begin
                         NetPin := Net.DM_Pins(L);
                         NetLines.Add(Net.DM_NetName + '|' + NetPin.DM_PhysicalPartDesignator + '|' + NetPin.DM_PinNumber);
+                    End;
+                End;
+            End
+            Else
+            Begin
+                Lines.Add('FlattenedNetCount=0');
+                For J := 0 To Project.DM_LogicalDocumentCount - 1 Do
+                Begin
+                    NativeDoc := Project.DM_LogicalDocuments(J);
+                    For K := 0 To NativeDoc.DM_NetCount - 1 Do
+                    Begin
+                        Net := NativeDoc.DM_Nets(K);
+                        For L := 0 To Net.DM_PinCount - 1 Do
+                        Begin
+                            NetPin := Net.DM_Pins(L);
+                            NetLines.Add(Net.DM_NetName + '|' + NetPin.DM_PhysicalPartDesignator + '|' + NetPin.DM_PinNumber);
+                        End;
                     End;
                 End;
             End;

@@ -917,6 +917,302 @@ class AuditFixesTests(unittest.TestCase):
             data = json.loads(done.stdout.decode('utf-8'))
             self.assertEqual(data['case_count'], 4)
 
+    # ============================================================== v2.1.1 深度加固
+    def test_v211_flat_dump_netpin_matching(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dump = Path(folder) / 'dump.txt'
+            dump.write_text(
+                '\n'.join(
+                    [
+                        'META|FLATTENED|True',
+                        'DOC|0|C:/p/S1.SchDoc|S1.SchDoc',
+                        'DOC|1|C:/p/S2.SchDoc|S2.SchDoc',
+                        'COMP|S1.SchDoc|R1|RES|0805|Lib|Resistor',
+                        'COMP|S2.SchDoc|R2|RES|0805|Lib|Resistor',
+                        'NETPIN|FLAT|SIG_CROSS|R1|1|1|4',
+                        'NETPIN|FLAT|SIG_CROSS|R2|1|1|4',
+                    ]
+                ),
+                encoding='utf-16',
+            )
+            ir = design_ingest.ingest_native_dump(dump)
+            by_ref = {c['ref']: c for c in ir['components']}
+            self.assertEqual(by_ref['R1']['sheet'], 'S1')
+            self.assertEqual(by_ref['R2']['sheet'], 'S2')
+            self.assertEqual([p['net'] for p in by_ref['R1']['pins']], ['SIG_CROSS'])
+            self.assertEqual([p['net'] for p in by_ref['R2']['pins']], ['SIG_CROSS'])
+
+    def test_v211_hierarchy_mode_parsing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder)
+            for sname, ref in (('SheetA', 'R1'), ('SheetB', 'R2')):
+                s = schdoc.Sheet((400, 300))
+                r = s.add(1, LIBREFERENCE='RES', **{'LOCATION.X': 160, 'LOCATION.Y': 150, 'CURRENTPARTID': 1})
+                s.add(34, OWNERINDEX=r - 1, TEXT=ref, **{'LOCATION.X': 150, 'LOCATION.Y': 165})
+                _add_pin(s, r, '1', '1', 150, 150, direction=2)
+                _add_pin(s, r, '2', '2', 170, 150, direction=0)
+                s.wire((100, 150), (140, 150))
+                s.label(100, 150, 'SIG_SHARED')
+                s.save(p / f'{sname}.SchDoc')
+            # AD26 实证：HierarchyMode=2 为 Hierarchical（不跨页合并孤立 Label）
+            prj_h = p / 'H.PrjPcb'
+            prj_h.write_text(
+                '[Design]\nVersion=1.0\nHierarchyMode=2\n\n'
+                '[Document1]\nDocumentPath=SheetA.SchDoc\n\n'
+                '[Document2]\nDocumentPath=SheetB.SchDoc\n',
+                encoding='utf-8',
+            )
+            ir_h = design_ingest.ingest_schdoc_or_prj(prj_h)
+            nets_h = {c['ref']: {pn['number']: pn['net'] for pn in c['pins']} for c in ir_h['components']}
+            self.assertNotEqual(nets_h['R1']['1'], nets_h['R2']['1'])
+            # AD26 实证：HierarchyMode=3 为 Global（跨页合并同名 Label）
+            prj_g = p / 'G.PrjPcb'
+            prj_g.write_text(
+                '[Design]\nVersion=1.0\nHierarchyMode=3\n\n'
+                '[Document1]\nDocumentPath=SheetA.SchDoc\n\n'
+                '[Document2]\nDocumentPath=SheetB.SchDoc\n',
+                encoding='utf-8',
+            )
+            ir_g = design_ingest.ingest_schdoc_or_prj(prj_g)
+            nets_g = {c['ref']: {pn['number']: pn['net'] for pn in c['pins']} for c in ir_g['components']}
+            self.assertEqual(nets_g['R1']['1'], nets_g['R2']['1'])
+
+    def test_v211_bus_expansion_and_hierarchical_bus(self):
+        self.assertEqual(design_ingest._expand_bus_name('PWM[1..4]'), ['PWM1', 'PWM2', 'PWM3', 'PWM4'])
+        self.assertEqual(design_ingest._expand_bus_name('D[3..0]'), ['D3', 'D2', 'D1', 'D0'])
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder)
+            top = schdoc.Sheet((600, 400))
+            sym = top.add(15, **{'LOCATION.X': 300, 'LOCATION.Y': 260, 'XSIZE': 120, 'YSIZE': 80})
+            top.add(32, OWNERINDEX=sym - 1, TEXT='Sub', **{'LOCATION.X': 300, 'LOCATION.Y': 262})
+            top.add(33, OWNERINDEX=sym - 1, TEXT='Sub.SchDoc', **{'LOCATION.X': 300, 'LOCATION.Y': 168})
+            top.add(16, OWNERINDEX=sym - 1, SIDE=0, DISTANCEFROMTOP=3, NAME='PWM[1..2]', IOTYPE=2)
+            # 总线从 (100,230) 到 (300,230)，经 BusEntry 接支线 PWM1、PWM2 到 U1
+            top.add(26, LOCATIONCOUNT=2, X1=100, Y1=230, X2=300, Y2=230)
+            top.add(37, **{'LOCATION.X': 140, 'LOCATION.Y': 230, 'CORNER.X': 150, 'CORNER.Y': 210})
+            top.add(37, **{'LOCATION.X': 200, 'LOCATION.Y': 230, 'CORNER.X': 210, 'CORNER.Y': 210})
+            u1 = top.add(1, LIBREFERENCE='MCU', **{'LOCATION.X': 150, 'LOCATION.Y': 150, 'CURRENTPARTID': 1})
+            top.add(34, OWNERINDEX=u1 - 1, TEXT='U1', **{'LOCATION.X': 140, 'LOCATION.Y': 170})
+            _add_pin(top, u1, '1', 'P1', 150, 170, direction=1)
+            _add_pin(top, u1, '2', 'P2', 210, 170, direction=1)
+            top.wire((150, 180), (150, 210))
+            top.label(150, 200, 'PWM1')
+            top.wire((210, 180), (210, 210))
+            top.label(210, 200, 'PWM2')
+            top.label(180, 230, 'PWM[1..2]')
+            top.save(p / 'Top.SchDoc')
+
+            sub = schdoc.Sheet((500, 400))
+            sub.add(18, NAME='PWM[1..2]', WIDTH=80, HEIGHT=10, IOTYPE=2, **{'LOCATION.X': 40, 'LOCATION.Y': 200})
+            sub.add(26, LOCATIONCOUNT=2, X1=120, Y1=200, X2=300, Y2=200)
+            sub.add(37, **{'LOCATION.X': 160, 'LOCATION.Y': 200, 'CORNER.X': 170, 'CORNER.Y': 180})
+            sub.add(37, **{'LOCATION.X': 220, 'LOCATION.Y': 200, 'CORNER.X': 230, 'CORNER.Y': 180})
+            r1 = sub.add(1, LIBREFERENCE='R', **{'LOCATION.X': 170, 'LOCATION.Y': 140, 'CURRENTPARTID': 1})
+            sub.add(34, OWNERINDEX=r1 - 1, TEXT='R1', **{'LOCATION.X': 180, 'LOCATION.Y': 140})
+            _add_pin(sub, r1, '1', '1', 170, 160, direction=1)
+            r2 = sub.add(1, LIBREFERENCE='R', **{'LOCATION.X': 230, 'LOCATION.Y': 140, 'CURRENTPARTID': 1})
+            sub.add(34, OWNERINDEX=r2 - 1, TEXT='R2', **{'LOCATION.X': 240, 'LOCATION.Y': 140})
+            _add_pin(sub, r2, '1', '1', 230, 160, direction=1)
+            sub.wire((170, 170), (170, 180))
+            sub.wire((230, 170), (230, 180))
+            sub.label(170, 180, 'PWM1')
+            sub.label(230, 180, 'PWM2')
+            sub.save(p / 'Sub.SchDoc')
+
+            prj = p / 'Bus.PrjPcb'
+            prj.write_text(
+                '[Design]\nVersion=1.0\nHierarchyMode=2\n\n'
+                '[Document1]\nDocumentPath=Top.SchDoc\n\n'
+                '[Document2]\nDocumentPath=Sub.SchDoc\n',
+                encoding='utf-8',
+            )
+            ir = design_ingest.ingest_schdoc_or_prj(prj)
+            pm = {f'{c["ref"]}.{pn["number"]}': pn['net'] for c in ir['components'] for pn in c['pins']}
+            self.assertEqual(pm['U1.1'], pm['R1.1'], pm)
+            self.assertEqual(pm['U1.2'], pm['R2.1'], pm)
+            self.assertNotEqual(pm['U1.1'], pm['U1.2'], pm)
+
+    def test_v211_hv_priority_propagation_blocks_lv_pollution(self):
+        cfg = review_config.load_config()
+        parts = [
+            _make_simple_part(
+                'R_LV', [('1', '1', 'passive', 'VCC_5V'), ('2', '2', 'passive', 'NODE_MID')], kind='R', value='0'
+            ),
+            _make_simple_part(
+                'F_HV', [('1', '1', 'passive', 'HV_BUS_P'), ('2', '2', 'passive', 'NODE_MID')], kind='FUSE', vr='1000V'
+            ),
+        ]
+        nets = {'VCC_5V': [], 'HV_BUS_P': [], 'NODE_MID': []}
+        dmap = review_engine.propagate_voltage_domains(parts, nets, cfg)
+        self.assertGreaterEqual(dmap['NODE_MID'][1], 400.0, dmap['NODE_MID'])
+        # LV_CTRL 单独不越过功率管污染未知高压节点
+        parts_lv = [
+            _make_simple_part(
+                'Q_X',
+                [('1', 'D', 'passive', 'MYSTERY_NODE'), ('2', 'S', 'passive', 'VCC_12V')],
+                kind='SIC_MOSFET',
+                vr='1200V',
+                cr='30A',
+            ),
+        ]
+        dmap_lv = review_engine.propagate_voltage_domains(parts_lv, {'MYSTERY_NODE': [], 'VCC_12V': []}, cfg)
+        self.assertNotIn('MYSTERY_NODE', dmap_lv)
+
+    def test_v211_relay_and_mosfet_pin_name_robustness(self):
+        # 继电器触点在 1/2 且命名为 COM/NO，线圈在 A1/A2
+        k_part = _make_simple_part(
+            'K_ALT',
+            [
+                ('1', 'COM', 'passive', 'NET_A'),
+                ('2', 'NO', 'passive', 'NET_B'),
+                ('3', 'A1', 'passive', 'COIL_P'),
+                ('4', 'A2', 'passive', 'COIL_N'),
+            ],
+            kind='RELAY',
+        )
+        edges = review_engine._propagation_edges(k_part)
+        self.assertEqual(edges, [('NET_A', 'NET_B')])
+        # 3 脚 TO-247 MOSFET：1=G, 2=D, 3=S（无引脚名时不应把 1 误判为漏极）
+        q_named = _make_simple_part(
+            'Q_STD',
+            [('1', 'G', 'passive', 'DRV_G'), ('2', 'D', 'passive', 'HV_D'), ('3', 'S', 'passive', 'HV_S')],
+            kind='SIC_MOSFET',
+        )
+        self.assertEqual(review_engine._propagation_edges(q_named), [('HV_D', 'HV_S')])
+        self.assertFalse(review_engine._is_power_pin(q_named, q_named['pins'][0]))
+        q_anon3 = _make_simple_part(
+            'Q_ANON3',
+            [('1', '', 'passive', 'N1'), ('2', '', 'passive', 'N2'), ('3', '', 'passive', 'N3')],
+            kind='SIC_MOSFET',
+        )
+        self.assertFalse(review_engine._is_power_pin(q_anon3, q_anon3['pins'][0]))
+
+    def test_v211_sic_driver_desat_diode_and_rg_rgs_values(self):
+        # 1. DESAT 二极管耐压不足
+        parts_lv_d = self._base_driver_parts()
+        for c in parts_lv_d:
+            if c['ref'] == 'D_DES':
+                c['voltage_rating'] = '200V'
+        codes = {f['code'] for f in review_engine.review_design(_ir_from_parts(parts_lv_d))['findings']}
+        self.assertIn('DRV_DESAT_DIODE_VOLTAGE_LOW', codes)
+        # 2. DESAT 二极管 A/K 反接
+        parts_rev_d = self._base_driver_parts()
+        for c in parts_rev_d:
+            if c['ref'] == 'D_DES':
+                c['pins'] = [
+                    {'number': '1', 'name': 'K', 'electrical': 'passive', 'net': 'DRV_Q1_DESAT'},
+                    {'number': '2', 'name': 'A', 'electrical': 'passive', 'net': 'HV_BUS_P'},
+                ]
+        codes = {f['code'] for f in review_engine.review_design(_ir_from_parts(parts_rev_d))['findings']}
+        self.assertIn('DRV_DESAT_DIODE_REVERSED', codes)
+        # 3. Rg > 200Ω 建议；Rgs < 1kΩ 必改
+        parts_val = self._base_driver_parts()
+        for c in parts_val:
+            if c['ref'] == 'R_G':
+                c['value'] = '470'
+            elif c['ref'] == 'R_GS':
+                c['value'] = '100'
+        codes = {f['code'] for f in review_engine.review_design(_ir_from_parts(parts_val))['findings']}
+        self.assertIn('DRV_RG_VALUE_ABNORMAL', codes)
+        self.assertIn('DRV_RGS_VALUE_TOO_LOW', codes)
+        # 4. 硬件 OCP 替代 DESAT 输出提示而不静默跳过
+        parts_ocp = self._base_driver_parts(add_desat_diode=False, add_desat_cap=False)
+        parts_ocp.append(
+            _make_simple_part(
+                'U_OCP',
+                [('1', 'IN+', 'input', 'I_SNS'), ('2', 'OUT', 'output', 'PWM_FLT_DIS')],
+                kind='component',
+                role='hw_ocp',
+                value='TLV3501',
+            )
+        )
+        codes = {f['code'] for f in review_engine.review_design(_ir_from_parts(parts_ocp))['findings']}
+        self.assertNotIn('DRV_DESAT_INCOMPLETE', codes)
+        self.assertIn('DRV_DESAT_REPLACED_BY_HW_OCP', codes)
+
+    def test_v211_pcb_slot_must_separate_trace_pair(self):
+        base_pcb = {
+            'meta': {'name': 'SlotTest'},
+            'board': {'width_mm': 120, 'height_mm': 80, 'copper_oz': 2.0},
+            'components': [],
+            'tracks': [
+                {
+                    'net': 'HV_BUS_P',
+                    'layer': 'Top',
+                    'x1_mm': 20,
+                    'y1_mm': 40,
+                    'x2_mm': 45,
+                    'y2_mm': 40,
+                    'width_mm': 1.0,
+                },
+                {'net': 'VOUT_P', 'layer': 'Top', 'x1_mm': 56, 'y1_mm': 40, 'x2_mm': 80, 'y2_mm': 40, 'width_mm': 1.0},
+            ],
+            'vias': [],
+            'slots': [{'x1_mm': 10, 'y1_mm': 10, 'x2_mm': 10, 'y2_mm': 20, 'width_mm': 2.0}],  # 槽在别处，未隔开走线
+        }
+        rep_far = pcb_review.review_pcb(base_pcb)
+        codes_far = {f['code'] for f in rep_far['findings']}
+        self.assertIn('PCB_ISOLATION_CLEARANCE_FAIL', codes_far)
+        # 槽移至两走线之间 (x=50.5, y=30..50)：边缘距 10mm >= 间隙 8.0mm -> 通过
+        base_pcb['slots'] = [{'x1_mm': 50.5, 'y1_mm': 30, 'x2_mm': 50.5, 'y2_mm': 50, 'width_mm': 2.0}]
+        rep_ok = pcb_review.review_pcb(base_pcb)
+        codes_ok = {f['code'] for f in rep_ok['findings']}
+        self.assertNotIn('PCB_ISOLATION_CLEARANCE_FAIL', codes_ok)
+
+    def test_v211_pcb_hv_divider_generic_detection_and_cti_warning(self):
+        # PD3 + CTI IIIb + >630V 应返回 cti_warning
+        r_warn = pcb_calc.clearance_creepage_ref(750, pollution_degree=3, cti_group='IIIB', reinforced=True)
+        self.assertTrue(r_warn.get('cti_warning'))
+        # 通用高压分压电阻识别（非 R4/R5/R6）
+        pcb_ir = {
+            'meta': {'name': 'DivTest'},
+            'board': {'width_mm': 120, 'height_mm': 80, 'copper_oz': 2.0},
+            'components': [
+                {
+                    'ref': 'R99',
+                    'layer': 'Top',
+                    'x_mm': 50,
+                    'y_mm': 40,
+                    'width_mm': 6,
+                    'height_mm': 3,
+                    'role': 'hv_divider',
+                }
+            ],
+            'tracks': [
+                {
+                    'net': 'ADC_VBUS',
+                    'layer': 'Bottom',
+                    'x1_mm': 40,
+                    'y1_mm': 40,
+                    'x2_mm': 60,
+                    'y2_mm': 40,
+                    'width_mm': 0.3,
+                }
+            ],
+            'vias': [],
+            'slots': [],
+        }
+        codes = {f['code'] for f in pcb_review.review_pcb(pcb_ir)['findings']}
+        self.assertIn('PCB_HV_DIVIDER_COPPER', codes)
+
+    def test_v211_thermal_loss_magnetizing_current_and_sr_model(self):
+        l_high_lm = psim_thermal.summarize_charger_7kw_losses(
+            p_out_w=1400.0, v_ac_rms=220.0, v_out=500.0, loss_params={'l_m_h': 200e-6}
+        )
+        l_low_lm = psim_thermal.summarize_charger_7kw_losses(
+            p_out_w=1400.0, v_ac_rms=220.0, v_out=500.0, loss_params={'l_m_h': 40e-6}
+        )
+        self.assertIn('cllc_sec_sr_mosfet_each', l_high_lm)
+        self.assertGreater(l_low_lm['totals_w']['cllc_pri_4x'], l_high_lm['totals_w']['cllc_pri_4x'])
+        self.assertLess(l_low_lm['efficiency_est_pct'], l_high_lm['efficiency_est_pct'])
+        l_rds = psim_thermal.summarize_charger_7kw_losses(
+            p_out_w=7000.0, v_ac_rms=220.0, v_out=500.0, loss_params={'rds_sr_ohm': 0.016}
+        )
+        l_rds_hi = psim_thermal.summarize_charger_7kw_losses(
+            p_out_w=7000.0, v_ac_rms=220.0, v_out=500.0, loss_params={'rds_sr_ohm': 0.064}
+        )
+        self.assertGreater(l_rds_hi['totals_w']['cllc_sec_sr_4x'], l_rds['totals_w']['cllc_sec_sr_4x'])
+
 
 if __name__ == '__main__':
     unittest.main()

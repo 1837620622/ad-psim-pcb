@@ -24,6 +24,7 @@
     "VOUT_INT_P": "SEC_OUT",
     "VOUT_P": "SEC_OUT",
     "VOUT_N": "SEC_OUT",
+    "AUX_SEC1_P": "LV_CTRL",
     "VCC_15V": "LV_CTRL",
     "VCC_12V": "LV_CTRL",
     "VCC_5V": "LV_CTRL",

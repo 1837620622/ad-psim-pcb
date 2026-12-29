@@ -8,10 +8,10 @@ This records the checks actually performed; it is not a guarantee for every desi
 
 | 项目 | 环境 | 结果 |
 | --- | --- | --- |
-| AD `ExportProject.pas`（RC 单页 & 7kW 11 页 167 器件） | Altium Designer Enterprise 26.4.1，Windows | v2.1.0 实机跑通（`trace.txt` 全程 `START`→`DONE`）：RC 导出 4 器件/3 网/4 ERC；7kW 导出 11 页/167 器件/153 网/17 ERC，`native_verified: true` |
+| AD `ExportProject.pas`（RC 单页 & 7kW 11 页 167 器件） | Altium Designer Enterprise 26.4.1，Windows | v2.1.1 实机跑通并读取 `DM_DocumentFlattened` 跨页总网表：`META\|FLATTENED\|True`，7kW 导出 11 页/167 器件/144 展平网/17 ERC，`native_verified: true` |
 | AD 7kW 12 管 11 页层次工程编译与原生出图 | Altium Designer Enterprise 26.4.1，Windows | `verify`：`passed: True, errors: 0, warnings: 17`；`Top.png`（3390×1451）、`01_PFC.png`（3269×1330）、`04_Driver_PFC.png`（4721×2357）三张原生导出全部 **`text_review: passed`（0 重叠 / 0 压线）** |
-| 离线解析 vs AD26 原生网表逐引脚比对 | AD 26.4.1 `verify/nets.txt` vs `design_ingest.py` | 7kW 11 页共 567 引脚，**537/567 引脚（94.7%）完全一致、0 漏脚、0 多脚**；剩余 30 个引脚全部是仅挂 `Port`（未同时挂 `Label`）的跨页端在 `NetIdentifierScope=2 (Global)` 下 AD26 命名为 `Net*` 的作用域规则差异；另离线 vs Protel `.NET` 合成回归测试（多部件/隐藏脚/层次/Net Tie）100% `match: True` |
-| PSIM 7kW 谐振级（带 `textlinks`） | PSIM 2026.0.0.7209 原生 API，Windows | `check_layout --strict` 0 error/0 warning；原生 `create` + `export`（140 dpi）通过，`text_review: passed`（21 段文字、0 重叠、0 越界、0 压线） |
+| 离线解析 vs AD26 展平网表逐引脚比对 | AD 26.4.1 `verify/nets.txt`（`DM_DocumentFlattened`）& `export-project` `native-dump.txt` vs `design_ingest.py` | **v2.1.1 实现 7kW 11 页 567/567 引脚 100% 完全一致（`match: True`, 0 漏脚, 0 多脚, 0 差异）**；另多部件运放+层次图实测所有可见脚（`C1.1/2`, `U1.1↔U1.5`, `U1.3`, `U1.7`）100% 匹配，隐藏脚在 AD26 二进制/文本属性兼容仍建议优先以 AD 原生网表或明确 `PowerPort` 为准；合成离线 vs Protel `.NET` 回归测试 100% `match: True` |
+| PSIM 7kW 谐振级（带 `textlinks`）原生建模、求解与出图 | PSIM 2026.0.0.7209 原生 API，Windows | `check_layout --strict` 0 error/0 warning；原生 `create` + `export`（140 dpi）通过，`text_review: passed`（21 段文字、0 重叠、0 越界、0 压线）；原生 `simulate` 0–5ms 共 **25000 点**（`xlsx_check` 75003 格逐格一致），**3.5–5ms 稳态（7501 点）`V_OUT = 547.02~550.24V`（均值 `548.55V`，纹波 `3.22V / 0.59%`）、`V_SW = -1.21~451.21V`** |
 | AD 当前 RC 图纸 | Altium Designer Enterprise 26.4.1，Windows | 创建、编译、重开、逐引脚网表、原生 EMF/PNG；8 个物理引脚的同网关系一致；0 error、4 个缺少封装的 warning；原生文字审查通过 |
 | PSIM 当前 RC 电路 | PSIM 2026.0.0.7209 原生 API，Windows | 10 V、100 Ω、1 µF 零初值阶跃；2000 个输出点；与 RC 解析解最大偏差约 0.000488484 V；原生文字审查通过 |
 | AD 交接任务执行与接收 | 自包含任务的 `run.bat`，同上 Windows 环境 | 从准备到原生编译、网表与出图全部通过；准备和执行端 SchDoc 字节相同；接收 PNG 与原生导出哈希相同 |

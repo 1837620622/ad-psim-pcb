@@ -264,6 +264,7 @@ def ingest_native_dump(dump_path):
     meta = {'source': 'ad_native_export', 'dump_path': str(dump_path)}
     sheets = []
     comp_map = {}
+    comp_by_ref = {}
     nets = defaultdict(list)
     erc = []
     for raw_line in text.splitlines():
@@ -279,7 +280,7 @@ def ingest_native_dump(dump_path):
         elif tag == 'COMP' and len(parts) >= 7:
             _, fname, ref, lib_ref, fp, src_lib, desc = parts[:7]
             key = (fname, ref)
-            comp_map[key] = {
+            comp_obj = {
                 'ref': ref,
                 'sheet': Path(fname).stem,
                 'lib_ref': lib_ref,
@@ -291,6 +292,8 @@ def ingest_native_dump(dump_path):
                 'pins': [],
                 'location': None,
             }
+            comp_map[key] = comp_obj
+            comp_by_ref.setdefault(ref, []).append(comp_obj)
         elif tag == 'PARAM' and len(parts) >= 5:
             _, fname, ref, pname = parts[:4]
             pval = '|'.join(parts[4:])
@@ -303,14 +306,29 @@ def ingest_native_dump(dump_path):
             _, fname, net_name, ref, pin_no, pin_name = parts[:6]
             elec = parts[6] if len(parts) >= 7 else '4'
             elec_name = ELECTRICAL_NAMES.get(int(elec), 'passive') if elec.isdigit() else elec
-            nets[net_name].append(
-                {'ref': ref, 'pin': pin_no, 'pin_name': pin_name, 'electrical': elec_name, 'sheet': Path(fname).stem}
-            )
-            key = (fname, ref)
-            if key in comp_map:
-                comp_map[key]['pins'].append(
-                    {'number': pin_no, 'name': pin_name, 'net': net_name, 'electrical': elec_name}
+            if fname == 'FLAT':
+                targets = comp_by_ref.get(ref, [])
+                sheet_lbl = targets[0]['sheet'] if targets else 'FLAT'
+                nets[net_name].append(
+                    {'ref': ref, 'pin': pin_no, 'pin_name': pin_name, 'electrical': elec_name, 'sheet': sheet_lbl}
                 )
+                for tgt in targets:
+                    tgt['pins'].append({'number': pin_no, 'name': pin_name, 'net': net_name, 'electrical': elec_name})
+            else:
+                nets[net_name].append(
+                    {
+                        'ref': ref,
+                        'pin': pin_no,
+                        'pin_name': pin_name,
+                        'electrical': elec_name,
+                        'sheet': Path(fname).stem,
+                    }
+                )
+                key = (fname, ref)
+                if key in comp_map:
+                    comp_map[key]['pins'].append(
+                        {'number': pin_no, 'name': pin_name, 'net': net_name, 'electrical': elec_name}
+                    )
         elif tag == 'ERC' and len(parts) >= 4:
             erc.append({'level': parts[1], 'descriptor': parts[2], 'detail': '|'.join(parts[3:])})
 
@@ -399,6 +417,19 @@ def _point_on_rect_border(pt, rect, tol=2):
     on_lr = (abs(px - x1) <= tol or abs(px - x2) <= tol) and (y1 - tol <= py <= y2 + tol)
     on_tb = (abs(py - y1) <= tol or abs(py - y2) <= tol) and (x1 - tol <= px <= x2 + tol)
     return on_lr or on_tb
+
+
+def _expand_bus_name(name):
+    """展开总线命名语法（例如 PWM[1..4] -> [PWM1, PWM2, PWM3, PWM4], D[3..0] -> [D3..D0]）。"""
+    s = str(name or '').strip()
+    m = re.fullmatch(r'([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\.\.(\d+)\]', s)
+    if not m:
+        return []
+    prefix, a, b = m.group(1), int(m.group(2)), int(m.group(3))
+    if abs(b - a) > 256:
+        return []
+    step = 1 if b >= a else -1
+    return [f'{prefix}{i}' for i in range(a, b + step, step)]
 
 
 def _extract_schdoc_file(path):
@@ -752,19 +783,86 @@ def _extract_schdoc_file(path):
         for k in keys[1:]:
             uf.union(keys[0], k)
 
-    # 页内同名标号 / 电源 / 端口 / 离图连接器 / 隐藏引脚合并
+    # Bus (RECORD=26) + BusEntry (RECORD=37) 拓扑识别（按成员名绑定，绝不短接总线内不同成员）
+    b_h = defaultdict(list)
+    b_v = defaultdict(list)
+    b_ep = defaultdict(list)
+    bus_uf = _UnionFind()
+    for i, ((x1, y1), (x2, y2)) in enumerate(bus_segs):
+        bus_uf.find(('b', i))
+        b_ep[(x1, y1)].append(i)
+        b_ep[(x2, y2)].append(i)
+        if y1 == y2:
+            b_h[y1].append((min(x1, x2), max(x1, x2), i))
+        elif x1 == x2:
+            b_v[x1].append((min(y1, y2), max(y1, y2), i))
+
+    def buses_at_point(pt):
+        px, py = pt
+        hits = list(b_ep.get(pt, ()))
+        for x1, x2, bid in b_h.get(py, ()):
+            if x1 <= px <= x2:
+                hits.append(bid)
+        for y1, y2, bid in b_v.get(px, ()):
+            if y1 <= py <= y2:
+                hits.append(bid)
+        return hits
+
+    for pt, bids in b_ep.items():
+        for bid in bids[1:]:
+            bus_uf.union(('b', bids[0]), ('b', bid))
+        for hit in buses_at_point(pt):
+            bus_uf.union(('b', bids[0]), ('b', hit))
+
+    bus_group_members = defaultdict(set)
+    for item in labels:
+        exp = _expand_bus_name(item['name'])
+        if exp:
+            for bid in buses_at_point(item['at']):
+                bus_group_members[bus_uf.find(('b', bid))].update(exp)
+    for item in ports:
+        exp = _expand_bus_name(item['name'])
+        if exp:
+            for anc in (item['at'], item['end']):
+                for bid in buses_at_point(anc):
+                    bus_group_members[bus_uf.find(('b', bid))].update(exp)
+    for _sym, entry, _key in entry_nodes:
+        exp = _expand_bus_name(entry.get('name', ''))
+        if exp:
+            for bid in buses_at_point(entry['at']):
+                bus_group_members[bus_uf.find(('b', bid))].update(exp)
+
+    # 通过 BusEntry 把支线上的成员名登记到对应总线（用于核验支线归属与跨页展开）
+    bus_branch_members = defaultdict(list)
+    for p1, p2 in bus_entries:
+        b1, b2 = buses_at_point(p1), buses_at_point(p2)
+        if b1 and not b2:
+            bus_root, tap_pt = bus_uf.find(('b', b1[0])), p2
+        elif b2 and not b1:
+            bus_root, tap_pt = bus_uf.find(('b', b2[0])), p1
+        else:
+            continue
+        for wid in wires_at_point(tap_pt):
+            bus_branch_members[bus_root].append(('w', wid))
+        for pidx in pin_hot_map.get(tap_pt, ()):
+            bus_branch_members[bus_root].append(('p', pidx))
+        for n, item in enumerate(labels):
+            if item['at'] == tap_pt and not _expand_bus_name(item['name']):
+                bus_branch_members[bus_root].append(('lbl', n))
+
+    # 页内同名标号 / 电源 / 端口 / 离图连接器 / 隐藏引脚合并（跳过总线范围标号，防止不同成员短接）
     same_sheet_groups = defaultdict(list)
     for n, item in enumerate(labels):
-        if item['name']:
+        if item['name'] and not _expand_bus_name(item['name']):
             same_sheet_groups[('lbl', item['name'])].append(('lbl', n))
     for n, item in enumerate(power_ports):
         if item['name']:
             same_sheet_groups[('pwr', item['name'])].append(('pwr', n))
     for n, item in enumerate(ports):
-        if item['name']:
+        if item['name'] and not _expand_bus_name(item['name']):
             same_sheet_groups[('port', item['name'])].append(('port', n))
     for n, item in enumerate(off_sheets):
-        if item['name']:
+        if item['name'] and not _expand_bus_name(item['name']):
             same_sheet_groups[('off', item['name'])].append(('off', n))
     for pin in hidden_pins:
         hnet = pin['hidden_net']
@@ -775,18 +873,18 @@ def _extract_schdoc_file(path):
         for m in members[1:]:
             uf.union(members[0], m)
 
-    # 收集每个页内连通分量的全部标识符来源
+    # 收集每个页内连通分量的全部标识符来源（跳过总线范围名以免污染普通单网）
     for n, item in enumerate(labels):
-        if item['name']:
+        if item['name'] and not _expand_bus_name(item['name']):
             root_meta[uf.find(('lbl', n))]['labels'].add(item['name'])
     for n, item in enumerate(power_ports):
         if item['name']:
             root_meta[uf.find(('pwr', n))]['powers'].add(item['name'])
     for n, item in enumerate(ports):
-        if item['name']:
+        if item['name'] and not _expand_bus_name(item['name']):
             root_meta[uf.find(('port', n))]['ports'].add(item['name'])
     for n, item in enumerate(off_sheets):
-        if item['name']:
+        if item['name'] and not _expand_bus_name(item['name']):
             root_meta[uf.find(('off', n))]['offsheets'].add(item['name'])
     for pin in hidden_pins:
         if pin['hidden_net']:
@@ -847,6 +945,34 @@ def _extract_schdoc_file(path):
             tie_nets = sorted({p['net'] for p in comp['pins'] if p.get('net')})
             net_ties.append({'ref': comp['ref'], 'sheet': sheet_name, 'nets': tie_nets})
 
+    # 记录每个总线组内实际命名的成员支线根，供跨页 Hierarchical 总线按成员配对
+    bus_members_by_name = defaultdict(lambda: defaultdict(list))
+    for broot, b_members in bus_group_members.items():
+        allowed = set(b_members)
+        for node_key in bus_branch_members.get(broot, ()):
+            lroot = uf.find(node_key)
+            for lbl_name in root_meta.get(lroot, {}).get('labels', ()):
+                if lbl_name in allowed:
+                    for bname_src in (lbl_name,):
+                        bus_members_by_name[broot][bname_src].append(lroot)
+    bus_port_members = defaultdict(dict)
+    for item in ports:
+        exp = _expand_bus_name(item['name'])
+        if exp:
+            for anc in (item['at'], item['end']):
+                for bid in buses_at_point(anc):
+                    broot = bus_uf.find(('b', bid))
+                    for mem, roots in bus_members_by_name.get(broot, {}).items():
+                        bus_port_members[item['name']].setdefault(mem, []).extend(roots)
+    bus_entry_members = defaultdict(dict)
+    for _sym, entry, _key in entry_nodes:
+        exp = _expand_bus_name(entry.get('name', ''))
+        if exp:
+            for bid in buses_at_point(entry['at']):
+                broot = bus_uf.find(('b', bid))
+                for mem, roots in bus_members_by_name.get(broot, {}).items():
+                    bus_entry_members[entry['name']].setdefault(mem, []).extend(roots)
+
     # 清理内部临时字段前保存 _local_meta 给跨页合并使用
     local_roots_info = {r: {k: sorted(v) for k, v in info.items()} for r, info in root_meta.items()}
     return {
@@ -860,25 +986,31 @@ def _extract_schdoc_file(path):
         'net_ties': net_ties,
         'bus_count': len(bus_segs),
         'bus_entry_count': len(bus_entries),
+        '_bus_port_members': {k: dict(v) for k, v in bus_port_members.items()},
+        '_bus_entry_members': {k: dict(v) for k, v in bus_entry_members.items()},
         '_local_roots': local_roots_info,
     }
 
 
+# AD26.4.1 真机实证：HierarchyMode 0=Automatic, 1=Flat, 2=Hierarchical, 3=Global
+HIERARCHY_MODE_MAP = {0: 'Automatic', 1: 'Flat', 2: 'Hierarchical', 3: 'Global'}
 SCOPE_MAP = {0: 'Automatic', 1: 'Flat', 2: 'Global', 3: 'Hierarchical'}
 
 
 def ingest_schdoc_or_prj(target, bom_path=None):
-    """二进制读取单个 .SchDoc 或整个 .PrjPcb，按 NetIdentifierScope 合并跨页网络。"""
+    """二进制读取单个 .SchDoc 或整个 .PrjPcb，按 HierarchyMode / NetIdentifierScope 合并跨页网络。"""
     target = Path(target).resolve()
     sch_files = []
     configured_scope = 'Global'
     if target.suffix.lower() == '.prjpcb':
         text = _decode_text(target)
         m_scope = re.search(r'(?m)^NetIdentifierScope=(\d+)', text)
+        m_hm = re.search(r'(?m)^HierarchyMode=(\d+)', text)
         if m_scope:
             configured_scope = SCOPE_MAP.get(int(m_scope.group(1)), 'Automatic')
+        elif m_hm:
+            configured_scope = HIERARCHY_MODE_MAP.get(int(m_hm.group(1)), 'Automatic')
         else:
-            # AD26 实测：仅写 HierarchyMode 而未显式指定 NetIdentifierScope 时按 Global 处理
             configured_scope = 'Global'
         for m in re.finditer(r'(?m)^DocumentPath=([^\r\n]+)', text):
             doc = (target.parent / m.group(1).strip()).resolve()
@@ -951,20 +1083,38 @@ def ingest_schdoc_or_prj(target, bom_path=None):
                 for m in members[1:]:
                     x_uf.union(members[0], m)
     else:  # Hierarchical
-        # 仅通过父页 SheetSymbol -> SheetEntry <-> 子页同名 Port 连通！
+        # 仅通过父页 SheetSymbol -> SheetEntry <-> 子页同名 Port 连通（含总线按成员名配对）
+        page_by_upper = {pg['sheet']['name'].upper(): pg for pg in parsed_pages}
         for pg in parsed_pages:
             parent_sname = pg['sheet']['name']
+            parent_bus_entries = pg.get('_bus_entry_members') or {}
             for sym in pg['sheet_symbols']:
                 child_stem = Path(sym.get('filename', '')).stem.upper()
                 if not child_stem:
                     continue
+                child_pg = page_by_upper.get(child_stem)
+                child_bus_ports = (child_pg or {}).get('_bus_port_members') or {}
+                child_sname = child_pg['sheet']['name'] if child_pg else ''
                 for entry in sym.get('entries', ()):
                     ename = entry.get('name', '')
                     if not ename:
                         continue
-                    parent_key = (parent_sname, entry['local_root'])
-                    for child_key in ports_by_sheet_name.get((child_stem, ename), ()):
-                        x_uf.union(parent_key, child_key)
+                    if _expand_bus_name(ename):
+                        pmap = parent_bus_entries.get(ename, {})
+                        cmap = child_bus_ports.get(ename, {})
+                        for mem in _expand_bus_name(ename):
+                            p_roots = pmap.get(mem, [])
+                            c_roots = cmap.get(mem, [])
+                            if p_roots and c_roots:
+                                anchor = (parent_sname, p_roots[0])
+                                for pr in p_roots[1:]:
+                                    x_uf.union(anchor, (parent_sname, pr))
+                                for cr in c_roots:
+                                    x_uf.union(anchor, (child_sname, cr))
+                    else:
+                        parent_key = (parent_sname, entry['local_root'])
+                        for child_key in ports_by_sheet_name.get((child_stem, ename), ()):
+                            x_uf.union(parent_key, child_key)
 
     # 汇总每个跨页连通组的候选名
     group_info = defaultdict(

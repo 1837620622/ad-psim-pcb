@@ -124,6 +124,74 @@ def _seg_dist(a, b, c, d):
     return min(point_to_seg(a, c, d), point_to_seg(b, c, d), point_to_seg(c, a, b), point_to_seg(d, a, b))
 
 
+def _segments_intersect(p1, p2, q1, q2):
+    """判定两条二维线段是否相交（用于判断机械隔离槽是否真正隔开跨带走线）。"""
+
+    def orient(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    def on_seg(o, a, b):
+        return (
+            min(o[0], b[0]) - 1e-6 <= a[0] <= max(o[0], b[0]) + 1e-6
+            and min(o[1], b[1]) - 1e-6 <= a[1] <= max(o[1], b[1]) + 1e-6
+        )
+
+    o1, o2 = orient(p1, p2, q1), orient(p1, p2, q2)
+    o3, o4 = orient(q1, q2, p1), orient(q1, q2, p2)
+    if (o1 > 1e-9 and o2 < -1e-9 or o1 < -1e-9 and o2 > 1e-9) and (
+        o3 > 1e-9 and o4 < -1e-9 or o3 < -1e-9 and o4 > 1e-9
+    ):
+        return True
+    if abs(o1) <= 1e-9 and on_seg(p1, q1, p2):
+        return True
+    if abs(o2) <= 1e-9 and on_seg(p1, q2, p2):
+        return True
+    if abs(o3) <= 1e-9 and on_seg(q1, p1, q2):
+        return True
+    return bool(abs(o4) <= 1e-9 and on_seg(q1, p2, q2))
+
+
+def _slot_separates(a, b, c, d, slots):
+    """判断物理隔离槽是否真正位于线段 ab 与 cd 的连线之间。"""
+    if not slots:
+        return False
+
+    def closest_pair():
+        cands = [
+            ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (c[0] + d[0]) / 2.0, (c[1] + d[1]) / 2.0),
+            (a[0], a[1], c[0], c[1]),
+            (a[0], a[1], d[0], d[1]),
+            (b[0], b[1], c[0], c[1]),
+            (b[0], b[1], d[0], d[1]),
+        ]
+        best = min(cands, key=lambda t: math.hypot(t[0] - t[2], t[1] - t[3]))
+        return (best[0], best[1]), (best[2], best[3])
+
+    p_m, q_m = closest_pair()
+    for s in slots:
+        sx1, sy1 = float(s.get('x1_mm', 0.0)), float(s.get('y1_mm', 0.0))
+        sx2, sy2 = float(s.get('x2_mm', 0.0)), float(s.get('y2_mm', 0.0))
+        if _segments_intersect(p_m, q_m, (sx1, sy1), (sx2, sy2)):
+            return True
+    return False
+
+
+def _parse_ohms(val):
+    import re as _re
+
+    s = str(val or '').strip().upper().replace('Ω', '')
+    m = _re.search(r'(\d+(?:\.\d+)?)\s*(M|K|R)?', s)
+    if not m:
+        return None
+    v = float(m.group(1))
+    u = m.group(2) or ''
+    if u == 'M':
+        return v * 1e6
+    if u == 'K':
+        return v * 1e3
+    return v
+
+
 def _seg_intersects_rect(a, b, rx1, ry1, rx2, ry2):
     """二维线段是否穿过矩形内部（含端点落在内部）。"""
     x1, y1 = a
@@ -150,14 +218,14 @@ def _zone_of_net(net, net_zones):
     if net in net_zones:
         return net_zones[net]
     u = str(net or '').upper()
+    if any(k in u for k in ('VCC', 'VDD', 'DGND', 'AGND', 'PWM', 'CAN', 'ADC', 'SNS_', 'SENSE_')):
+        return 'LV_CTRL'
     if any(k in u for k in ('VOUT', 'SEC_', 'BAT_')):
         return 'SEC_HV'
     if any(k in u for k in ('AC_', 'BUS', 'PFC', 'PRI_', 'PGND')):
         return 'PRI_HV'
     if u in ('PE', 'EARTH', 'FG'):
         return 'PE'
-    if any(k in u for k in ('VCC', 'VDD', 'DGND', 'AGND', 'PWM', 'CAN', 'ADC')):
-        return 'LV_CTRL'
     return ''
 
 
@@ -212,8 +280,8 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
 
     # 1. 原理图 ↔ PCB 双向一致性
     pcb_by_ref = {c['ref']: c for c in comps if c.get('ref')}
+    sch_by_ref = {c['ref']: c for c in (sch_components or []) if c.get('ref')}
     if sch_components is not None:
-        sch_by_ref = {c['ref']: c for c in sch_components if c.get('ref')}
         for ref in sorted(set(sch_by_ref) - set(pcb_by_ref)):
             add(
                 '必改',
@@ -280,16 +348,19 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
     for pair_key, clr_mm in cfg['isolation_clearance_mm'].items():
         z1, z2 = pair_key.split('__', 1)
         crp_mm = float(creep_cfg.get(pair_key, clr_mm))
-        # 若两域间存在机械隔离槽，二维投影需至少满足电气间隙（槽外爬电仍由安规工程师核定）；无槽则按爬电距离校验
-        use_slot_clr = bool(slots) and ({z1, z2} == {'PRI_HV', 'SEC_HV'})
-        min_mm = float(clr_mm) if use_slot_clr else max(float(clr_mm), crp_mm)
-        req_kind = '电气间隙（已设隔离槽）' if use_slot_clr else '爬电距离（无跨带槽）'
+        reported_pair = False
         for t1 in zone_tracks.get(z1, []):
+            if reported_pair:
+                break
             for t2 in zone_tracks.get(z2, []):
                 a = (t1['x1_mm'], t1['y1_mm'])
                 b = (t1['x2_mm'], t1['y2_mm'])
                 c = (t2['x1_mm'], t2['y1_mm'])
                 d = (t2['x2_mm'], t2['y2_mm'])
+                # 只有物理隔离槽真正位于该对走线之间时才按电气间隙校验；否则严格按爬电距离校验
+                use_slot_clr = ({z1, z2} == {'PRI_HV', 'SEC_HV'}) and _slot_separates(a, b, c, d, slots)
+                min_mm = float(clr_mm) if use_slot_clr else max(float(clr_mm), crp_mm)
+                req_kind = '电气间隙（已设隔离槽隔开）' if use_slot_clr else '爬电距离（无跨带隔槽）'
                 edge_dist = _seg_dist(a, b, c, d) - 0.5 * (t1.get('width_mm', 0.0) + t2.get('width_mm', 0.0))
                 if edge_dist < min_mm:
                     add(
@@ -301,11 +372,12 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                         f'边缘距仅 {edge_dist:.2f}mm < {req_kind} {min_mm:.2f}mm'
                         f'（间隙参考 {clr_mm}mm / 爬电参考 {crp_mm}mm）',
                         f'出处 {std_ref}；最终须由安规工程师核定',
-                        '拉开高压走线并确认隔离挖槽位置',
+                        '拉开高压走线并确认隔离挖槽位置确实隔开跨带走线',
                         '脚本判',
                         'PCB_ISOLATION_CLEARANCE_FAIL',
                         [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2],
                     )
+                    reported_pair = True
                     break
 
     # 3. 隔离器件 / 变压器底部 Keepout 禁布铜审查（官方 UCC21750 / PMP22650 核心规范）
@@ -453,8 +525,26 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                     'PCB_GATE_LOOP_TOO_LONG',
                 )
 
-    # 6. 高压分压电阻排下方禁走低压铜线
-    hv_div_res = [c for c in comps if str(c.get('ref', '')).upper() in ('R4', 'R5', 'R6')]
+    # 6. 通用高压分压电阻排下方禁走低压铜线（role / 描述 / 原理图>=100V且>=50kΩ / 兼容 R4-R6）
+    hv_div_res = []
+    for c in comps:
+        ref = str(c.get('ref', '')).upper()
+        role_l = str(c.get('role', '')).lower()
+        meta_u = f'{c.get("value", "")} {c.get("description", "")} {c.get("role", "")}'.upper()
+        is_div = (
+            role_l in ('hv_divider', 'divider')
+            or 'HV_DIV' in meta_u
+            or 'DIVIDER' in meta_u
+            or ref in ('R4', 'R5', 'R6')
+        )
+        if not is_div and ref in sch_by_ref:
+            sc = sch_by_ref[ref]
+            r_ohms = _parse_ohms(sc.get('value') or sc.get('params', {}).get('Value', ''))
+            pin_zones = {_zone_of_net(p.get('net', ''), net_zones) for p in sc.get('pins', []) if p.get('net')}
+            if (r_ohms is not None and r_ohms >= 50000.0) and bool(pin_zones & {'PRI_HV', 'SEC_HV', 'AC_IN'}):
+                is_div = True
+        if is_div:
+            hv_div_res.append(c)
     for r in hv_div_res:
         rx, ry = float(r.get('x_mm', 0.0)), float(r.get('y_mm', 0.0))
         rw, rh = float(r.get('width_mm', 5.0)), float(r.get('height_mm', 3.0))

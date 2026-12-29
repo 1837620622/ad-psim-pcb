@@ -271,7 +271,9 @@ def create(plan, folder, allow_layout_errors=False):
             merged_pin_map.update(one.get('pin_map') or {})
             total_parts += len(one.get('parts', []))
         h_mode = int(plan.get('hierarchy_mode', 3))
-        net_scope = int(plan.get('net_identifier_scope', 2))
+        # 与 AD26 实测 HierarchyMode 映射对齐：0=Auto, 1=Flat, 2=Hierarchical, 3=Global
+        scope_by_hm = {0: 0, 1: 1, 2: 3, 3: 2}
+        net_scope = int(plan.get('net_identifier_scope', scope_by_hm.get(h_mode, 2)))
         proj_text = (
             f'[Design]\r\nVersion=1.0\r\nHierarchyMode={h_mode}\r\nNetIdentifierScope={net_scope}\r\n\r\n'
             + '\r\n'.join(doc_lines)

@@ -2,7 +2,7 @@ Procedure ExportProject;
 Var
     Workspace : IWorkspace;
     Project : IProject;
-    NativeDoc : IDocument;
+    NativeDoc, FlatDoc : IDocument;
     Comp : IComponent;
     Param : IParameter;
     Net : INet;
@@ -104,19 +104,51 @@ Begin
 
                 TraceLog.Add('NETS_BEGIN=' + NativeDoc.DM_FileName);
                 TraceLog.SaveToFile('__TRACE__');
-                For K := 0 To NativeDoc.DM_NetCount - 1 Do
+            End;
+
+            FlatDoc := Project.DM_DocumentFlattened;
+            If (FlatDoc <> Nil) And (FlatDoc.DM_NetCount > 0) Then
+            Begin
+                OutLines.Add('META|FLATTENED|True');
+                OutLines.Add('META|FLAT_NET_COUNT|' + IntToStr(FlatDoc.DM_NetCount));
+                TraceLog.Add('FLAT_NETS_BEGIN=' + IntToStr(FlatDoc.DM_NetCount));
+                TraceLog.SaveToFile('__TRACE__');
+                For K := 0 To FlatDoc.DM_NetCount - 1 Do
                 Begin
-                    Net := NativeDoc.DM_Nets(K);
+                    Net := FlatDoc.DM_Nets(K);
                     For L := 0 To Net.DM_PinCount - 1 Do
                     Begin
                         NetPin := Net.DM_Pins(L);
                         OutLines.Add(
-                            'NETPIN|' + NativeDoc.DM_FileName + '|' +
+                            'NETPIN|FLAT|' +
                             Net.DM_NetName + '|' +
                             NetPin.DM_PhysicalPartDesignator + '|' +
                             NetPin.DM_PinNumber + '|' +
                             NetPin.DM_PinName
                         );
+                    End;
+                End;
+            End
+            Else
+            Begin
+                OutLines.Add('META|FLATTENED|False');
+                For J := 0 To Project.DM_LogicalDocumentCount - 1 Do
+                Begin
+                    NativeDoc := Project.DM_LogicalDocuments(J);
+                    For K := 0 To NativeDoc.DM_NetCount - 1 Do
+                    Begin
+                        Net := NativeDoc.DM_Nets(K);
+                        For L := 0 To Net.DM_PinCount - 1 Do
+                        Begin
+                            NetPin := Net.DM_Pins(L);
+                            OutLines.Add(
+                                'NETPIN|' + NativeDoc.DM_FileName + '|' +
+                                Net.DM_NetName + '|' +
+                                NetPin.DM_PhysicalPartDesignator + '|' +
+                                NetPin.DM_PinNumber + '|' +
+                                NetPin.DM_PinName
+                            );
+                        End;
                     End;
                 End;
             End;
