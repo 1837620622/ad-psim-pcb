@@ -5,8 +5,24 @@
 
 from pathlib import Path
 import struct
+import zlib
 
 from schdoc import DIRECTIONS, decode_records, read_compound
+
+_CFB_MAGIC = bytes.fromhex('D0CF11E0A1B11AE1')
+
+
+def _intlib_stream(data):
+    """解出 IntLib 内嵌库流：首字节 0x02 = zlib 压缩的 CFB，0x00 = 未压缩 CFB（也兼容直接 CFB）。"""
+    if data[:8] == _CFB_MAGIC:
+        return data
+    if not data:
+        raise ValueError('IntLib 内嵌流为空')
+    if data[0] == 0x02:
+        return zlib.decompress(data[1:])
+    if data[0] == 0x00:
+        return data[1:]
+    raise ValueError(f'未知的 IntLib 内嵌流标记 0x{data[0]:02X}')
 
 
 def load_schlib(path):
@@ -49,7 +65,7 @@ def load_intlib(path):
         lower = stream_name.lower()
         if lower.endswith('.schlib'):
             try:
-                sub = read_compound(data)
+                sub = read_compound(_intlib_stream(data))
                 for sname, sdata in sub.items():
                     if not sname.endswith('/Data'):
                         continue
@@ -58,16 +74,16 @@ def load_intlib(path):
                     header = next((r for r in records if r.get('RECORD') == '1'), None)
                     lib_ref = (header or {}).get('LIBREFERENCE', folder)
                     symbols[lib_ref.upper()] = {'name': lib_ref, 'source': str(path), 'records': records}
-            except (ValueError, struct.error):
+            except (ValueError, struct.error, zlib.error):
                 continue
         elif lower.endswith('.pcblib'):
             try:
-                sub = read_compound(data)
+                sub = read_compound(_intlib_stream(data))
                 for sname in sub:
                     parts = sname.split('/')
                     if len(parts) >= 2 and parts[-1] == 'Data' and parts[0] not in ('FileVersionInfo', 'Library'):
                         footprints.add(parts[0])
-            except (ValueError, struct.error):
+            except (ValueError, struct.error, zlib.error):
                 continue
     return symbols, sorted(footprints)
 

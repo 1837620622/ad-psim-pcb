@@ -24,11 +24,25 @@ def collect_parts_from_plan(plan):
     return items
 
 
+def _is_dnp(part):
+    value = part.get('dnp')
+    if isinstance(value, bool):
+        return value
+    return str(value or '').strip().lower() in ('1', 'true', 'yes', 'y', 'dnp')
+
+
 def check_bom_completeness(parts):
-    """检查每个器件的必填 BOM 字段：footprint、mpn、manufacturer、voltage_rating、current_rating 或 power_rating。"""
+    """检查每个器件的必填 BOM 字段（footprint、mpn、manufacturer、voltage_rating、current/power_rating）与重复位号。
+
+    `dnp: true` 的器件不要求必填字段，也不计入 BOM 汇总数量。
+    """
     errors = []
+    refs = defaultdict(list)
     for part in parts:
-        ref = part.get('ref', '?')
+        ref = str(part.get('ref', '') or '').strip()
+        refs[ref].append(part.get('sheet', ''))
+        if _is_dnp(part):
+            continue
         missing = []
         for field, label in (
             ('footprint', 'Footprint/封装'),
@@ -47,23 +61,42 @@ def check_bom_completeness(parts):
                 {
                     'severity': 'error',
                     'code': 'BOM_FIELD_MISSING',
-                    'ref': ref,
+                    'ref': ref or '?',
                     'sheet': part.get('sheet', ''),
                     'missing': missing,
-                    'message': f'{ref} 缺少必填 BOM 字段：{"、".join(missing)}',
+                    'message': f'{ref or "?"} 缺少必填 BOM 字段：{"、".join(missing)}',
                     'hint': (
                         '在计划中补齐 footprint、mpn、manufacturer、voltage_rating '
                         '以及 current_rating 或 power_rating。'
                     ),
                 }
             )
+    for ref, sheets in sorted(refs.items()):
+        if not ref or len(sheets) < 2:
+            continue
+        where = sorted({s for s in sheets if s})
+        errors.append(
+            {
+                'severity': 'error',
+                'code': 'BOM_DUPLICATE_REF',
+                'ref': ref,
+                'sheets': where,
+                'count': len(sheets),
+                'missing': [],
+                'message': f'位号 {ref} 重复出现 {len(sheets)} 次' + (f'（页：{"、".join(where)}）' if where else ''),
+                'hint': '位号必须全工程唯一；删除重复器件或重新编号后再导出 BOM。',
+            }
+        )
     return errors
 
 
 def export_bom_xlsx(parts, path):
-    """按 (value, footprint, mpn, manufacturer) 归并器件并写出客户版 BOM .xlsx。"""
+    """按 (value, footprint, mpn, manufacturer, voltage_rating, current_rating, power_rating, description)
+    归并器件并写出客户版 BOM .xlsx。`dnp: true` 的器件只进明细页（DNP 列标 yes），不计入汇总数量。
+    """
+    active = [part for part in parts if not _is_dnp(part)]
     groups = defaultdict(list)
-    for part in parts:
+    for part in active:
         key = (
             str(part.get('value', '')),
             str(part.get('footprint', '')),
@@ -100,6 +133,7 @@ def export_bom_xlsx(parts, path):
                 part.get('power_rating', ''),
                 part.get('domain', ''),
                 part.get('isolation_zone', ''),
+                'yes' if _is_dnp(part) else '',
             ]
         )
 
@@ -140,6 +174,7 @@ def export_bom_xlsx(parts, path):
                     '功率',
                     '电压域',
                     '隔离域',
+                    'DNP',
                 ],
                 'rows': detail_rows,
             },
@@ -149,4 +184,5 @@ def export_bom_xlsx(parts, path):
         'bom_xlsx': str(out),
         'unique_lines': len(summary_rows),
         'total_parts': len(parts),
+        'dnp_parts': len(parts) - len(active),
     }

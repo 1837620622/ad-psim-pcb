@@ -218,7 +218,15 @@ def import_records(records, name='Imported'):
             continue
         if kind == '27':
             count = int(record.get('LOCATIONCOUNT', 0))
-            plan['wires'].append([anchor(float(record[f'X{i}']), float(record[f'Y{i}'])) for i in range(1, count + 1)])
+            # 与 schdoc.point 一致：整数部分 + X/Y*_FRAC/100000，避免小数格坐标被截断。
+            points = [
+                (
+                    float(record.get(f'X{i}', 0) or 0) + float(record.get(f'X{i}_FRAC', 0) or 0) / 100000,
+                    float(record.get(f'Y{i}', 0) or 0) + float(record.get(f'Y{i}_FRAC', 0) or 0) / 100000,
+                )
+                for i in range(1, count + 1)
+            ]
+            plan['wires'].append([anchor(x, y) for x, y in points])
         elif kind == '25':
             label = {'name': record.get('TEXT', ''), 'at': anchor(*point(record))}
             if int(record.get('ORIENTATION', 0)):

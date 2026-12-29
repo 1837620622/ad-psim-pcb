@@ -1,16 +1,46 @@
-"""整理导线：合并共线重叠的线段，在分支点和引脚热端处分段，只在 T 形分支放连接点。"""
+"""整理导线：合并共线重叠的线段，在分支点和引脚热端处分段，只在 T 形分支放连接点。
+
+坐标按 SchDoc 的「整数 + *_FRAC/100000」约定读写（与 schdoc.point 一致），
+避免 .5/.75 格坐标的导线被截断后与标号/电源端口脱开；零长度导线会记入 warnings（传入时）而非静默丢弃。
+"""
 
 from collections import defaultdict
 from copy import deepcopy
 
 # 引脚从热端指向器件本体的方向（按 PINCONGLOMERATE 低两位）。
 PIN_SIDE = ('L', 'D', 'R', 'U')
+SCALE = 100000
+
+
+def _coord(record, name):
+    """读取坐标（整数部分 + name_FRAC/100000，与 schdoc.point 一致），返回 1/100000 整数刻度。"""
+    whole = float(record.get(name, 0) or 0)
+    frac = float(record.get(f'{name}_FRAC', 0) or 0)
+    return int(round(whole * SCALE)) + int(round(frac))
+
+
+def _scaled(value):
+    return int(round(float(value or 0) * SCALE))
+
+
+def _coord_fields(prefix, ticks):
+    """把整数刻度拆回整数部分和 *_FRAC（FRAC 为 0 时不写，保持原有整数记录不变）。"""
+    whole, frac = divmod(ticks, SCALE)
+    fields = {prefix: str(whole)}
+    if frac:
+        fields[f'{prefix}_FRAC'] = str(frac)
+    return fields
 
 
 def _pin_hot_ends(records):
     pins = defaultdict(set)
     sym_map = {
-        i: (float(r['LOCATION.X']), float(r['LOCATION.Y']), float(r.get('XSIZE', 120)), float(r.get('YSIZE', 80)))
+        i: (
+            _coord(r, 'LOCATION.X'),
+            _coord(r, 'LOCATION.Y'),
+            _scaled(r.get('XSIZE', 120)),
+            _scaled(r.get('YSIZE', 80)),
+        )
         for i, r in enumerate(records)
         if r.get('RECORD') == '15'
     }
@@ -19,12 +49,12 @@ def _pin_hot_ends(records):
         if rk == '2':
             direction = int(row['PINCONGLOMERATE']) & 3
             dx, dy = ((1, 0), (0, 1), (-1, 0), (0, -1))[direction]
-            length = float(row.get('PINLENGTH', 0))
-            hot = (round(float(row['LOCATION.X']) + dx * length), round(float(row['LOCATION.Y']) + dy * length))
+            length = _coord(row, 'PINLENGTH')
+            hot = (_coord(row, 'LOCATION.X') + dx * length, _coord(row, 'LOCATION.Y') + dy * length)
             pins[hot].add(PIN_SIDE[direction])
         elif rk == '18':
-            px, py = round(float(row['LOCATION.X'])), round(float(row['LOCATION.Y']))
-            w = round(float(row.get('WIDTH', 60)))
+            px, py = _coord(row, 'LOCATION.X'), _coord(row, 'LOCATION.Y')
+            w = _scaled(row.get('WIDTH', 60))
             pins[(px, py)].add('R')
             pins[(px + w, py)].add('L')
         elif rk == '16' and 'OWNERINDEX' in row:
@@ -32,17 +62,17 @@ def _pin_hot_ends(records):
             if oi in sym_map:
                 ox, oy, ow, oh = sym_map[oi]
                 side = int(float(row.get('SIDE', 0)))
-                dist = (
+                dist = _scaled(
                     float(row.get('DISTANCEFROMTOP', 2)) * 10.0 + float(row.get('DISTANCEFROMTOP_FRAC1', 0)) / 10000.0
                 )
                 if side == 0:
-                    pins[(round(ox), round(oy - dist))].add('R')
+                    pins[(ox, oy - dist)].add('R')
                 elif side == 1:
-                    pins[(round(ox + ow), round(oy - dist))].add('L')
+                    pins[(ox + ow, oy - dist)].add('L')
                 elif side == 2:
-                    pins[(round(ox + dist), round(oy))].add('D')
+                    pins[(ox + dist, oy)].add('D')
                 else:
-                    pins[(round(ox + dist), round(oy - oh))].add('U')
+                    pins[(ox + dist, oy - oh)].add('U')
     return pins
 
 
@@ -63,22 +93,23 @@ def _directions(point, segments):
     return found
 
 
-def tidy(records):
+def tidy(records, warnings=None):
+    """整理导线并返回新记录列表；零长度导线段会被安全删除，并在 warnings 列表（若提供）中逐条报告。"""
     groups = defaultdict(list)
     segments, vertices, junctions = [], set(), set()
     pins = _pin_hot_ends(records)
+    zero_length = []
     for row in records:
         if row.get('RECORD') == '29':
-            junctions.add((round(float(row['LOCATION.X'])), round(float(row['LOCATION.Y']))))
+            junctions.add((_coord(row, 'LOCATION.X'), _coord(row, 'LOCATION.Y')))
         if row.get('RECORD') != '27':
             continue
-        points = [
-            (round(float(row[f'X{i}'])), round(float(row[f'Y{i}']))) for i in range(1, int(row['LOCATIONCOUNT']) + 1)
-        ]
+        points = [(_coord(row, f'X{i}'), _coord(row, f'Y{i}')) for i in range(1, int(row['LOCATIONCOUNT']) + 1)]
         vertices.update(points)
         style = (row.get('LINEWIDTH', '1'), row.get('COLOR', '8388608'))
         for a, b in zip(points, points[1:]):
             if a == b:
+                zero_length.append(a)
                 continue
             if a[0] != b[0] and a[1] != b[1]:
                 raise ValueError(f'非正交导线：{a} -> {b}')
@@ -87,6 +118,9 @@ def tidy(records):
                 groups[('H', a[1], *style)].append(sorted((a[0], b[0])))
             else:
                 groups[('V', a[0], *style)].append(sorted((a[1], b[1])))
+    if zero_length and warnings is not None:
+        for spot in zero_length:
+            warnings.append(f'已移除零长度导线段：起点与终点重合 ({spot[0] / SCALE:g}, {spot[1] / SCALE:g})')
 
     branch_points, pin_cuts = set(), set()
     for point in vertices | junctions | set(pins):
@@ -126,27 +160,25 @@ def tidy(records):
             cuts = sorted({start, end} | along)
             for lo, hi in zip(cuts, cuts[1:]):
                 a, b = ((lo, position), (hi, position)) if axis == 'H' else ((position, lo), (position, hi))
-                result.append(
-                    {
-                        'RECORD': '27',
-                        'LINEWIDTH': width,
-                        'COLOR': color,
-                        'LOCATIONCOUNT': '2',
-                        'X1': str(a[0]),
-                        'Y1': str(a[1]),
-                        'X2': str(b[0]),
-                        'Y2': str(b[1]),
-                    }
-                )
+                row = {
+                    'RECORD': '27',
+                    'LINEWIDTH': width,
+                    'COLOR': color,
+                    'LOCATIONCOUNT': '2',
+                }
+                row.update(_coord_fields('X1', a[0]))
+                row.update(_coord_fields('Y1', a[1]))
+                row.update(_coord_fields('X2', b[0]))
+                row.update(_coord_fields('Y2', b[1]))
+                result.append(row)
     for x, y in sorted(branch_points):
-        result.append(
-            {
-                'RECORD': '29',
-                'INDEXINSHEET': '-1',
-                'OWNERPARTID': '-1',
-                'LOCATION.X': str(x),
-                'LOCATION.Y': str(y),
-                'COLOR': '8388608',
-            }
-        )
+        row = {
+            'RECORD': '29',
+            'INDEXINSHEET': '-1',
+            'OWNERPARTID': '-1',
+        }
+        row.update(_coord_fields('LOCATION.X', x))
+        row.update(_coord_fields('LOCATION.Y', y))
+        row['COLOR'] = '8388608'
+        result.append(row)
     return result

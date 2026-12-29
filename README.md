@@ -57,7 +57,7 @@
 | 建模与兼容 | 多页层次 `.SchDoc`/`.PrjPcb`（跨系统字节一致）；10 类电力电子符号与 6 套子电路模板；原生库优先；零依赖读取 **KiCad 6–9** `.kicad_sch`/`.kicad_pro`/`.net` | 离线读取 JSON / dump / PnP CSV 及零依赖 **KiCad 6–9** `.kicad_pcb`（含 `Edge.Cuts` 铣槽）；IPC-2152 载流线宽与过孔计算 | 24 类经 **PSIM 2026** 真机校准的元件（含 `XFLIP`/`LABEL` 连通）；Windows 构建包与原生 API 建模求解 |
 | 规则与审查 | 电气审图（悬空/单脚/去耦/相近网名、电压域降额、跨隔离直连、Y 电容、SiC 负压/米勒钳位/开尔文源、保护链、MCU/CAN、BOM、参数一致性） | 12 维审板（双向一致性、隔离铣槽/间距、隔离底 Keepout、载流过孔、SiC 驱动环路、分压下禁铜、热过孔、碰撞/出框、板边距、DFM、锐角、人工签署） | 自动审模型（开关方向、死区重叠、参数数量级、步长合理性、悬空短接）与波形审阅；DFT 2–40 次谐波 `THDi`/`DPF`、纹波、逐开关 `ZVS` |
 | 板厂与规则 | 高压网络与 net class 清单（爬电由 PCB 工程师按标准定） | 4 大板厂预设（`hv-industrial-2oz` / `jlcpcb-4l-2oz` / `jlcpcb-2l` / `pcbway-2oz`）与 KiCad 9+ 高压 `.kicad_dru` | 36 工况批量扫描（176/220/264V × 200/350/500/750V × 20/50/100%）与解析热损估算 |
-| 报告与交付 | JSON / XLSX / DOCX 审图报告、`.xlsx` BOM、`.SchDoc` 副本 `RECORD=209` Note 批注、干净交付目录 | JSON / XLSX / DOCX 审板报告、高对比 SVG/PNG 标注预览图、干净交付目录 | 多工作表波形/谐波/ZVS Excel、36 工况 `sweep_summary.xlsx`、曲线 PNG、干净交付目录 |
+| 报告与交付 | JSON / XLSX / DOCX 审图报告、`.xlsx` BOM、`.SchDoc` 副本 `RECORD=209` Note 批注、干净交付目录 | JSON / XLSX / DOCX 审板报告、白底工程图风格 SVG/PNG 审板预览图、干净交付目录 | 多工作表波形/谐波/ZVS Excel、36 工况 `sweep_summary.xlsx`、曲线 PNG、干净交付目录 |
 
 ## 快速开始
 
@@ -72,7 +72,7 @@ npx -y github:1837620622/ad-psim-pcb
 它会自动：
 
 1. 将三项技能（`ad-schematic`、`ad-pcb`、`psim-simulation`）安装到 `~/.agents/skills` 与 `~/.claude/skills`（检测到 `~/.zcode` 时一并安装）；
-2. 检查 Python 并自动补齐可选 Pillow（用于高清 PNG 预览和波形曲线，无 Pillow 时自动退回标准库 SVG）；
+2. 检查 Python 并自动补齐可选 Pillow（Python 3.11+，用于高清 PNG 预览和波形曲线；未安装时可用 resvg-py 或标准库 SVG）；
 3. 探测本机 Altium Designer、PSIM 与可选 `kicad-cli`。
 
 其他安装命令：
@@ -137,7 +137,7 @@ claude mcp add ad-pcb -- npx -y github:1837620622/ad-psim-pcb mcp --pcb-only    
 
 ## 跨系统与交付规范
 
-- **Windows / macOS / Linux**：规划、预检、审图、审板、KiCad 解析、`.SchDoc`/`.PrjPcb` 生成、`.kicad_dru` 导出、SVG/PNG 渲染、离线预仿真、热损扫描、Excel/Word 报告与交付在全平台均只用 Python 标准库完成（高清 PNG 可选 Pillow）。AD 编译/出图与 PSIM `.psimsch` 建模/求解在 Windows 上通过 `handoff` / `run.bat` / `receive` 或 `package` / `build.bat` 完成。
+- **Windows / macOS / Linux**：规划、预检、审图、审板、KiCad 解析、`.SchDoc`/`.PrjPcb` 生成、`.kicad_dru` 导出、SVG/PNG 渲染、离线预仿真、热损扫描、Excel/Word 报告与交付在全平台均只用 Python 标准库完成（PNG 可选 Pillow 或 resvg-py）。AD 编译/出图与 PSIM `.psimsch` 建模/求解在 Windows 上通过 `handoff` / `run.bat` / `receive` 或 `package` / `build.bat` 完成。
 - **干净交付**：`deliver --clean` 输出的客户目录只包含工程模型、正式图纸、`.xlsx` BOM（如有）、仿真结果（`.smv`/`.csv`/`.xlsx`）和波形曲线，自动拦截所有 JSON、脚本、批处理、日志和压缩包，不打压缩包。
 
 ## 目录结构

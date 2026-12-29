@@ -57,7 +57,7 @@ Anchored on **12 × 1200V SiC MOSFETs** (4 totem-pole PFC + 4 CLLC primary + 4 s
 | Modeling & Compat | Multi-sheet `.SchDoc`/`.PrjPcb` (byte-identical across OSes); 10 power-electronics symbols & 6 subcircuit templates; native library priority; zero-dep **KiCad 6–9** `.kicad_sch`/`.kicad_pro`/`.net` | Offline JSON / dump / PnP CSV & zero-dep **KiCad 6–9** `.kicad_pcb` (with `Edge.Cuts` slots); IPC-2152 trace width & via sizing | 24 elements calibrated on **PSIM 2026** (`XFLIP` & `LABEL` connectivity); Windows build kits & native API simulation |
 | Rules & Review | Electrical review (dangling/single-pin/decoupling/typo nets, voltage derating, cross-isolation shorts, Y-cap totals, SiC negative turn-off / Miller clamp / Kelvin source, protection chain, MCU/CAN, BOM, params sync) | 12-dimension review (sch↔PCB diff, isolation slots/clearance, keepout under isolators, IPC-2152/vias, gate loop, HV divider void, thermal vias, collisions, board-edge, DFM, acute angles, manual sign-off) | Automated pre-save model review (switch polarity, deadtime overlap, parameter magnitude, timestep, dangling/short) & waveform review; DFT 2–40th `THDi`/`DPF`, ripple, per-switch `ZVS` |
 | Fab & Rules | HV net & net class summary (creepage set by PCB engineer per standards) | 4 fab presets (`hv-industrial-2oz` / `jlcpcb-4l-2oz` / `jlcpcb-2l` / `pcbway-2oz`) & KiCad 9+ HV `.kicad_dru` export | 36-point matrix sweep (176/220/264V × 200/350/500/750V × 20/50/100%) with analytical SiC loss estimation |
-| Reports & Delivery | JSON / XLSX / DOCX review reports, `.xlsx` BOM, `RECORD=209` Note-annotated `.SchDoc` copies, clean delivery | JSON / XLSX / DOCX review reports, high-contrast SVG/PNG callout previews, clean delivery | Multi-sheet waveform/harmonics/ZVS Excel, 36-point `sweep_summary.xlsx`, curves PNG, clean delivery |
+| Reports & Delivery | JSON / XLSX / DOCX review reports, `.xlsx` BOM, `RECORD=209` Note-annotated `.SchDoc` copies, clean delivery | JSON / XLSX / DOCX review reports, engineering-drawing-style SVG/PNG review previews, clean delivery | Multi-sheet waveform/harmonics/ZVS Excel, 36-point `sweep_summary.xlsx`, curves PNG, clean delivery |
 
 ## Quick Start
 
@@ -108,7 +108,7 @@ claude mcp add ad-pcb -- npx -y github:1837620622/ad-psim-pcb mcp --pcb-only
 
 ## Cross-OS & Delivery
 
-- Planning, checks, schematic/PCB review, KiCad ingestion, `.SchDoc`/`.PrjPcb` creation, `.kicad_dru` export, SVG/PNG previews, offline linear pre-simulation, sweep matrices and XLSX/DOCX reports run on Windows, macOS and Linux using only the Python standard library (Pillow optional for PNG). Native AD/PSIM execution runs on Windows via `handoff`/`run.bat`/`receive` or `package`/`build.bat`.
+- Planning, checks, schematic/PCB review, KiCad ingestion, `.SchDoc`/`.PrjPcb` creation, `.kicad_dru` export, SVG/PNG previews, offline linear pre-simulation, sweep matrices and XLSX/DOCX reports run on Windows, macOS and Linux using only the Python standard library (Pillow or resvg-py optional for PNG). Native AD/PSIM execution runs on Windows via `handoff`/`run.bat`/`receive` or `package`/`build.bat`.
 - `deliver --clean` copies only project models, native drawings, BOM `.xlsx` (if any), simulation results and waveform curves into the customer folder—never JSON, scripts, batch files, logs or archives.
 
 ## Repository Layout

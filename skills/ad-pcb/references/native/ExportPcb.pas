@@ -5,9 +5,12 @@ Var
     Comp : IPCB_Component;
     Track : IPCB_Track;
     Via : IPCB_Via;
+    Stack : IPCB_LayerStack_V7;
+    LayerObj : IPCB_LayerObject_V7;
     OutLines, Inputs : TStringList;
     PcbPath : String;
-    Mm : Double;
+    Mm, ThickMils : Double;
+    LayerCount, CopperUm, OriginXUm, OriginYUm : Integer;
 Begin
     Mm := 1 / 393700.7874;
     Inputs := TStringList.Create;
@@ -26,11 +29,44 @@ Begin
         Exit;
     End;
     OutLines.Add('META|PCB|' + Board.FileName);
+    LayerCount := 0;
+    CopperUm := 0;
+    Try
+        Stack := Board.LayerStack_V7;
+        If Stack <> Nil Then
+        Begin
+            LayerObj := Stack.FirstLayer;
+            While LayerObj <> Nil Do
+            Begin
+                ThickMils := 0;
+                Try
+                    ThickMils := LayerObj.CopperThickness / 10000.0;
+                Except
+                    ThickMils := 0;
+                End;
+                If ThickMils > 0 Then
+                Begin
+                    LayerCount := LayerCount + 1;
+                    If CopperUm = 0 Then
+                        CopperUm := Round(ThickMils * 25.4);
+                End;
+                LayerObj := Stack.NextLayer(LayerObj);
+            End;
+        End;
+    Except
+        LayerCount := 0;
+    End;
+    If LayerCount <= 0 Then LayerCount := 4;
+    OriginXUm := Round(Board.BoardOutline.BoundingRectangle.Left * Mm * 1000);
+    OriginYUm := Round(Board.BoardOutline.BoundingRectangle.Bottom * Mm * 1000);
     OutLines.Add(
         'BOARD|' +
         FloatToStr(Round((Board.BoardOutline.BoundingRectangle.Right - Board.BoardOutline.BoundingRectangle.Left) * Mm)) + '|' +
-        FloatToStr(Round((Board.BoardOutline.BoundingRectangle.Top - Board.BoardOutline.BoundingRectangle.Bottom) * Mm)) + '|4'
+        FloatToStr(Round((Board.BoardOutline.BoundingRectangle.Top - Board.BoardOutline.BoundingRectangle.Bottom) * Mm)) + '|' +
+        IntToStr(LayerCount)
     );
+    If CopperUm > 0 Then OutLines.Add('COPPER|' + IntToStr(CopperUm));
+    OutLines.Add('ORIGIN|' + IntToStr(OriginXUm) + '|' + IntToStr(OriginYUm));
     Iter := Board.BoardIterator_Create;
     Iter.AddFilter_ObjectSet(MkSet(eComponentObject));
     Iter.AddFilter_LayerSet(AllLayers);

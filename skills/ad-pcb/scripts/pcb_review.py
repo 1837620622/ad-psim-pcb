@@ -315,6 +315,9 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
     bw = float(board.get('width_mm', 240.0))
     bh = float(board.get('height_mm', 140.0))
     copper_oz = float(board.get('copper_oz', 2.0))
+    # 板框原点：板框范围是 [origin_x, origin_x + bw] × [origin_y, origin_y + bh]（默认 0 原点）。
+    origin_x = float(board.get('origin_x_mm', board.get('min_x_mm', 0.0)) or 0.0)
+    origin_y = float(board.get('origin_y_mm', board.get('min_y_mm', 0.0)) or 0.0)
 
     findings = []
     seq = 1
@@ -337,6 +340,19 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
             }
         )
         seq += 1
+
+    if board.get('copper_oz_assumed'):
+        add(
+            '提示',
+            '载流',
+            [],
+            [],
+            'PCB 数据源未提供铜厚，IPC-2152 载流按默认 2oz 估算',
+            '铜厚未知时按 2oz 可能高估载流能力（1oz 需接近两倍线宽）',
+            '在导出数据或 pcb-plan.json 的 board.copper_oz 中明确铜厚后重审',
+            '脚本判',
+            'PCB_COPPER_OZ_ASSUMED',
+        )
 
     # 1. 原理图 ↔ PCB 双向一致性
     pcb_by_ref = {c['ref']: c for c in comps if c.get('ref')}
@@ -689,7 +705,12 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
         a = comps[i]
         ax, ay = float(a.get('x_mm', 0)), float(a.get('y_mm', 0))
         aw, ah = float(a.get('width_mm', 4.0)), float(a.get('height_mm', 4.0))
-        if ax - aw / 2 < 0 or ax + aw / 2 > bw or ay - ah / 2 < 0 or ay + ah / 2 > bh:
+        if (
+            ax - aw / 2 < origin_x
+            or ax + aw / 2 > origin_x + bw
+            or ay - ah / 2 < origin_y
+            or ay + ah / 2 > origin_y + bh
+        ):
             add(
                 '必改',
                 a.get('layer', 'Top'),
@@ -731,14 +752,14 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
         min_edge = cfg['edge_clearance_hv_mm'] if is_hv else cfg['edge_clearance_lv_mm']
         hw = 0.5 * float(tr.get('width_mm', 0.2))
         d_edge = min(
-            tr['x1_mm'] - hw,
-            bw - tr['x1_mm'] - hw,
-            tr['x2_mm'] - hw,
-            bw - tr['x2_mm'] - hw,
-            tr['y1_mm'] - hw,
-            bh - tr['y1_mm'] - hw,
-            tr['y2_mm'] - hw,
-            bh - tr['y2_mm'] - hw,
+            tr['x1_mm'] - origin_x - hw,
+            origin_x + bw - tr['x1_mm'] - hw,
+            tr['x2_mm'] - origin_x - hw,
+            origin_x + bw - tr['x2_mm'] - hw,
+            tr['y1_mm'] - origin_y - hw,
+            origin_y + bh - tr['y1_mm'] - hw,
+            tr['y2_mm'] - origin_y - hw,
+            origin_y + bh - tr['y2_mm'] - hw,
         )
         if d_edge < min_edge:
             sev = '必改' if is_hv and d_edge < 0.8 else '建议'
@@ -836,6 +857,25 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                                 list(s),
                             )
 
+    # 11b. 原生 DRC 违规（有则计入必改，避免 passed 假通过）
+    drc_violations = pcb_ir.get('drc_violations') or []
+    for violation in drc_violations:
+        v = violation if isinstance(violation, dict) else {'detail': str(violation)}
+        rule = str(v.get('rule', '') or 'DRC')
+        level = str(v.get('level', '') or '')
+        detail = str(v.get('detail', '') or '')
+        add(
+            '必改',
+            'DRC',
+            [],
+            [],
+            f'原生 DRC 违规：{rule}' + (f'（{level}）' if level else '') + (f' {detail}' if detail else ''),
+            '原生 DRC 违规须先修正或在 AD/KiCad 中明确豁免',
+            '在 AD/KiCad 中清除该 DRC 违规后重新导出核对',
+            '脚本判',
+            'PCB_DRC_VIOLATION',
+        )
+
     # 12. 人工复核清单
     add(
         '提示',
@@ -882,7 +922,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
         },
         'summary': summary,
         'findings': findings,
-        'drc_violations': pcb_ir.get('drc_violations') or [],
+        'drc_violations': drc_violations,
     }
 
 

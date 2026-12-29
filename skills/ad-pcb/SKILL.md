@@ -1,8 +1,8 @@
 ---
 name: ad-pcb
-description: Review and plan Altium Designer PCBs (.PcbDoc) and KiCad 6-9 PCBs (.kicad_pcb) for high-voltage power electronics (e.g. 7kW SiC PFC + CLLC DC chargers). Computes IPC-2152 trace widths and via arrays, exports Net Class JSON and KiCad 9+ .kicad_dru rules, supports 4 fab presets (hv-industrial-2oz, jlcpcb-4l-2oz, jlcpcb-2l, pcbway-2oz), compares schematic and PCB bidirectionally, runs 12-dimension HV isolation/Keepout/gate-loop/DFM checks, renders high-contrast SVG/PNG previews with issue callouts, and exports JSON/XLSX/DOCX reports. CLI-first with zero idle memory; optional MCP tools available.
+description: Review and plan Altium Designer PCBs (.PcbDoc) and KiCad 6-9 PCBs (.kicad_pcb) for high-voltage power electronics (e.g. 7kW SiC PFC + CLLC DC chargers). Computes IPC-2152 trace widths and via arrays, exports Net Class JSON and KiCad 9+ .kicad_dru rules, supports 4 fab presets (hv-industrial-2oz, jlcpcb-4l-2oz, jlcpcb-2l, pcbway-2oz), compares schematic and PCB bidirectionally, runs 12-dimension HV isolation/Keepout/gate-loop/DFM checks, renders engineering-drawing-style SVG/PNG review previews (frame, zones, title block, board-size callouts, keepout bands and must-fix markers), and exports JSON/XLSX/DOCX reports. CLI-first with zero idle memory; optional MCP tools available.
 license: Proprietary commercial authorization required. See LICENSE.
-compatibility: Python 3.10+ (standard library) for calculations, offline AD/KiCad ingestion, 12-dimension PCB review, SVG rendering, .kicad_dru export and XLSX/DOCX reports on any OS. High-DPI PNG uses Pillow. Native .PcbDoc export requires Windows with Altium Designer.
+compatibility: Python 3.10+ (standard library) for calculations, offline AD/KiCad ingestion, 12-dimension PCB review, SVG rendering, .kicad_dru export and XLSX/DOCX reports on any OS. PNG rendering uses Pillow or resvg-py. Native .PcbDoc export requires Windows with Altium Designer.
 ---
 
 # AD / KiCad PCB（工业级高压电源规划、12 维审板与预览）
@@ -51,7 +51,7 @@ npx -y github:1837620622/ad-psim-pcb pcb review <pcb.json|.kicad_pcb> <out_dir> 
 1. **检查环境 (`env`)**：识别本机 Altium Designer 与可选 `kicad-cli` 可用性。
 2. **载流与规则导出 (`calc` / `rules`)**：生成 IPC-2152 载流表、Net Class 规则 JSON 与 KiCad 9+ 安全 `.kicad_dru`（**刻意不写**无条件通用 clearance 规则以免覆盖高压间距）。
 3. **双轨读取 PCB**：支持 AD `ExportPcb.pas` dump、离线 JSON、Pick&Place CSV 及零依赖 **KiCad 6/7/8/9 `.kicad_pcb`**（含 `Edge.Cuts` 机械开槽）。
-4. **12 维审板与核对 (`review`)**：按目标板厂预设（`--fab`）与原理图（`--sch-ir`）产出 `pcb_review_report.json`/`.xlsx`/`.docx` 与高对比 SVG/PNG 标注图（含冷板边、功能区、黄黑斑马隔离槽、Keepout 禁布区与红圈编号）。
+4. **12 维审板与核对 (`review`)**：按目标板厂预设（`--fab`）与原理图（`--sch-ir`）产出 `pcb_review_report.json`/`.xlsx`/`.docx` 与白底工程图风格 SVG/PNG 审板预览图（图框与分区参考、标题栏、板框尺寸线、隔离槽/Keepout 警示带与必改点红圈编号）。
 5. **人工复核签署**：按 [DFM/DFA 人工复核清单](references/dfm-dfa-checklist.md) 逐条核验并签署。
 6. **整理交付 (`deliver --clean`)**：输出干净客户目录。
 

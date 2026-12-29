@@ -43,7 +43,7 @@ TOOLS = [
     {
         'name': 'pcb_review',
         'description': 'Review PCB layout for schematic-PCB consistency, isolation clearances/slots, current-carrying '
-        'widths/vias, SiC driver loop distance, part collisions and DFM checks. Outputs JSON/XLSX/DOCX/SVG.',
+        'widths/vias, SiC driver loop distance, part collisions and DFM checks. Outputs JSON/XLSX/DOCX/SVG/PNG.',
         'schema': _schema(
             {'target': PATH, 'folder': PATH, 'sch_ir': PATH, 'config': PATH},
             ['target', 'folder'],
@@ -58,13 +58,14 @@ TOOLS = [
     },
     {
         'name': 'pcb_render',
-        'description': 'Render a portable SVG preview of a PCB plan/dump with optional highlighted review findings.',
+        'description': 'Render a portable SVG or PNG preview of a PCB plan/dump with optional highlighted '
+        'review findings.',
         'schema': _schema({'target': PATH, 'output': PATH, 'review_json': PATH}, ['target', 'output']),
         'args': lambda a, m: ['render', a['target'], a['output'], *_opt(a, '--review-json', 'review_json')],
     },
     {
         'name': 'pcb_export',
-        'description': 'Windows + AD: export native .PcbDoc board outline, parts, tracks, vias and DRC to pcb-ir.json.',
+        'description': 'Windows + AD: export native .PcbDoc board outline, parts, tracks and vias to pcb-ir.json.',
         'schema': _schema({'pcbdoc': PATH, 'folder': PATH}, ['pcbdoc', 'folder']),
         'args': lambda a, m: ['export-pcb', a['pcbdoc'], a['folder']],
     },

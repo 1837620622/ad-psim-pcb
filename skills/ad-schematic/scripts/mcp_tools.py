@@ -222,8 +222,8 @@ TOOLS = [
         'remove_part, add_wire {points}, remove_wire {index|touching}, add_label, remove_label, '
         'add_power_port, remove_power_port, set_canvas, shift_all, fit_canvas {margin}, place_text {refs?, all?} '
         '(moves designators/comments that overlap or touch text or graphics to the first collision-free spot; '
-        'all: true first restores the standard positions). Wires '
-        'attached to moved pins are re-routed orthogonally.',
+        'all: true first restores the standard positions). Wire points anchored to pins by name (e.g. "R1.1") '
+        'follow the moved pin; free coordinate wire points are left unchanged.',
         'schema': _schema(
             {
                 'plan': PLAN,

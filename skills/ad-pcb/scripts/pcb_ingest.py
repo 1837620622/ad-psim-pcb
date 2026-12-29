@@ -34,11 +34,12 @@ def ingest_pcb_plan(path):
 
 
 def ingest_pcb_dump(path):
-    """解析 ExportPcb.pas 导出的 UTF-16 结构化 PCB 数据。"""
+    """解析 ExportPcb.pas 导出的 UTF-16 结构化 PCB 数据（含 COPPER 铜厚与 ORIGIN 板框原点行）。"""
     text = _decode_text(path)
     meta = {'source': 'ad_native_pcb_export', 'dump_path': str(path)}
-    board = {'width_mm': 200.0, 'height_mm': 120.0, 'layers': 4, 'copper_oz': 2.0}
-    components, tracks, vias, slots, drc = [], [], [], [], []
+    board = {'width_mm': 200.0, 'height_mm': 120.0, 'layers': 4}
+    components, tracks, vias, slots, drc, warnings = [], [], [], [], [], []
+    copper_um, origin_um = None, None
     for raw in text.splitlines():
         line = raw.strip()
         if not line or '|' not in line:
@@ -51,6 +52,12 @@ def ingest_pcb_dump(path):
             board['width_mm'] = float(p[1])
             board['height_mm'] = float(p[2])
             board['layers'] = int(float(p[3]))
+            if len(p) >= 5 and p[4].strip():
+                board['copper_oz'] = float(p[4])
+        elif tag == 'COPPER' and len(p) >= 2 and p[1].strip():
+            copper_um = float(p[1])
+        elif tag == 'ORIGIN' and len(p) >= 3:
+            origin_um = (float(p[1]), float(p[2]))
         elif tag == 'COMP' and len(p) >= 7:
             components.append(
                 {
@@ -90,6 +97,32 @@ def ingest_pcb_dump(path):
             slots.append({'x1_mm': float(p[1]), 'y1_mm': float(p[2]), 'x2_mm': float(p[3]), 'y2_mm': float(p[4])})
         elif tag == 'DRC' and len(p) >= 4:
             drc.append({'rule': p[1], 'level': p[2], 'detail': '|'.join(p[3:])})
+    if copper_um is not None and copper_um > 0:
+        board['copper_oz'] = round(copper_um / 35.0, 2)
+    elif 'copper_oz' not in board:
+        board['copper_oz'] = 2.0
+        board['copper_oz_assumed'] = True
+        warnings.append('dump 未提供铜厚（缺少 COPPER 行）：载流按默认 2oz 估算，1oz 等薄铜板可能低估所需线宽')
+    if origin_um is not None:
+        ox, oy = origin_um[0] / 1000.0, origin_um[1] / 1000.0
+        if ox or oy:
+            # 归一化到板框局部坐标 [0,width]×[0,height]，避免偏移坐标板出现负的板边距。
+            for comp in components:
+                comp['x_mm'] = round(comp['x_mm'] - ox, 4)
+                comp['y_mm'] = round(comp['y_mm'] - oy, 4)
+            for tr in tracks:
+                tr['x1_mm'], tr['x2_mm'] = round(tr['x1_mm'] - ox, 4), round(tr['x2_mm'] - ox, 4)
+                tr['y1_mm'], tr['y2_mm'] = round(tr['y1_mm'] - oy, 4), round(tr['y2_mm'] - oy, 4)
+            for via in vias:
+                via['x_mm'] = round(via['x_mm'] - ox, 4)
+                via['y_mm'] = round(via['y_mm'] - oy, 4)
+            for slot in slots:
+                slot['x1_mm'], slot['x2_mm'] = round(slot['x1_mm'] - ox, 4), round(slot['x2_mm'] - ox, 4)
+                slot['y1_mm'], slot['y2_mm'] = round(slot['y1_mm'] - oy, 4), round(slot['y2_mm'] - oy, 4)
+            meta['source_origin_mm'] = [round(ox, 4), round(oy, 4)]
+            board['origin_x_mm'], board['origin_y_mm'] = 0.0, 0.0
+    if warnings:
+        meta['warnings'] = warnings
     return {
         'meta': meta,
         'board': board,
@@ -100,6 +133,7 @@ def ingest_pcb_dump(path):
         'vias': vias,
         'net_zones': {},
         'drc_violations': drc,
+        'warnings': warnings,
     }
 
 

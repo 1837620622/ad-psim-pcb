@@ -54,6 +54,19 @@ def environment(ad_exe=None):
     }
 
 
+def _pascal_literal(text):
+    """Pascal 单引号字符串字面量：单引号写成两个单引号。"""
+    return str(text).replace("'", "''")
+
+
+def export_pcb_script(job):
+    """用任务目录内的实际路径替换 ExportPcb.pas 占位符（路径按 Pascal 字面量转义）。"""
+    script = (NATIVE / 'ExportPcb.pas').read_text('ascii')
+    for k, name in (('__INPUTS__', 'inputs.txt'), ('__STATUS__', 'status.txt'), ('__DUMP__', 'dump.txt')):
+        script = script.replace(k, _pascal_literal(Path(job) / name))
+    return script
+
+
 def export_pcb_native(ad_exe, pcb_path, folder, timeout=180.0):
     from pcb_ingest import ingest_pcb_dump
 
@@ -65,11 +78,8 @@ def export_pcb_native(ad_exe, pcb_path, folder, timeout=180.0):
     staged = job / 'board.PcbDoc'
     shutil.copy2(pcb_path, staged)
     (job / 'inputs.txt').write_text(str(staged), encoding='utf-16')
-    script = (NATIVE / 'ExportPcb.pas').read_text('ascii')
-    for k, name in (('__INPUTS__', 'inputs.txt'), ('__STATUS__', 'status.txt'), ('__DUMP__', 'dump.txt')):
-        script = script.replace(k, str(job / name))
     pas = job / 'ExportPcb.pas'
-    pas.write_text(script, encoding='ascii')
+    pas.write_text(export_pcb_script(job), encoding='ascii')
     proj = job / 'Job.PrjScr'
     proj.write_text('[Design]\nVersion=1.0\n[Document1]\nDocumentPath=ExportPcb.pas\n', encoding='ascii')
     arg = f'-RScriptingSystem:RunScript(ProjectName="{proj}"|ProcName="ExportPcb.pas>ExportPcb")'

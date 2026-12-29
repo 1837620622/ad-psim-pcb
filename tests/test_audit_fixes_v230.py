@@ -432,6 +432,7 @@ class PcbRenderEngineeringTests(unittest.TestCase):
 
 
 class FontAndSweepPlotTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec('PIL') is not None, 'Pillow 未安装（Python 3.10 无法安装 Pillow 13）')
     def test_r1_m6_font_fallback_cjk_and_symbols(self):
         faces = canvas._font_faces()
         self.assertIn('cjk', faces, 'Linux/macOS/Windows 至少应发现一种 CJK 字体')

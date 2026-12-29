@@ -2,7 +2,7 @@
 name: psim-simulation
 description: Build, lay out, electrically review and simulate editable PSIM circuits from natural language (including 7kW SiC PFC + CLLC DC chargers). Includes 24 elements calibrated against PSIM 2026.0.0.7209, XFLIP/LABEL net checks, automated pre-save model & waveform review, analytical SiC thermal loss estimation, 36-point operating-matrix sweep to Excel, DFT/THDi/DPF/ripple/ZVS waveform analysis, Windows build kits and native solver execution. CLI-first with zero idle memory; optional MCP tools available.
 license: Proprietary commercial authorization required. See LICENSE.
-compatibility: Python 3.10+ (standard library) for planning, layout check, model/waveform review, thermal loss, sweep planning, offline linear pre-simulation, SVG rendering and XLSX/DOCX reports on any OS. High-DPI PNG uses Pillow. Native .psimsch creation and solving require Windows with PSIM and its Python API.
+compatibility: Python 3.10+ (standard library) for planning, layout check, model/waveform review, thermal loss, sweep planning, offline linear pre-simulation, SVG rendering and XLSX/DOCX reports on any OS. PNG rendering uses Pillow or resvg-py. Native .psimsch creation and solving require Windows with PSIM and its Python API.
 ---
 
 # PSIM 建模、排版、自动审阅与工业级仿真

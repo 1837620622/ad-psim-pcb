@@ -1,5 +1,22 @@
 # 更新记录 / Changelog
 
+## [2.3.1] - 2026-12-30
+
+### 第四轮审计最小修复（逻辑、CI 与文档对齐） / Round-4 Minimal Fixes
+
+- **CI Python 3.10**：`tests/test_audit_fixes_v230.py` 的 `test_r1_m6_font_fallback_cjk_and_symbols` 增加 `@unittest.skipUnless(find_spec('PIL')...)` 守卫（3.10 无法安装 Pillow 13，此前为 CI 唯一 error）。
+- **原理图导线分数坐标（`tidy_wires.py` / `plan_tools.py`）**：按「整数 + `*_FRAC`/100000」读写导线与引脚/节点坐标（与 `schdoc.point` 一致），.5/.75 格导线不再截断导致标号/电源端口浮空；`tidy` 接受可选 `warnings` 列表并逐条报告被移除的零长度导线段（不再静默丢弃；保留 7kW 样例中引脚锤点重合的无操作段归一化）。
+- **IntLib 内嵌库流（`library_resolver.py`）**：`load_intlib` 先解出首字节 `0x02`+zlib 或 `0x00`+未压缩的 CFB 流（也兼容直接 CFB）再解析；普通 `.SchLib`/`.PcbLib` 路径不变。
+- **原生 PCB 导出与审板**：
+  - `native_pcb.py` 生成脚本时按 Pascal 字面量转义路径单引号（`'` → `''`）；
+  - `ExportPcb.pas` 从 `LayerStack_V7` 读取铜层数与顶层铜厚，输出 `COPPER|<µm>` 与 `ORIGIN|<x_µm>|<y_µm>`（读取失败回退 4 层且不输出铜厚）；
+  - `pcb_ingest.py` 解析 `COPPER`/`ORIGIN` 并把坐标归一化到板框局部坐标；缺铜厚时保留 2oz 默认但写入 `warnings` 与 `board.copper_oz_assumed`；
+  - `pcb_review.py` 支持非零板框原点（`origin_x_mm`/`min_x_mm` 等，修复偏移板 `-82mm` 板边误报）、对 `copper_oz_assumed` 给出提示，`drc_violations` 非空时逐条记为必改并令 `passed=false`。
+- **BOM（`bom_export.py`）**：`check_bom_completeness` 新增重复位号错误 `BOM_DUPLICATE_REF`；`dnp: true` 器件免必填字段且不计入汇总数量（明细页 `DNP` 列标注）；`export_bom_xlsx` docstring 对齐实际 8 项归并键。
+- **MCP 描述修正**：`ad_edit`（导线不再声称自动正交重布）、`pcb_export`（不再声称导出 DRC）、`pcb_render`（SVG/PNG）、`pcb_review`（输出含 PNG）。
+- **文档对齐**：三个 `SKILL.md` 与 `README.md`/`README.en.md` 更新白底工程图预览描述、PNG 后端（Pillow 或 resvg-py）与 BOM `dnp`/重复位号说明；`package.json`/`.claude-plugin/plugin.json` 版本对齐 2.3.1。
+- **测试**：新增 `tests/test_audit_fixes_v231.py`；有 Pillow 与无 Pillow + `resvg-py`（CI 3.10 等价）两套环境全量通过；`ruff format --check` / `ruff check` 通过。
+
 ## [2.3.0] - 2026-12-29
 
 ### 第三轮审计修复 + 工程图级渲染升级 / Round-3 Audit Fixes & Engineering-Grade Rendering
