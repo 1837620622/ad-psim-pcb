@@ -314,7 +314,7 @@ def _parse_length_mm(raw, header_unit='', decimal_comma=False):
     if not m:
         return None
     unit = m.group(2).lower()
-    if unit in ('', 'mm'):
+    if not unit:
         unit = (header_unit or 'mm').lower()
     if unit not in _UNIT_TO_MM:
         return None

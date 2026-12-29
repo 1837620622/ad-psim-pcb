@@ -123,6 +123,12 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
 - **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
 
+## v2.3.0–v2.3.2 深度审计收口 / Audit Hardening
+
+- **v2.3.0–v2.3.1**（用户提交并合入 `main`）：加固 PCB 安规几何（交叉线段、隔槽横切覆盖、Liang–Barsky Keepout、`AC_IN__SEC_HV`/`SEC_HV__PE`）、PnP CSV 多格式与编码、工程图风格白底 PCB/效率曲线渲染、CJK 字体回退、KiCad 0 网阻断、`PSIM` 零死区重叠检测、IntLib zlib 流解析、`ExportPcb.pas` 铜厚/原点行与 BOM `dnp`/重复位号校验，并在 `a1862e3` 使主 `checks` 8/8 绿灯。
+- **v2.3.2**（本轮审计修复）：打通原理图 `_FRAC` 分数坐标全链路（`schdoc.py`/`tidy_wires.py`/`check_layout.py`/`design_ingest.py`，含负坐标朝零截断）、补全 `pcb_render.py` 非零板框原点、修复 `pcb_review.py` 旋转器件包围盒与孤立高压过孔隔槽检查、修复 `pcb_ingest.py` PnP 单元格显式 `mm` 被表头 `(mil)` 覆盖、保留 `ExportPcb.pas` `BOARD|` 小数精度并优先 `eTopLayer` 铜厚、打通 `dnp` 全链路规则一致（`design_ingest`/`review_engine`/`pcb_review`/`bom_export`）、统一 5 处版本号为 `2.3.2`、清理 `.gitignore` 残留；新增 `tests/test_audit_fixes_v232.py`。
+- **仍未在真机验证项**：`ExportPcb.pas`（含新增 `LayerStack_V7`/`ORIGIN`/`COPPER` 逻辑）与 `ApplyPcbRules.pas` 尚未在真实客户 `.PcbDoc` 实测；PSIM `DEVICE_MOSFET1` 原生热模块及 `kicad-cli` 原生 ERC/DRC 仍未实测；所有审查/预检/编译通过均不构成可投板或安规认证结论。
+
 ## 待在 Windows 上复验 / Pending native re-check
 
 1.3.0 的以下部分只在 Linux 上做了可移植测试：

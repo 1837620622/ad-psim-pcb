@@ -431,8 +431,16 @@ class Sheet:
                 raise ValueError(f'非正交导线：{a} -> {b}')
         values = {'LINEWIDTH': width, 'COLOR': color, 'LOCATIONCOUNT': len(points)}
         for i, (x, y) in enumerate(points, 1):
-            values[f'X{i}'] = round(x, 3)
-            values[f'Y{i}'] = round(y, 3)
+            for axis, val in (('X', x), ('Y', y)):
+                if float(val).is_integer():
+                    values[f'{axis}{i}'] = int(val) if isinstance(val, int) else round(val, 3)
+                else:
+                    ticks = int(round(float(val) * 100000))
+                    whole = int(ticks / 100000)
+                    frac = ticks - whole * 100000
+                    values[f'{axis}{i}'] = whole
+                    if frac:
+                        values[f'{axis}{i}_FRAC'] = frac
         return self.add(27, **values)
 
     def line(self, a, b, owner=None, color=128, width=1):
@@ -465,28 +473,39 @@ class Sheet:
             values.update(OWNERINDEX=owner - 1, OWNERPARTID=1, OWNERPARTDISPLAYMODE=0, ISNOTACCESIBLE='T')
         return self.add(14, **values)
 
+    @staticmethod
+    def _coord_kv(key, val):
+        """坐标整数时保持原样；非整数浮点按 AD 原生朝零截断拆分 *_FRAC（SCALE=100000）。"""
+        if isinstance(val, float) and not val.is_integer():
+            ticks = int(round(val * 100000))
+            whole = int(ticks / 100000)
+            frac = ticks - whole * 100000
+            out = {key: whole}
+            if frac:
+                out[f'{key}_FRAC'] = frac
+            return out
+        return {key: int(val) if isinstance(val, float) and val.is_integer() else val}
+
     def label(self, x, y, text, orientation=0):
-        return self.add(
-            25,
-            INDEXINSHEET=-1,
-            OWNERPARTID=-1,
-            **{'LOCATION.X': x, 'LOCATION.Y': y, 'COLOR': 128, 'FONTID': 1, 'TEXT': text, 'ORIENTATION': orientation},
-        )
+        vals = {}
+        vals.update(self._coord_kv('LOCATION.X', x))
+        vals.update(self._coord_kv('LOCATION.Y', y))
+        vals.update({'COLOR': 128, 'FONTID': 1, 'TEXT': text, 'ORIENTATION': orientation})
+        return self.add(25, INDEXINSHEET=-1, OWNERPARTID=-1, **vals)
 
     def junction(self, p):
-        return self.add(
-            29, INDEXINSHEET=-1, OWNERPARTID=-1, **{'LOCATION.X': p[0], 'LOCATION.Y': p[1], 'COLOR': 8388608}
-        )
+        vals = {}
+        vals.update(self._coord_kv('LOCATION.X', p[0]))
+        vals.update(self._coord_kv('LOCATION.Y', p[1]))
+        vals['COLOR'] = 8388608
+        return self.add(29, INDEXINSHEET=-1, OWNERPARTID=-1, **vals)
 
     def power(self, x, y, name, ground=False):
-        return self.add(
-            17,
-            INDEXINSHEET=-1,
-            OWNERPARTID=-1,
-            STYLE=4 if ground else 2,
-            SHOWNETNAME='T',
-            **{'LOCATION.X': x, 'LOCATION.Y': y, 'ORIENTATION': 3 if ground else 1, 'COLOR': 128, 'TEXT': name},
-        )
+        vals = {}
+        vals.update(self._coord_kv('LOCATION.X', x))
+        vals.update(self._coord_kv('LOCATION.Y', y))
+        vals.update({'ORIENTATION': 3 if ground else 1, 'COLOR': 128, 'TEXT': name})
+        return self.add(17, INDEXINSHEET=-1, OWNERPARTID=-1, STYLE=4 if ground else 2, SHOWNETNAME='T', **vals)
 
     def _part(self, ref, library, x, y, **extra):
         return self.add(
@@ -538,6 +557,10 @@ class Sheet:
         self.pins[ref] = {}
         for number, pin_name, x, y, direction, electrical in pins:
             dx, dy = DIRECTIONS[direction]
+            pin_vals = {}
+            pin_vals.update(self._coord_kv('LOCATION.X', x))
+            pin_vals.update(self._coord_kv('LOCATION.Y', y))
+            pin_vals.update({'NAME': pin_name, 'DESIGNATOR': number, 'SWAPIDPART': 1, 'COLOR': 0})
             self.add(
                 2,
                 OWNERINDEX=idx - 1,
@@ -546,14 +569,7 @@ class Sheet:
                 ELECTRICAL=electrical,
                 PINCONGLOMERATE=56 + direction,
                 PINLENGTH=pin_length,
-                **{
-                    'LOCATION.X': x,
-                    'LOCATION.Y': y,
-                    'NAME': pin_name,
-                    'DESIGNATOR': number,
-                    'SWAPIDPART': 1,
-                    'COLOR': 0,
-                },
+                **pin_vals,
             )
             self.pins[ref][str(number)] = (x + dx * pin_length, y + dy * pin_length)
         # 位号在框上方、注释在框下方，不压框线和引脚名。

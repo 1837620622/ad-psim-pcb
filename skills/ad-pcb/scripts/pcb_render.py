@@ -199,6 +199,8 @@ def _build_scene(pcb_ir, review_report, scale):
     board = pcb_ir.get('board') or {}
     bw = float(board.get('width_mm', 240.0))
     bh = float(board.get('height_mm', 140.0))
+    origin_x = float(board.get('origin_x_mm', board.get('min_x_mm', 0.0)) or 0.0)
+    origin_y = float(board.get('origin_y_mm', board.get('min_y_mm', 0.0)) or 0.0)
     layers = int(board.get('layers', 4))
     copper_oz = float(board.get('copper_oz', 2.0))
     comps = pcb_ir.get('components') or []
@@ -230,7 +232,7 @@ def _build_scene(pcb_ir, review_report, scale):
     by0 = fin + pad_top
 
     def pt(x, y):
-        return bx0 + x * S, by0 + (bh - y) * S
+        return bx0 + (x - origin_x) * S, by0 + (bh - (y - origin_y)) * S
 
     items = []
 
@@ -424,8 +426,8 @@ def _build_scene(pcb_ir, review_report, scale):
 
     # ---------------- 顶边散热冷板安装带示意（大板，TI TIDA-01604 / PMP22650 工业布局规范） ----------------
     if bw >= 200 and bh >= 80:
-        hx1, hy1 = pt(60, bh)
-        hx2, hy2 = pt(min(232.0, bw - 8.0), bh - 4.5)
+        hx1, hy1 = pt(origin_x + 60, origin_y + bh)
+        hx2, hy2 = pt(origin_x + min(232.0, bw - 8.0), origin_y + bh - 4.5)
         items.append(
             (
                 'rect',

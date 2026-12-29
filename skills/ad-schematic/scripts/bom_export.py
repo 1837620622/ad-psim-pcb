@@ -184,5 +184,6 @@ def export_bom_xlsx(parts, path):
         'bom_xlsx': str(out),
         'unique_lines': len(summary_rows),
         'total_parts': len(parts),
+        'active_parts': len(active),
         'dnp_parts': len(parts) - len(active),
     }

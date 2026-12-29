@@ -272,6 +272,18 @@ def _dist_comp(a, b):
     return math.hypot(a.get('x_mm', 0.0) - b.get('x_mm', 0.0), a.get('y_mm', 0.0) - b.get('y_mm', 0.0))
 
 
+def _effective_bbox_mm(comp, default_w=4.0, default_h=4.0):
+    """按器件 rotation 计算轴对齐外包络尺寸 (eff_w, eff_h)。"""
+    w = float(comp.get('width_mm', default_w))
+    h = float(comp.get('height_mm', default_h))
+    rot = float(comp.get('rotation', 0.0) or 0.0)
+    if abs(rot) < 1e-6:
+        return w, h
+    rad = math.radians(rot)
+    c, s = abs(math.cos(rad)), abs(math.sin(rad))
+    return w * c + h * s, w * s + h * c
+
+
 def _zone_of_net(net, net_zones):
     if net in net_zones:
         return net_zones[net]
@@ -359,6 +371,8 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
     sch_by_ref = {c['ref']: c for c in (sch_components or []) if c.get('ref')}
     if sch_components is not None:
         for ref in sorted(set(sch_by_ref) - set(pcb_by_ref)):
+            if sch_by_ref[ref].get('dnp'):
+                continue
             add(
                 '必改',
                 '一致性',
@@ -435,7 +449,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                 }
             )
 
-    has_pri_sec = bool(zone_tracks.get('PRI_HV') and zone_tracks.get('SEC_HV'))
+    has_pri_sec = bool(zone_objs.get('PRI_HV') and zone_objs.get('SEC_HV'))
     if has_pri_sec and cfg.get('require_isolation_slot') and not slots:
         add(
             '必改',
@@ -492,7 +506,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
         barriers = [c for c in comps if str(c.get('role', '')).lower() in ('isolator', 'transformer')]
         for b in barriers:
             bx, by = float(b.get('x_mm', 0.0)), float(b.get('y_mm', 0.0))
-            bw_c, bh_c = float(b.get('width_mm', 8.0)), float(b.get('height_mm', 8.0))
+            bw_c, bh_c = _effective_bbox_mm(b, 8.0, 8.0)
             # 取器件中心 50% 宽度作为加强绝缘内部禁布带（避免误报两侧焊盘引线）
             kx1, kx2 = bx - bw_c * 0.25, bx + bw_c * 0.25
             ky1, ky2 = by - bh_c * 0.45, by + bh_c * 0.45
@@ -654,7 +668,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
             hv_div_res.append(c)
     for r in hv_div_res:
         rx, ry = float(r.get('x_mm', 0.0)), float(r.get('y_mm', 0.0))
-        rw, rh = float(r.get('width_mm', 5.0)), float(r.get('height_mm', 3.0))
+        rw, rh = _effective_bbox_mm(r, 5.0, 3.0)
         for tr in tracks:
             if _zone_of_net(tr.get('net', ''), net_zones) == 'LV_CTRL' and _seg_intersects_rect(
                 (tr['x1_mm'], tr['y1_mm']),
@@ -704,7 +718,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
     for i in range(len(comps)):
         a = comps[i]
         ax, ay = float(a.get('x_mm', 0)), float(a.get('y_mm', 0))
-        aw, ah = float(a.get('width_mm', 4.0)), float(a.get('height_mm', 4.0))
+        aw, ah = _effective_bbox_mm(a, 4.0, 4.0)
         if (
             ax - aw / 2 < origin_x
             or ax + aw / 2 > origin_x + bw
@@ -727,10 +741,11 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
             b = comps[j]
             if a.get('layer', 'Top') != b.get('layer', 'Top'):
                 continue
+            bw_e, bh_e = _effective_bbox_mm(b, 4.0, 4.0)
             dx = abs(ax - float(b.get('x_mm', 0)))
             dy = abs(ay - float(b.get('y_mm', 0)))
-            min_dx = 0.5 * (aw + float(b.get('width_mm', 4.0)))
-            min_dy = 0.5 * (ah + float(b.get('height_mm', 4.0)))
+            min_dx = 0.5 * (aw + bw_e)
+            min_dy = 0.5 * (ah + bh_e)
             if dx < min_dx * 0.9 and dy < min_dy * 0.9:
                 add(
                     '必改',

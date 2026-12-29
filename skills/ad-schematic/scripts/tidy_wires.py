@@ -24,8 +24,9 @@ def _scaled(value):
 
 
 def _coord_fields(prefix, ticks):
-    """把整数刻度拆回整数部分和 *_FRAC（FRAC 为 0 时不写，保持原有整数记录不变）。"""
-    whole, frac = divmod(ticks, SCALE)
+    """把整数刻度拆回整数部分和 *_FRAC（朝零截断以对齐 AD 负坐标；FRAC 为 0 时不写，保持整数记录不变）。"""
+    whole = int(ticks / SCALE)
+    frac = ticks - whole * SCALE
     fields = {prefix: str(whole)}
     if frac:
         fields[f'{prefix}_FRAC'] = str(frac)

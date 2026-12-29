@@ -388,30 +388,67 @@ def _parse_int(value, default=0):
         return default
 
 
+_COORD_SCALE = 100000
+
+
+def _coord_val(rec, key, default=0.0):
+    """读取坐标（整数部分 + key_FRAC/100000，与 schdoc.point 一致）。"""
+    try:
+        whole = float(rec.get(key, default) or 0.0)
+    except (TypeError, ValueError):
+        whole = float(default)
+    try:
+        frac = float(rec.get(f'{key}_FRAC', 0.0) or 0.0)
+    except (TypeError, ValueError):
+        frac = 0.0
+    return whole + frac / _COORD_SCALE
+
+
+def _qpt(x, y):
+    """量化为 1/100000 整数坐标元组，兼顾分数格精度与 O(1) 并查集哈希性能。"""
+    return (int(round(float(x) * _COORD_SCALE)), int(round(float(y) * _COORD_SCALE)))
+
+
+def _is_dnp_flag(value):
+    if isinstance(value, bool):
+        return value
+    return str(value or '').strip().lower() in ('1', 'true', 'yes', 'y', 'dnp', 'dni')
+
+
+def _params_mark_dnp(params):
+    for k, v in (params or {}).items():
+        uk = str(k or '').strip().upper()
+        if uk in ('DNP', 'DNI', 'DO NOT POPULATE') and _is_dnp_flag(v):
+            return True
+        if uk in ('FITTED', 'POPULATE', 'MOUNT') and str(v or '').strip().lower() in ('0', 'false', 'no', 'n', 'dnp'):
+            return True
+    return False
+
+
 def _entry_anchor(sym_rec, entry_rec):
-    """计算 SheetEntry（RECORD=16）或 HarnessEntry（RECORD=216）的外端连接坐标。"""
+    """计算 SheetEntry（RECORD=16）或 HarnessEntry（RECORD=216）的外端连接量化坐标。"""
     if 'LOCATION.X' in entry_rec and 'LOCATION.Y' in entry_rec:
-        return (round(float(entry_rec['LOCATION.X'])), round(float(entry_rec['LOCATION.Y'])))
-    sx = float(sym_rec.get('LOCATION.X', 0))
-    sy = float(sym_rec.get('LOCATION.Y', 0))
-    sw = float(sym_rec.get('XSIZE', 0))
-    sh = float(sym_rec.get('YSIZE', 0))
+        return _qpt(_coord_val(entry_rec, 'LOCATION.X'), _coord_val(entry_rec, 'LOCATION.Y'))
+    sx = _coord_val(sym_rec, 'LOCATION.X')
+    sy = _coord_val(sym_rec, 'LOCATION.Y')
+    sw = float(sym_rec.get('XSIZE', 0) or 0)
+    sh = float(sym_rec.get('YSIZE', 0) or 0)
     side = _parse_int(entry_rec.get('SIDE', 0))
     dist = _parse_int(entry_rec.get('DISTANCEFROMTOP', 0)) * 10.0 + (
         float(entry_rec.get('DISTANCEFROMTOP_FRAC1', 0) or 0) / 10000.0
     )
     if side == 0:
-        return (round(sx), round(sy - dist))
+        return _qpt(sx, sy - dist)
     if side == 1:
-        return (round(sx + sw), round(sy - dist))
+        return _qpt(sx + sw, sy - dist)
     if side == 2:
-        return (round(sx + dist), round(sy))
+        return _qpt(sx + dist, sy)
     if side == 3:
-        return (round(sx + dist), round(sy - sh))
-    return (round(sx), round(sy))
+        return _qpt(sx + dist, sy - sh)
+    return _qpt(sx, sy)
 
 
-def _point_on_rect_border(pt, rect, tol=2):
+def _point_on_rect_border(pt, rect, tol=2 * _COORD_SCALE):
     px, py = pt
     x1, y1, x2, y2 = rect
     on_lr = (abs(px - x1) <= tol or abs(px - x2) <= tol) and (y1 - tol <= py <= y2 + tol)
@@ -458,13 +495,14 @@ def _extract_schdoc_file(path):
         elif kind == '15':
             sheet_symbols[idx] = {'record': rec, 'sheet': sheet_name, 'name': '', 'filename': '', 'entries': []}
         elif kind == '215':
-            x = float(rec.get('LOCATION.X', 0))
-            y = float(rec.get('LOCATION.Y', 0))
-            w = float(rec.get('XSIZE', 0))
-            h = float(rec.get('YSIZE', 0))
+            x = _coord_val(rec, 'LOCATION.X')
+            y = _coord_val(rec, 'LOCATION.Y')
+            w = float(rec.get('XSIZE', 0) or 0)
+            h = float(rec.get('YSIZE', 0) or 0)
+            q1, q2 = _qpt(min(x, x + w), min(y, y - h)), _qpt(max(x, x + w), max(y, y - h))
             harness_connectors[idx] = {
                 'record': rec,
-                'rect': (min(x, x + w), min(y, y - h), max(x, x + w), max(y, y - h)),
+                'rect': (q1[0], q1[1], q2[0], q2[1]),
                 'entries': [],
             }
         if 'OWNERINDEX' in rec:
@@ -535,6 +573,7 @@ def _extract_schdoc_file(path):
                 'pins': [],
                 'location': [round(float(rec.get('LOCATION.X', 0))), round(float(rec.get('LOCATION.Y', 0)))],
                 'is_net_tie': is_net_tie,
+                'dnp': _params_mark_dnp(params),
             }
         else:
             comp_by_ref[ref]['params'].update(params)
@@ -542,6 +581,8 @@ def _extract_schdoc_file(path):
                 comp_by_ref[ref]['footprint'] = footprint
             if is_net_tie:
                 comp_by_ref[ref]['is_net_tie'] = True
+            if _params_mark_dnp(params):
+                comp_by_ref[ref]['dnp'] = True
 
         for r in desc:
             if r.get('RECORD') != '2':
@@ -553,7 +594,7 @@ def _extract_schdoc_file(path):
                 continue
             flags = _parse_int(r.get('PINCONGLOMERATE', 0), 0)
             is_hidden = bool(flags & 4) or str(r.get('ISHIDDEN', '')).upper() == 'T'
-            hot = tuple(round(v) for v in pin_end(r))
+            hot = _qpt(*pin_end(r))
             elec = ELECTRICAL_NAMES.get(_parse_int(r.get('ELECTRICAL', 4), 4), 'passive')
             pin_info = {
                 'number': r.get('DESIGNATOR', ''),
@@ -609,27 +650,27 @@ def _extract_schdoc_file(path):
         kind = rec.get('RECORD')
         if kind == '27':
             cnt = _parse_int(rec.get('LOCATIONCOUNT', 0), 0)
-            pts = [(round(float(rec[f'X{i}'])), round(float(rec[f'Y{i}']))) for i in range(1, cnt + 1)]
+            pts = [_qpt(_coord_val(rec, f'X{i}'), _coord_val(rec, f'Y{i}')) for i in range(1, cnt + 1)]
             wires.extend((a, b) for a, b in zip(pts, pts[1:]) if a != b)
         elif kind == '26':
             cnt = _parse_int(rec.get('LOCATIONCOUNT', 0), 0)
-            pts = [(round(float(rec[f'X{i}'])), round(float(rec[f'Y{i}']))) for i in range(1, cnt + 1)]
+            pts = [_qpt(_coord_val(rec, f'X{i}'), _coord_val(rec, f'Y{i}')) for i in range(1, cnt + 1)]
             bus_segs.extend((a, b) for a, b in zip(pts, pts[1:]) if a != b)
         elif kind == '37':
             bus_entries.append(
                 (
-                    (round(float(rec.get('LOCATION.X', 0))), round(float(rec.get('LOCATION.Y', 0)))),
-                    (round(float(rec.get('CORNER.X', 0))), round(float(rec.get('CORNER.Y', 0)))),
+                    _qpt(_coord_val(rec, 'LOCATION.X'), _coord_val(rec, 'LOCATION.Y')),
+                    _qpt(_coord_val(rec, 'CORNER.X'), _coord_val(rec, 'CORNER.Y')),
                 )
             )
         elif kind == '217':
             cnt = _parse_int(rec.get('LOCATIONCOUNT', 0), 0)
-            pts = [(round(float(rec[f'X{i}'])), round(float(rec[f'Y{i}']))) for i in range(1, cnt + 1)]
+            pts = [_qpt(_coord_val(rec, f'X{i}'), _coord_val(rec, f'Y{i}')) for i in range(1, cnt + 1)]
             harness_segs.extend((a, b) for a, b in zip(pts, pts[1:]) if a != b)
         elif kind == '25':
-            labels.append({'name': rec.get('TEXT', '').strip(), 'at': tuple(round(v) for v in point(rec))})
+            labels.append({'name': rec.get('TEXT', '').strip(), 'at': _qpt(*point(rec))})
         elif kind == '17':
-            power_ports.append({'name': rec.get('TEXT', '').strip(), 'at': tuple(round(v) for v in point(rec))})
+            power_ports.append({'name': rec.get('TEXT', '').strip(), 'at': _qpt(*point(rec))})
         elif kind == '18':
             px, py = point(rec)
             w = float(rec.get('WIDTH', 60))
@@ -637,18 +678,18 @@ def _extract_schdoc_file(path):
                 {
                     'sheet': sheet_name,
                     'name': rec.get('NAME', '').strip(),
-                    'at': (round(px), round(py)),
-                    'end': (round(px + w), round(py)),
+                    'at': _qpt(px, py),
+                    'end': _qpt(px + w, py),
                     'io_type': _parse_int(rec.get('IOTYPE', 3), 3),
                 }
             )
         elif kind == '225':
             nm = (rec.get('TEXT') or rec.get('NAME') or '').strip()
-            off_sheets.append({'sheet': sheet_name, 'name': nm, 'at': tuple(round(v) for v in point(rec))})
+            off_sheets.append({'sheet': sheet_name, 'name': nm, 'at': _qpt(*point(rec))})
         elif kind == '22':
-            no_erc_pts.append(tuple(round(v) for v in point(rec)))
+            no_erc_pts.append(_qpt(*point(rec)))
         elif kind == '29':
-            junctions.append(tuple(round(v) for v in point(rec)))
+            junctions.append(_qpt(*point(rec)))
 
     # 1.5: 坐标哈希 + 水平/垂直线段桶索引 + 按秩路径压缩并查集（彻底取代三重循环与 list.index）
     h_segs = defaultdict(list)  # y -> [(x1, x2, wire_id)]
@@ -931,12 +972,26 @@ def _extract_schdoc_file(path):
         if matched_pins:
             for mp in matched_pins:
                 no_erc.append(
-                    {'sheet': sheet_name, 'at': list(pt), 'ref': mp['ref'], 'pin': mp['number'], 'net': mp['net']}
+                    {
+                        'sheet': sheet_name,
+                        'at': [pt[0] / _COORD_SCALE, pt[1] / _COORD_SCALE],
+                        'ref': mp['ref'],
+                        'pin': mp['number'],
+                        'net': mp['net'],
+                    }
                 )
         else:
             wids = wires_at_point(pt)
             net_name = pick_local_name(uf.find(('w', wids[0]))) if wids else ''
-            no_erc.append({'sheet': sheet_name, 'at': list(pt), 'ref': '', 'pin': '', 'net': net_name})
+            no_erc.append(
+                {
+                    'sheet': sheet_name,
+                    'at': [pt[0] / _COORD_SCALE, pt[1] / _COORD_SCALE],
+                    'ref': '',
+                    'pin': '',
+                    'net': net_name,
+                }
+            )
 
     # Net Tie 登记（保持两侧网络独立，绝不短接）
     net_ties = []
@@ -1290,6 +1345,7 @@ def ingest_plan(plan_path):
                 'domain': str(part.get('domain', '')),
                 'isolation_zone': str(part.get('isolation_zone', '')),
                 'role': str(part.get('role', '')),
+                'dnp': _is_dnp_flag(part.get('dnp')) or _params_mark_dnp(part.get('params')),
                 'location': part.get('at') or (part.get('body')[:2] if part.get('body') else None),
                 'params': dict(part.get('params') or {}),
                 'pins': pins,

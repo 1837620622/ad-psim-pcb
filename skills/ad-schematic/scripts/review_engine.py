@@ -638,6 +638,8 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
 
     # ================================================================ 2. 器件应力
     for comp in components:
+        if comp.get('dnp'):
+            continue
         ctype = _comp_type(comp)
         if ctype not in ('cap', 'diode', 'mosfet', 'res'):
             continue
@@ -1509,6 +1511,8 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
     # ================================================================ 7. BOM 检查
     val_to_mpns = defaultdict(set)
     for comp in components:
+        if comp.get('dnp'):
+            continue
         ref = comp['ref']
         sheet = comp.get('sheet', '')
         mpn = str(comp.get('mpn', '')).strip()

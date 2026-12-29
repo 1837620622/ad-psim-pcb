@@ -1,5 +1,23 @@
 # 更新记录 / Changelog
 
+## [2.3.2] - 2026-12-30
+
+### 深度审计收口修复（FRAC 全链路 / PCB 原点与旋转 / PnP 单位 / DNP 一致性 / 版本号对齐）
+
+- **原理图 `_FRAC` 分数坐标全链路打通**：
+  - `check_layout.py` 新增 `coord()` 并升级 `RECORD=14`/`6`/`7`/`27` 读取逻辑，`.5`/`.75` 格导线不再误报 `DANGLING_WIRE`；
+  - `design_ingest.py` 新增 `_coord_val()` 与 `_qpt()`（`1/100000` 量化整数哈希），统一引脚热端、导线、总线、`BusEntry`、线束、标号、电源端口、离图连接器、端口、`NoERC`、结点及 `SheetEntry` 坐标空间，同步将 `_point_on_rect_border` 默认容差对齐至 `2 * _COORD_SCALE`；
+  - `tidy_wires.py` `_coord_fields()` 与 `schdoc.py` `Sheet.wire()` 改用朝零截断拆分 `whole` / `*_FRAC`（负小数坐标符合 AD 原生规范，整数坐标保持字节完全不变）。
+- **PCB 渲染、审板、读取与原生导出修复**：
+  - `pcb_render.py` 支持非零板框原点（`origin_x_mm` / `min_x_mm`），修复偏移板渲染时器件与必改红圈飞出板框；
+  - `pcb_review.py` 新增 `_effective_bbox_mm()` 按 `rotation` 计算有效轴对齐包围盒（应用于 Keepout、分压电阻禁铜、器件出框与碰撞检查）；`has_pri_sec` 改查 `zone_objs` 以覆盖仅有高压过孔无走线场景；
+  - `pcb_ingest.py` 修复 `_parse_length_mm()` 中单元格显式 `mm` 后缀被表头 `(mil)` 覆盖的单位 bug；
+  - `ExportPcb.pas` 移除 `BOARD|` 宽高 `Round(...)` 截断以保留毫米小数精度，并在 `LayerStack_V7` 中优先读取 `eTopLayer` 铜厚。
+- **DNP 全链路规则一致**：
+  - `design_ingest.py` 从计划 JSON 与 SchDoc 参数（`DNP`/`DNI`/`Fitted`/`Populate`）透传 `dnp` 字段；
+  - `review_engine.py` 对 DNP 器件豁免 `BOM_MISSING_MPN` / `BOM_MISSING_FOOTPRINT` 及缺耐压/电流告警；`pcb_review.py` 对缺失的 DNP 器件不报 `SCH_PCB_MISSING_PART`；`bom_export.py` 返回新增 `active_parts`。
+- **版本号统一与清理**：统一 `package.json`、`.claude-plugin/plugin.json` 与 3 份 `mcp_server.py` 为 **`2.3.2`**（修复 `2.3.1` vs `2.2.0` 漂移）；移除 `.gitignore` 中残留的 `/_r3_renders/`；新增 `tests/test_audit_fixes_v232.py`。
+
 ## [2.3.1] - 2026-12-30
 
 ### 第四轮审计最小修复（逻辑、CI 与文档对齐） / Round-4 Minimal Fixes

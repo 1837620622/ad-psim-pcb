@@ -214,6 +214,11 @@ def num(record, key, default=0.0):
         return default
 
 
+def coord(record, key, default=0.0):
+    """读取坐标（整数部分 + key_FRAC/100000，与 schdoc.point 一致）。"""
+    return num(record, key, default) + num(record, f'{key}_FRAC', 0.0) / 100000.0
+
+
 class Finder:
     def __init__(self):
         self.parent = {}
@@ -251,7 +256,7 @@ def parse(records):
                 'texts': [],
             }
         elif r.get('RECORD') == '15':
-            x, y = num(r, 'LOCATION.X'), num(r, 'LOCATION.Y')
+            x, y = coord(r, 'LOCATION.X'), coord(r, 'LOCATION.Y')
             w, h = num(r, 'XSIZE', 120), num(r, 'YSIZE', 80)
             sheet_symbols.append(
                 {'index': index, 'box': (x, y - h, x + w, y), 'name': '', 'filename': '', 'entries': []}
@@ -259,11 +264,11 @@ def parse(records):
     for r in records:
         kind = r.get('RECORD')
         owner = parts.get(int(r['OWNERINDEX']) + 1) if 'OWNERINDEX' in r else None
-        location = (num(r, 'LOCATION.X'), num(r, 'LOCATION.Y'))
+        location = (coord(r, 'LOCATION.X'), coord(r, 'LOCATION.Y'))
         if kind == '2' and owner is not None:
             flags = int(num(r, 'PINCONGLOMERATE'))
             direction = flags & 3
-            length = num(r, 'PINLENGTH')
+            length = coord(r, 'PINLENGTH')
             dx, dy = DIRS[direction]
             pin = {
                 'owner': owner,
@@ -279,16 +284,16 @@ def parse(records):
             owner['pins'].append(pin)
             pins.append(pin)
         elif kind == '14':
-            box = (location[0], location[1], num(r, 'CORNER.X'), num(r, 'CORNER.Y'))
+            box = (location[0], location[1], coord(r, 'CORNER.X'), coord(r, 'CORNER.Y'))
             box = (min(box[0], box[2]), min(box[1], box[3]), max(box[0], box[2]), max(box[1], box[3]))
             (owner['rects'] if owner else borders).append(box)
         elif kind == '6' and owner is not None:
             count = int(num(r, 'LOCATIONCOUNT'))
-            points = [(num(r, f'X{i}'), num(r, f'Y{i}')) for i in range(1, count + 1)]
+            points = [(coord(r, f'X{i}'), coord(r, f'Y{i}')) for i in range(1, count + 1)]
             owner['lines'].extend(zip(points, points[1:]))
         elif kind == '7' and owner is not None:
             count = int(num(r, 'LOCATIONCOUNT'))
-            points = [(num(r, f'X{i}'), num(r, f'Y{i}')) for i in range(1, count + 1)]
+            points = [(coord(r, f'X{i}'), coord(r, f'Y{i}')) for i in range(1, count + 1)]
             if len(points) >= 2:
                 owner['lines'].extend(zip(points, points[1:] + points[:1]))
         elif kind == '8' and owner is not None:
@@ -319,7 +324,7 @@ def parse(records):
                 owner['lines'].extend(zip(pts, pts[1:]))
         elif kind == '27':
             count = int(num(r, 'LOCATIONCOUNT'))
-            points = [(num(r, f'X{i}'), num(r, f'Y{i}')) for i in range(1, count + 1)]
+            points = [(coord(r, f'X{i}'), coord(r, f'Y{i}')) for i in range(1, count + 1)]
             wires.extend((a, b) for a, b in zip(points, points[1:]) if a != b)
         elif kind == '25':
             labels.append(

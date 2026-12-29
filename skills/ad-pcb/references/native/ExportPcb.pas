@@ -47,7 +47,9 @@ Begin
                 If ThickMils > 0 Then
                 Begin
                     LayerCount := LayerCount + 1;
-                    If CopperUm = 0 Then
+                    If LayerObj.LayerID = eTopLayer Then
+                        CopperUm := Round(ThickMils * 25.4)
+                    Else If CopperUm = 0 Then
                         CopperUm := Round(ThickMils * 25.4);
                 End;
                 LayerObj := Stack.NextLayer(LayerObj);
@@ -61,8 +63,8 @@ Begin
     OriginYUm := Round(Board.BoardOutline.BoundingRectangle.Bottom * Mm * 1000);
     OutLines.Add(
         'BOARD|' +
-        FloatToStr(Round((Board.BoardOutline.BoundingRectangle.Right - Board.BoardOutline.BoundingRectangle.Left) * Mm)) + '|' +
-        FloatToStr(Round((Board.BoardOutline.BoundingRectangle.Top - Board.BoardOutline.BoundingRectangle.Bottom) * Mm)) + '|' +
+        FloatToStr((Board.BoardOutline.BoundingRectangle.Right - Board.BoardOutline.BoundingRectangle.Left) * Mm) + '|' +
+        FloatToStr((Board.BoardOutline.BoundingRectangle.Top - Board.BoardOutline.BoundingRectangle.Bottom) * Mm) + '|' +
         IntToStr(LayerCount)
     );
     If CopperUm > 0 Then OutLines.Add('COPPER|' + IntToStr(CopperUm));
