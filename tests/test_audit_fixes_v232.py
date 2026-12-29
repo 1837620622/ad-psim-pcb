@@ -239,6 +239,23 @@ class AuditFixesV232Tests(unittest.TestCase):
             self.assertIsNotNone(m, skill)
             self.assertEqual(m.group(1), pkg_ver, f'{skill} mcp_server.py version mismatch')
 
+    def test_release_workflow_extracts_current_changelog_section(self):
+        pkg_ver = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        m = re.search(r"rf'(\^## .*?\\Z\))'", workflow)
+        self.assertIsNotNone(m, 'release.yml 缺少 CHANGELOG 章节提取正则')
+        pattern = m.group(1).replace('{re.escape(version)}', re.escape(pkg_ver))
+        changelog = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+        sec = re.search(pattern, changelog, re.M | re.S)
+        self.assertIsNotNone(sec, f'无法从 CHANGELOG.md 提取 {pkg_ver} 章节')
+        self.assertTrue(sec.group(1).strip())
+        # 同时兼容裸版本号与 Keep a Changelog 括号日期标题，并在下一个 ## 处截断
+        for header in (f'## {pkg_ver}', f'## [{pkg_ver}] - 2026-12-30'):
+            sample = f'# Log\n\n{header}\n\nbody line\n\n## 0.0.1\n\nold\n'
+            sm = re.search(pattern, sample, re.M | re.S)
+            self.assertIsNotNone(sm, header)
+            self.assertEqual(sm.group(1).strip(), 'body line')
+
 
 if __name__ == '__main__':
     unittest.main()

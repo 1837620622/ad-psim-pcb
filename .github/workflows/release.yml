@@ -33,7 +33,11 @@ jobs:
           wrong = {path: value for path, value in found.items() if value != version}
           if wrong:
               sys.exit(f'标签 v{version} 与这些文件里的版本号不一致：{wrong}')
-          section = re.search(rf'^## {re.escape(version)}\n(.*?)(?=^## |\Z)', read('CHANGELOG.md'), re.M | re.S)
+          section = re.search(
+              rf'^## (?:\[{re.escape(version)}\]|{re.escape(version)})(?:[^\n]*)\n(.*?)(?=^## |\Z)',
+              read('CHANGELOG.md'),
+              re.M | re.S,
+          )
           if not section:
               sys.exit(f'CHANGELOG.md 没有 {version} 一节')
           print(section.group(1).strip())
