@@ -1,4 +1,6 @@
 name: checks
+# 说明：macOS 检查已拆分为独立工作流 .github/workflows/macos-checks.yml（每周定时 + 手动触发），
+# 避免 GitHub 官方 macOS arm64 托管机房容量不足导致常规 push/PR 排队 15 分钟超时标红。
 
 on:
   push:
@@ -16,12 +18,8 @@ jobs:
         shell: bash
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ['3.10', '3.13']
-        exclude:
-          # 避免与 beginner-macos 同时争抢 GitHub 托管 macOS arm64 runner 导致 15 分钟队列超时
-          - os: macos-latest
-            python-version: '3.10'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -227,71 +225,6 @@ jobs:
           find ad/delivery psim/delivery -type f | sort
           bad=$(find ad/delivery psim/delivery -type f \( -name '*.json' -o -name '*.py' -o -name '*.bat' -o -name '*.log' -o -name '*.zip' \))
           if [ -n "$bad" ]; then echo "过程文件进了交付目录：$bad"; exit 1; fi
-      - name: Uninstall
-        working-directory: ${{ runner.temp }}/work
-        run: |
-          npx -y "$PACKAGE" uninstall --home "$SKILLS_HOME" > uninstall.json
-          test ! -e "$SKILLS_HOME/.claude/skills/ad-schematic"
-          test ! -e "$SKILLS_HOME/.claude/skills/ad-pcb"
-          test ! -e "$SKILLS_HOME/.agents/skills/psim-simulation"
-
-  # 单独串行跑 macOS beginner，确保整个 workflow 任意时刻最多只占用 1 台 macOS arm64 runner
-  beginner-macos:
-    name: beginner (macos-latest, Python 3.13, Node 22)
-    needs: portable
-    runs-on: macos-latest
-    defaults:
-      run:
-        shell: bash
-    env:
-      PACKAGE: github:${{ github.event.pull_request.head.repo.full_name || github.repository }}#${{ github.head_ref || github.ref_name }}
-      EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
-    steps:
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '22'
-      - name: Empty home and work folders
-        run: |
-          mkdir -p "$RUNNER_TEMP/work"
-          echo "SKILLS_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
-      - name: One-command setup
-        working-directory: ${{ runner.temp }}/work
-        run: |
-          npx -y "$PACKAGE" --home "$SKILLS_HOME" | tee setup.txt
-          grep -q '安装完成' setup.txt
-          for host in .agents .claude; do
-            test -f "$SKILLS_HOME/$host/skills/ad-schematic/SKILL.md"
-            test -f "$SKILLS_HOME/$host/skills/ad-pcb/SKILL.md"
-            test -f "$SKILLS_HOME/$host/skills/psim-simulation/SKILL.md"
-          done
-      - name: Check, doctor and MCP tools
-        working-directory: ${{ runner.temp }}/work
-        run: |
-          npx -y "$PACKAGE" --home "$SKILLS_HOME" --json > report.json
-          npx -y "$PACKAGE" check --home "$SKILLS_HOME" > check.json
-          npx -y "$PACKAGE" doctor > doctor.json
-          node -e "
-            const read = (name) => JSON.parse(require('fs').readFileSync(name, 'utf8'));
-            const report = read('report.json');
-            if (!report.passed || !read('check.json').passed || !read('doctor.json').ad) throw new Error('setup report failed');
-            if (report.pillow.status !== 'present') throw new Error('Pillow was not installed');
-            require('fs').appendFileSync(process.env.GITHUB_ENV, 'PY=' + report.python.executable + '\n');
-          "
-          npx -y "$PACKAGE" pcb env > pcb_env.json
-          printf '%s\n' \
-            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' \
-            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | npx -y "$PACKAGE" mcp > mcp.out
-          "$PY" -c "
-          import json
-          assert isinstance(json.load(open('pcb_env.json', encoding='utf-8')), dict)
-          replies = [json.loads(line) for line in open('mcp.out', encoding='utf-8')]
-          tools = {tool['name'] for tool in replies[-1]['result']['tools']}
-          assert len(tools) == 48 and {'ad_edit', 'ad_review', 'pcb_review', 'psim_plan_edit', 'psim_review', 'psim_waveforms'} <= tools, sorted(tools)
-          "
       - name: Uninstall
         working-directory: ${{ runner.temp }}/work
         run: |
