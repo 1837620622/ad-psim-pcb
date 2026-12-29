@@ -196,7 +196,13 @@ def deliver(work, output, name=None, include=(), dry_run=False, archive=False, c
     if refused:
         warnings.append('过程文件不进客户目录（JSON、脚本、批处理、日志、压缩包）：' + '、'.join(refused))
     if not any(p.suffix.lower() in PROJECT for p in plan['deliver']):
-        raise ValueError('没有找到工程文件（PrjPcb、SchDoc、psimsch 等），请确认工作目录')
+        has_report = any(
+            p.suffix.lower() in REPORT_DOCS and any(mark in p.name.lower() for mark in REPORT_DOC_MARKS)
+            for p in plan['deliver']
+        )
+        if not has_report:
+            raise ValueError('没有找到工程文件（PrjPcb、SchDoc、psimsch 等），请确认工作目录')
+        warnings.append('未包含可编辑工程文件（仅交付正式报告/图纸）')
     suffixes = {p.suffix.lower() for p in plan['deliver']}
     if '.psimsch' in suffixes and not suffixes & {'.smv', '.csv'}:
         warnings.append('有 PSIM 工程但没有仿真结果（SMV/CSV）')

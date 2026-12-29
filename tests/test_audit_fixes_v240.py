@@ -426,6 +426,31 @@ class SharedCliMcpReleaseV240Tests(unittest.TestCase):
         self.assertIn('.kicad_pcb', dl.PROJECT)
         self.assertIn('pcb_review_preview.png', dl.ALLOWED_DRAWING_NAMES)
 
+    def test_deliver_report_only_package_without_project_files(self):
+        dl = _load(AD, 'deliver')
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td) / 'rev'
+            work.mkdir()
+            (work / 'pcb_review_report.docx').write_bytes(b'docx')
+            (work / 'pcb_review_preview.png').write_bytes(b'\x89PNG\r\n\x1a\n')
+            (work / 'pcb_review_report.json').write_text('{}', encoding='utf-8')
+            out = Path(td) / 'delivery'
+            result = dl.deliver(work, out, name='PCB', clean_cache=True)
+            self.assertEqual(result['delivered'], ['pcb_review_preview.png', 'pcb_review_report.docx'])
+            self.assertIn('pcb_review_report.json', result['not_delivered'])
+            self.assertIn('未包含可编辑工程文件（仅交付正式报告/图纸）', result['warnings'])
+            self.assertTrue((out / 'PCB' / 'pcb_review_report.docx').is_file())
+            self.assertFalse((out / 'PCB' / 'pcb_review_report.json').exists())
+
+    def test_deliver_json_only_directory_still_raises(self):
+        dl = _load(AD, 'deliver')
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td) / 'work'
+            work.mkdir()
+            (work / 'plan.json').write_text('{}', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                dl.deliver(work, Path(td) / 'delivery', name='plan')
+
     def test_mcp_server_null_params_empty_batch_and_psim_measure_null_signals(self):
         ms = _load(AD, 'mcp_server')
         srv = ms.Server([AD])
