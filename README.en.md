@@ -26,6 +26,28 @@ Industrial-grade three-skill suite for power electronics and AI coding agents: *
 
 The second row was produced on Linux without AD or PSIM. Compared pixel by pixel with the Windows native exports, dimensions match and 97.8% (AD) / 97.0% (PSIM) of non-background pixels line up within one pixel. See [docs/VALIDATION.md](docs/VALIDATION.md).
 
+## 7kW SiC DC Charger Showcase (v2.1.0)
+
+Anchored on **12 × 1200V SiC MOSFETs** (4 totem-pole PFC + 4 CLLC primary + 4 secondary SR), an **11-sheet hierarchical schematic (167 parts)**, a **4-layer 2oz industrial PCB**, and a **PSIM 2026 resonant-stage model**. Below we explicitly distinguish **native EDA exports**, **portable review previews**, and **offline analytical estimates**:
+
+| AD26 native export · 11-sheet top overview (`text_review: passed`) | AD26 native export · 4-switch totem-pole PFC (`text_review: passed`) |
+| --- | --- |
+| ![AD26 7kW 11-sheet overview](docs/images/ad-7kw-top.png) | ![AD26 7kW 4-switch totem-pole PFC](docs/images/ad-7kw-pfc.png) |
+
+| AD26 native export · 4-ch isolated SiC driver (`UCC21750` + bipolar rails) | PSIM 2026 native export · CLLC resonant tank (`text_review: passed`) |
+| --- | --- |
+| ![AD26 7kW isolated SiC driver](docs/images/ad-7kw-driver.png) | ![PSIM 2026 7kW CLLC tank](docs/images/psim-7kw-cllc.png) |
+
+| Portable review preview · 12-SiC 4L 2oz layout (`Must-Fix: 0`) | Portable review preview · Faulty callouts (`Must-Fix: 12`) |
+| --- | --- |
+| ![7kW PCB good portable preview](docs/images/pcb-7kw-good.png) | ![7kW PCB faulty portable preview](docs/images/pcb-7kw-faulty.png) |
+
+| KiCad 8/9 `.kicad_pcb` offline review preview (`Must-Fix: 0`) | 36-point efficiency curve (**estimated, not simulated** · 32A input limit) |
+| --- | --- |
+| ![KiCad 8/9 7kW PCB preview](docs/images/pcb-7kw-kicad.png) | ![36-point efficiency curve estimated](docs/images/psim-sweep-eff-est.png) |
+
+> Note: PCB figures above are portable layout previews (not native `.PcbDoc` exports). The efficiency plot is explicitly labeled **estimated, not simulated**, including fixed losses, EMI/LF-leg/ESR, secondary SiC synchronous rectification `Rds_on`, and single-phase 32A input-current derating.
+
 ## Three-Skill Overview
 
 | Area | `ad-schematic` (AD / KiCad Schematics) | `ad-pcb` (AD / KiCad PCB) | `psim-simulation` (PSIM Simulation) |
@@ -102,6 +124,6 @@ ad-psim-pcb/
 
 ## Validation & License
 
-See [docs/VALIDATION.md](docs/VALIDATION.md) for verified native evidence and explicitly unverified items (`ExportProject.pas` timed out on AD 26.4.1, `ExportPcb.pas`/`ApplyPcbRules.pas` not yet tested on customer `.PcbDoc` files, native `DEVICE_MOSFET1` thermal module not yet run, `kicad-cli` not present on the validation host). Run `python -m unittest discover -s tests -v` for portable verification.
+See [docs/VALIDATION.md](docs/VALIDATION.md) for verified native evidence (`ExportProject.pas` verified live on AD 26.4.1 against both `RC_Filter` and the 11-sheet 167-part 7kW project) and explicitly unverified items (`ExportPcb.pas`/`ApplyPcbRules.pas` not yet tested on customer `.PcbDoc` files, native `DEVICE_MOSFET1` thermal module not yet run, `kicad-cli` not present on the validation host). Run `python -m unittest discover -s tests -v` for portable verification.
 
 Proprietary commercial license; see [LICENSE](LICENSE). Contact: **<chuankangkk1@gmail.com>**. Product names indicate compatibility targets only; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -63,13 +63,13 @@ class AdPowerAndHierarchyTests(unittest.TestCase):
 
     def test_7kw_9_sheet_preflight_create_and_bom(self):
         plan = json.loads(GOOD_7KW.read_text(encoding='utf-8'))
-        self.assertGreaterEqual(len(plan.get('sheets') or []), 9)
+        self.assertEqual(len(plan.get('sheets') or []), 11)
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder) / 'proj'
             created = native_ad.create(plan, out)
             self.assertTrue(created.get('project') or (out / f'{plan["name"]}.PrjPcb').is_file())
             sch_files = list(out.glob('*.SchDoc'))
-            self.assertGreaterEqual(len(sch_files), 9)
+            self.assertEqual(len(sch_files), 11)
             # 校验 Top.SchDoc 中 RECORD=16 SheetEntry 的 DISTANCEFROMTOP 为 100mil 单位
             top_records = schdoc.read(out / 'Top.SchDoc')
             entries = [r for r in top_records if r.get('RECORD') == '16']
@@ -84,7 +84,7 @@ class AdPowerAndHierarchyTests(unittest.TestCase):
             bom_result = bom_export.export_bom_xlsx(all_parts, bom_path)
             self.assertTrue(bom_path.is_file())
             self.assertGreater(bom_result['unique_lines'], 20)
-            self.assertEqual(bom_result['total_parts'], 51)
+            self.assertEqual(bom_result['total_parts'], 167)
 
     def test_rc_filter_sha256_remains_frozen(self):
         plan = json.loads(RC_PLAN.read_text(encoding='utf-8'))

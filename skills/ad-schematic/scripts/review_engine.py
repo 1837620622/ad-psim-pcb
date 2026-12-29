@@ -7,12 +7,12 @@
 底线：本审查与 AD 编译 0 error 都不构成可直接制板或安规认证结论。
 """
 
-from collections import defaultdict
+from collections import defaultdict, deque
 import re
 
 from params_sync import compare_params_with_design, parse_si
 from reference_designs import REFERENCES, compare_subcircuits
-from review_config import classify_net, load_config
+from review_config import calc_y_cap_limit, classify_net, load_config
 
 ISOLATION_BARRIER_KINDS = {'TRANSFORMER', 'ISO_DRIVER', 'OPTOCOUPLER', 'HALL_SENSOR', 'RELAY', 'CONTACTOR'}
 DECOUPLING_PIN_NAMES = {'VCC', 'VDD', 'VDDIO', 'VDDA', 'VCC1', 'VCC2', 'AVDD', 'DVDD', 'PVDD', 'VBUS_DRV', 'VS'}
@@ -44,7 +44,15 @@ def _is_barrier_part(comp):
     val = str(comp.get('value', '')).upper()
     mpn = str(comp.get('mpn', '')).upper()
     role = str(comp.get('role', '')).upper()
-    if kind in ISOLATION_BARRIER_KINDS or role in ('ISOLATOR', 'TRANSFORMER', 'Y_CAP', 'RELAY'):
+    if kind in ISOLATION_BARRIER_KINDS or role in (
+        'ISOLATOR',
+        'TRANSFORMER',
+        'Y_CAP',
+        'RELAY',
+        'ISO_PSU',
+        'NEG_SUPPLY',
+        'AUX_PSU',
+    ):
         return True
     if ref.startswith(('T', 'K', 'RL', 'OC', 'OPTO', 'CY')) or 'Y_CAP' in val or 'Y1' in val or 'Y2' in val:
         return True
@@ -159,17 +167,168 @@ def _similar_net_name(a, b):
     return False
 
 
+def _is_power_pin(comp, pin):
+    """判定某个引脚是否属于需要电压域归类的功率主回路引脚。"""
+    ct = _comp_type(comp)
+    kind = str(comp.get('kind', '')).upper()
+    pno = str(pin.get('number', ''))
+    pname = str(pin.get('name', '')).upper()
+    if ct == 'mosfet':
+        return pname in ('D', 'S') or (pname not in ('G', 'KS', 'KELVIN') and pno in ('1', '2'))
+    if ct == 'diode':
+        return True
+    if kind == 'FUSE' or str(comp.get('ref', '')).upper().startswith('F'):
+        return True
+    if ct == 'ind':
+        return True
+    if kind == 'TRANSFORMER' or str(comp.get('ref', '')).upper().startswith('T'):
+        return True
+    if kind in ('CONTACTOR', 'RELAY'):
+        return pname in ('NO1', 'NO2', 'COM', 'NC') or pno in ('3', '4')
+    return False
+
+
+def _propagation_edges(comp, max_pass_res_ohm=10.0):
+    """返回单个器件内部允许电压域传播的引脚对（分压电阻/变压器/隔离器件/电容处阻断）。"""
+    ct = _comp_type(comp)
+    kind = str(comp.get('kind', '')).upper()
+    role = str(comp.get('role', '')).upper()
+    pins = [p for p in comp.get('pins', []) if p.get('net')]
+    if len(pins) < 2:
+        return []
+    # 隔离器件、变压器、Y 电容、普通电容处阻断
+    if role in ('Y_CAP', 'ISOLATOR', 'TRANSFORMER', 'ISO_PSU', 'NEG_SUPPLY') or kind in (
+        'TRANSFORMER',
+        'ISO_DRIVER',
+        'OPTOCOUPLER',
+        'C',
+    ):
+        return []
+    if ct == 'cap':
+        return []
+    # 保险丝与电感直接传播
+    if kind == 'FUSE' or str(comp.get('ref', '')).upper().startswith('F') or ct == 'ind':
+        return [(pins[0]['net'], pins[1]['net'])]
+    # 电阻仅在 <= max_pass_res_ohm（如 0Ω/毫欧采样电阻）时传播，高压分压电阻阻断
+    if ct == 'res':
+        r_val = parse_si(comp.get('value') or comp.get('params', {}).get('Value', ''))
+        if r_val is not None and r_val <= max_pass_res_ohm:
+            return [(pins[0]['net'], pins[1]['net'])]
+        return []
+    # 继电器/接触器仅触点 (3 <-> 4) 传播，绝不跨线圈
+    if kind in ('RELAY', 'CONTACTOR'):
+        by_no = {str(p.get('number', '')): p['net'] for p in pins}
+        if '3' in by_no and '4' in by_no:
+            return [(by_no['3'], by_no['4'])]
+        return []
+    # MOSFET 仅功率脚 D <-> S 传播，绝不传向 G/KS
+    if ct == 'mosfet':
+        d_net = next((p['net'] for p in pins if str(p.get('name', '')).upper() == 'D' or str(p['number']) == '1'), '')
+        s_net = next((p['net'] for p in pins if str(p.get('name', '')).upper() == 'S' or str(p['number']) == '2'), '')
+        return [(d_net, s_net)] if (d_net and s_net) else []
+    # 二极管 A <-> K 传播
+    if ct == 'diode':
+        return [(pins[0]['net'], pins[1]['net'])]
+    # 霍尔传感器仅原边电流通路 1 <-> 2 传播
+    if kind == 'HALL_SENSOR':
+        by_no = {str(p.get('number', '')): p['net'] for p in pins}
+        if '1' in by_no and '2' in by_no:
+            return [(by_no['1'], by_no['2'])]
+        return []
+    return []
+
+
+def propagate_voltage_domains(components, nets, cfg, explicit_domains=None, explicit_iso=None):
+    """从源头种子按导电路径传播电压域，返回 {net_name: (dom, voltage_v, iso, net_class)}。"""
+    max_r = float((cfg.get('propagation') or {}).get('max_pass_res_ohm', 10.0))
+    info_map = {}
+    queue = deque()
+
+    # 种子 1：显式 net_domains 与正则匹配
+    for net_name in nets:
+        res = classify_net(net_name, cfg, explicit_domains, explicit_iso)
+        if res[0] or res[2]:
+            info_map[net_name] = res
+            if res[0]:
+                queue.append(net_name)
+
+    # 构建可传播邻接表
+    adj = defaultdict(set)
+    for comp in components:
+        for na, nb in _propagation_edges(comp, max_pass_res_ohm=max_r):
+            if na and nb and na != nb:
+                adj[na].add(nb)
+                adj[nb].add(na)
+
+    # BFS 传播（只向未归类网络传播，不覆盖已有显式域或隔离域；LV_CTRL 不往未知功率网瞎传）
+    while queue:
+        cur = queue.popleft()
+        cur_info = info_map[cur]
+        dom, v_dom, iso, ncls = cur_info
+        if not dom:
+            continue
+        for nxt in adj.get(cur, ()):
+            prev = info_map.get(nxt)
+            if prev and prev[0]:
+                continue
+            if dom == 'PE':
+                continue
+            info_map[nxt] = (dom, v_dom, (prev[2] if prev and prev[2] else iso), ncls)
+            queue.append(nxt)
+
+    return info_map
+
+
+def _is_neg_supply_part(comp):
+    """判定器件是否可作为驱动负压源（隔离电源模块、反激绕组、稳压二极管等）。"""
+    role = str(comp.get('role', '')).upper()
+    kind = str(comp.get('kind', '')).upper()
+    blob = (
+        f'{comp.get("ref", "")} {comp.get("lib_ref", "")} {comp.get("value", "")} '
+        f'{comp.get("mpn", "")} {comp.get("description", "")}'
+    ).upper()
+    if role in ('ISO_PSU', 'NEG_SUPPLY', 'ZENER_REG', 'AUX_PSU'):
+        return True
+    if kind in ('TRANSFORMER', 'ZENER', 'TVS'):
+        return True
+    return any(
+        k in blob
+        for k in (
+            'MGJ',
+            'RKZ',
+            'RFM',
+            'PEM',
+            'PSU',
+            'ISO_PWR',
+            'ZENER',
+            'MMSZ',
+            'BZX',
+            'NEG',
+            '-4V',
+            '-3V',
+            '-5V',
+            'AUX',
+            'DC-DC',
+        )
+    )
+
+
 def review_design(design_ir, *, config_path=None, params_doc=None):
     """执行完整两层 9 维电气审图，返回结构化结果字典。"""
     cfg = load_config(config_path)
+    y_calc = calc_y_cap_limit(cfg)
     meta = design_ir.get('meta') or {}
     explicit_domains = meta.get('net_domains') or {}
     explicit_iso = meta.get('net_isolation') or {}
     components = design_ir.get('components') or []
     nets = design_ir.get('nets') or {}
     hierarchy = design_ir.get('hierarchy') or {}
+    no_erc_list = design_ir.get('no_erc') or []
+    no_erc_pins = {(str(x.get('ref', '')), str(x.get('pin', ''))) for x in no_erc_list if x.get('ref')}
+    no_erc_nets = {str(x.get('net', '')) for x in no_erc_list if x.get('net')}
     comp_by_ref = {c['ref']: c for c in components if c.get('ref')}
     derating = cfg['derating']
+    domain_map = propagate_voltage_domains(components, nets, cfg, explicit_domains, explicit_iso)
 
     findings = []
     seq = 1
@@ -197,7 +356,49 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
         seq += 1
 
     def net_info(net_name):
-        return classify_net(net_name, cfg, explicit_domains, explicit_iso)
+        return domain_map.get(net_name) or classify_net(net_name, cfg, explicit_domains, explicit_iso)
+
+    def has_cap_between(net_a, net_b):
+        if not net_a or not net_b or net_a == net_b:
+            return False
+        for m in nets.get(net_a, ()):
+            c = comp_by_ref.get(m['ref'])
+            if c and _comp_type(c) == 'cap':
+                c_nets = {p.get('net', '') for p in c.get('pins', [])}
+                if net_b in c_nets:
+                    return True
+        return False
+
+    def has_res_between(net_a, net_b):
+        if not net_a or not net_b or net_a == net_b:
+            return []
+        found = []
+        for m in nets.get(net_a, ()):
+            c = comp_by_ref.get(m['ref'])
+            if c and _comp_type(c) == 'res':
+                c_nets = {p.get('net', '') for p in c.get('pins', [])}
+                if net_b in c_nets:
+                    found.append(c['ref'])
+        return found
+
+    # 检测硬件过流比较器封锁 PWM 替代路径
+    has_hw_ocp_path = any(
+        (
+            str(c.get('role', '')).upper() in ('HW_OCP', 'OCP_COMP', 'COMPARATOR')
+            or any(
+                k
+                in (
+                    f'{c.get("lib_ref", "")} {c.get("value", "")} {c.get("mpn", "")} {c.get("description", "")}'
+                ).upper()
+                for k in ('TLV3', 'LM393', 'LMV3', 'CMP', 'OCP')
+            )
+        )
+        and any(
+            any(tk in str(p.get('net', '')).upper() for tk in ('PWM', 'TZ', 'FLT', 'OCP', 'DIS', 'EN', 'SHDN'))
+            for p in c.get('pins', [])
+        )
+        for c in components
+    )
 
     # ================================================================ 1. 连接
     for comp in components:
@@ -209,6 +410,8 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
             pnet = str(pin.get('net', '')).strip()
             elec = str(pin.get('electrical', '')).lower()
             if not pnet:
+                if (ref, str(pin['number'])) in no_erc_pins:
+                    continue
                 if elec == 'power' or pname in DECOUPLING_PIN_NAMES:
                     add(
                         '必改',
@@ -241,20 +444,45 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
     for net_name, members in nets.items():
         if len(members) == 1 and not net_name.startswith('NC'):
             m = members[0]
+            if net_name in no_erc_nets or (m['ref'], str(m['pin'])) in no_erc_pins:
+                continue
             comp = comp_by_ref.get(m['ref'])
-            add(
-                '建议',
-                '1.连接',
-                m.get('sheet', ''),
-                [m['ref']],
-                [net_name],
-                f'单引脚网络 {net_name} 仅连接 {m["ref"]}.{m["pin"]}',
-                '单一引脚网络通常意味着漏接或跨页端口命名错误',
-                '确认是否漏接对端器件或跨页端口拼写不一致',
-                '脚本判',
-                'SINGLE_PIN_NET',
-                (comp or {}).get('location'),
+            dom, v_dom, iso, _ = net_info(net_name)
+            up_n = net_name.upper()
+            is_critical = (
+                v_dom >= cfg['hv_threshold_v']
+                or iso in ('PRI_HV', 'SEC_HV', 'AC_IN')
+                or str(iso).startswith('DRV_')
+                or bool(re.search(r'(^|_)(PWM|DRV|GATE|CLAMP|DESAT|VEE|VCC2|FLT|SW)', up_n))
             )
+            if is_critical:
+                add(
+                    '必改',
+                    '1.连接',
+                    m.get('sheet', ''),
+                    [m['ref']],
+                    [net_name],
+                    f'关键单引脚网络 {net_name} 仅连接 {m["ref"]}.{m["pin"]}（高压/驱动/PWM 严禁悬空）',
+                    '高压域、浮地驱动域或 PWM 控制网络出现单脚断连将直接导致功率级失控或保护失效',
+                    '补接对端器件/跨页端口，如确为刻意不接须放 NoERC 并说明',
+                    '脚本判',
+                    'SINGLE_PIN_CRITICAL_NET',
+                    (comp or {}).get('location'),
+                )
+            else:
+                add(
+                    '建议',
+                    '1.连接',
+                    m.get('sheet', ''),
+                    [m['ref']],
+                    [net_name],
+                    f'单引脚网络 {net_name} 仅连接 {m["ref"]}.{m["pin"]}',
+                    '单一引脚网络通常意味着漏接或跨页端口命名错误',
+                    '确认是否漏接对端器件或跨页端口拼写不一致',
+                    '脚本判',
+                    'SINGLE_PIN_NET',
+                    (comp or {}).get('location'),
+                )
 
     # 跨页层次端口配对检查
     ports_by_sheet = defaultdict(set)
@@ -492,6 +720,33 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                         loc,
                     )
 
+    # 未归类且连接功率器件的未知网络必须报错，不能静默跳过（模块 2.2）
+    unclassified_reported = set()
+    for comp in components:
+        ref = comp['ref']
+        for pin in comp.get('pins', []):
+            pnet = str(pin.get('net', '')).strip()
+            if not pnet or pnet.startswith('NC') or pnet in unclassified_reported:
+                continue
+            if not _is_power_pin(comp, pin):
+                continue
+            dom, _v, iso, _nc = net_info(pnet)
+            if not dom and not str(iso).startswith('DRV_'):
+                unclassified_reported.add(pnet)
+                add(
+                    '必改',
+                    '2.器件应力',
+                    comp.get('sheet', ''),
+                    [ref],
+                    [pnet],
+                    f'功率网络 {pnet}（连接 {ref}.{pin["number"]}）未能归类电压域，拒绝静默跳过',
+                    '非标准网名若未指定种子电压域且未从源头传播到达，将漏查耐压降额与跨隔离违规',
+                    f'在配置文件 net_domains 中显式指定 {pnet} 所属电压域（如 AC_IN/PFC_BUS/SEC_OUT/LV_CTRL）',
+                    '脚本判',
+                    'UNCLASSIFIED_POWER_NET',
+                    comp.get('location'),
+                )
+
     # ================================================================ 3. 隔离
     y_cap_total_nf = 0.0
     y_cap_refs = []
@@ -542,6 +797,21 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                 )
             continue
         if len(zones) > 1 and not _is_barrier_part(comp):
+            role_up = str(comp.get('role', '')).upper()
+            non_drv = {z for z in zones if not z.startswith('DRV_')}
+            # DESAT 高压快恢复二极管一端接浮地 DRV_*、另一端接对应功率管漏极主域属正常拓扑，但严禁跨原副边
+            if role_up == 'DESAT_DIODE' and len(non_drv) <= 1:
+                continue
+            # 外部电源输入接线端子（J*/CONN/TERM）同时含 AC_IN/PRI_HV 与 PE 引脚属物理连接器，由 PCB 爬电把关
+            if (
+                str(comp.get('ref', '')).upper().startswith('J')
+                and 'CONN' in f'{comp.get("value", "")} {comp.get("lib_ref", "")} {comp.get("description", "")}'.upper()
+                and len(non_drv - {'PE'}) <= 1
+            ):
+                continue
+            # Net Tie 允许在同一主隔离域内单点连接 AGND/DGND，但严禁跨高压隔离域
+            if comp.get('is_net_tie') and not ({'PRI_HV', 'SEC_HV'} <= zones or len(zones - {'LV_CTRL'}) > 1):
+                continue
             add(
                 '必改',
                 '3.隔离',
@@ -556,7 +826,8 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                 comp.get('location'),
             )
 
-    max_y = float(cfg.get('y_cap_max_total_nf', 10.0))
+    max_y = float(y_calc['max_total_nf'])
+    y_formula = y_calc['formula']
     if y_cap_total_nf > max_y:
         add(
             '必改',
@@ -564,9 +835,9 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
             '',
             y_cap_refs,
             [],
-            f'Y 电容总容量 {y_cap_total_nf:.2f}nF 超过配置上限 {max_y:.2f}nF',
-            'Y 电容总容值过大会导致漏电流超出安规限值',
-            f'减小 Y 电容容值或重新评估漏电流预算（上限配置 {max_y:.2f}nF）',
+            f'Y 电容总容量 {y_cap_total_nf:.2f}nF 超过接触电流计算上限 {max_y:.2f}nF',
+            f'漏电流公式：{y_formula}',
+            f'减小 Y 电容容值或调整配置 y_cap_calc 核定漏电流预算（当前上限 {max_y:.2f}nF）',
             '脚本判',
             'Y_CAP_EXCEED_LIMIT',
         )
@@ -578,7 +849,7 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
             y_cap_refs,
             [],
             f'已识别 {len(y_cap_refs)} 颗 Y 电容，总容量 {y_cap_total_nf:.2f}nF（上限 {max_y:.2f}nF）',
-            '统计结果用于漏电流初核',
+            f'漏电流公式：{y_formula}',
             '请核对 Y1/Y2 安规认证等级与实际耐压',
             '脚本判',
             'Y_CAP_SUMMARY',
@@ -595,9 +866,12 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
         g_pin = pins.get('G') or pins.get('4') or pins.get('3')
         ks_pin = pins.get('KS') or pins.get('KELVIN')
         s_pin = pins.get('S') or pins.get('2')
+        d_pin = pins.get('D') or pins.get('1')
+        d_net = d_pin.get('net', '') if d_pin else ''
         g_net = g_pin.get('net', '') if g_pin else ''
         ks_net = ks_pin.get('net', '') if ks_pin else ''
         s_net = s_pin.get('net', '') if s_pin else ''
+        ret_net = ks_net if ks_pin else s_net
 
         # 检查 4 脚开尔文源接法
         if ks_pin:
@@ -682,7 +956,64 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
             queue = nxt
             depth += 1
 
-        if not rg_found:
+        # 若从栅极未找到，尝试通过开尔文源 KS 反查驱动芯片（确保 CLAMP/Rg 错连时仍能定位驱动器）
+        if drv_comp is None and ks_net:
+            for m in nets.get(ks_net, []):
+                c = comp_by_ref.get(m['ref'])
+                if c and (
+                    str(c.get('kind', '')).upper() == 'ISO_DRIVER'
+                    or 'UCC217' in str(c.get('mpn', '')).upper()
+                    or 'ISO58' in str(c.get('mpn', '')).upper()
+                ):
+                    drv_comp = c
+                    break
+
+        # 3.4: 栅极电阻必须在驱动 OUT 和栅极 G 之间；Rgs 必须在 G 和 KS（4 脚管）之间
+        if drv_comp:
+            dpins_pre = {str(p.get('name', '')).upper(): p for p in drv_comp.get('pins', [])}
+            out_pin = dpins_pre.get('OUT') or dpins_pre.get('OUTH') or dpins_pre.get('7')
+            out_net = out_pin.get('net', '') if out_pin else ''
+            if out_net and g_net:
+                direct_rg = has_res_between(out_net, g_net)
+                if not direct_rg:
+                    # 允许经二极管并联分支 1 跳
+                    diode_rg = False
+                    for m in nets.get(out_net, ()):
+                        dc = comp_by_ref.get(m['ref'])
+                        if dc and _comp_type(dc) == 'diode':
+                            for dp in dc.get('pins', []):
+                                if dp.get('net') and dp['net'] != out_net and has_res_between(dp['net'], g_net):
+                                    diode_rg = True
+                    if not diode_rg:
+                        if rg_found:
+                            add(
+                                '必改',
+                                '4.SiC驱动',
+                                qsheet,
+                                [qref, drv_comp['ref'], *rg_found[:2]],
+                                [out_net, g_net],
+                                f'{qref} 栅极电阻未正确连接在驱动 OUT({out_net}) 与栅极 G({g_net}) 之间',
+                                'SiC 门极电阻必须串联在驱动输出与栅极之间以有效阻尼并限制峰值电流',
+                                f'核对 {qref} 驱动回路，将 Rg 跨接在 {out_net} 与 {g_net} 之间',
+                                '脚本判',
+                                'DRV_RG_TOPOLOGY_ERROR',
+                                qloc,
+                            )
+                        else:
+                            add(
+                                '建议',
+                                '4.SiC驱动',
+                                qsheet,
+                                [qref],
+                                [g_net],
+                                f'{qref} 栅极路径未检测到限流驱动电阻（Rg_on / Rg_off）',
+                                'SiC MOSFET 需外置开通/关断栅极电阻抑制振荡与控制 dv/dt',
+                                '在驱动输出与栅极间增加独立 Rg_on 与 Rg_off（并联快速关断二极管）',
+                                '脚本判',
+                                'DRV_NO_RG',
+                                qloc,
+                            )
+        elif not rg_found:
             add(
                 '建议',
                 '4.SiC驱动',
@@ -696,7 +1027,24 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                 'DRV_NO_RG',
                 qloc,
             )
-        if not rgs_found:
+
+        rgs_correct = has_res_between(g_net, ret_net) if (g_net and ret_net) else []
+        rgs_to_power_s = has_res_between(g_net, s_net) if (ks_pin and g_net and s_net and s_net != ks_net) else []
+        if rgs_to_power_s and not rgs_correct:
+            add(
+                '必改',
+                '4.SiC驱动',
+                qsheet,
+                [qref, *rgs_to_power_s[:2]],
+                [g_net, s_net, ks_net],
+                f'4 脚器件 {qref} 的下拉电阻 Rgs 错接在 G 与功率源 S({s_net}) 之间，未接到开尔文源 KS({ks_net})',
+                'Rgs 跨接到功率源会把功率回路 di/dt 噪声耦合进栅极，易误导通',
+                f'将下拉电阻 Rgs 改接在 G({g_net}) 与 KS({ks_net}) 之间',
+                '脚本判',
+                'DRV_RGS_TOPOLOGY_ERROR',
+                qloc,
+            )
+        elif not rgs_correct and not rgs_found:
             add(
                 '建议',
                 '4.SiC驱动',
@@ -719,9 +1067,9 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
             clamp_pin = dpins.get('CLAMP') or dpins.get('AMC')
             desat_pin = dpins.get('DESAT') or dpins.get('OC') or dpins.get('DESAT_IN')
             vcc2_pin = dpins.get('VCC2') or dpins.get('VDD2')
+            gnd2_net = gnd2_pin.get('net', '') if gnd2_pin else ks_net
             if vee_pin:
                 vee_net = vee_pin.get('net', '')
-                gnd2_net = gnd2_pin.get('net', '') if gnd2_pin else ''
                 if not vee_net or (gnd2_net and vee_net == gnd2_net) or vee_net.upper().endswith(('GND', 'GND2', 'KS')):
                     add(
                         '必改',
@@ -736,6 +1084,41 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                         'DRV_NO_NEGATIVE_BIAS',
                         drv_comp.get('location'),
                     )
+                else:
+                    # 3.1: VEE2 必须连到负压源且与驱动参考地间有去耦电容
+                    vee_has_source = any(
+                        comp_by_ref.get(m['ref']) and _is_neg_supply_part(comp_by_ref[m['ref']])
+                        for m in nets.get(vee_net, ())
+                        if m['ref'] != dref
+                    )
+                    if not vee_has_source:
+                        add(
+                            '必改',
+                            '4.SiC驱动',
+                            qsheet,
+                            [qref, dref],
+                            [vee_net],
+                            f'{qref} 驱动器 {dref} 的 VEE2({vee_net}) 未连接到负压源（疑似单脚或空网）',
+                            '仅有 VEE2 网名没有真实隔离负压电源或稳压分压无法提供关断负偏压',
+                            f'将 {vee_net} 接入独立隔离电源负输出（-3V~-5V）或稳压负压电路',
+                            '脚本判',
+                            'DRV_VEE2_NO_SOURCE',
+                            drv_comp.get('location'),
+                        )
+                    if not has_cap_between(vee_net, gnd2_net or ks_net):
+                        add(
+                            '必改',
+                            '4.SiC驱动',
+                            qsheet,
+                            [qref, dref],
+                            [vee_net, gnd2_net or ks_net],
+                            f'{qref} 驱动器 {dref} 的 VEE2({vee_net}) 与参考地({gnd2_net or ks_net}) 间缺少去耦电容',
+                            '负压轨缺乏就近储能去耦将导致关断瞬间负压跌落引发误导通',
+                            f'在 {vee_net} 与 {gnd2_net or ks_net} 间就近并联 1uF+100nF 去耦电容',
+                            '脚本判',
+                            'DRV_VEE2_NO_DECOUPLING',
+                            drv_comp.get('location'),
+                        )
             else:
                 add(
                     '建议',
@@ -750,6 +1133,7 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                     'DRV_CHECK_NEGATIVE_BIAS',
                     drv_comp.get('location'),
                 )
+            # 3.2: CLAMP 必须直接连接到对应 MOSFET 栅极 G，不经栅阻
             if not clamp_pin or not clamp_pin.get('net'):
                 add(
                     '建议',
@@ -764,6 +1148,21 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                     'DRV_NO_MILLER_CLAMP',
                     drv_comp.get('location'),
                 )
+            elif g_net and clamp_pin['net'] != g_net:
+                add(
+                    '必改',
+                    '4.SiC驱动',
+                    qsheet,
+                    [qref, dref],
+                    [clamp_pin['net'], g_net],
+                    f'{qref} 驱动器 {dref} 的 CLAMP 引脚接至 {clamp_pin["net"]}，未直连 MOSFET 栅极 {g_net}',
+                    '有源米勒钳位必须在栅阻之后的 MOSFET 栅极就近接入，经栅阻或悬空将失去钳位作用',
+                    f'将 {dref}.CLAMP 直接连接至 {g_net}',
+                    '脚本判',
+                    'DRV_CLAMP_NOT_DIRECT_TO_GATE',
+                    drv_comp.get('location'),
+                )
+            # 3.3: DESAT 必须经高压快恢复二极管连到漏极并有消隐电容（否则须找到替代硬件过流路径）
             if not desat_pin or not desat_pin.get('net'):
                 add(
                     '必改',
@@ -778,6 +1177,56 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                     'DRV_NO_DESAT',
                     drv_comp.get('location'),
                 )
+            else:
+                desat_net = desat_pin['net']
+                has_blk_cap = has_cap_between(desat_net, gnd2_net or ks_net)
+                has_hv_diode_to_d = False
+                # 允许 DESAT -> D -> (可选限流电阻) -> Q.D
+                frontier = [(desat_net, 0)]
+                seen_d = {desat_net}
+                while frontier:
+                    cn, hops = frontier.pop(0)
+                    if hops >= 2:
+                        continue
+                    for m in nets.get(cn, ()):
+                        dc = comp_by_ref.get(m['ref'])
+                        if not dc:
+                            continue
+                        dt = _comp_type(dc)
+                        if dt == 'diode':
+                            for dp in dc.get('pins', []):
+                                dn = dp.get('net', '')
+                                if dn and dn != cn:
+                                    if dn == d_net:
+                                        has_hv_diode_to_d = True
+                                    elif dn not in seen_d:
+                                        seen_d.add(dn)
+                                        frontier.append((dn, hops + 1))
+                        elif dt == 'res' and hops == 0:
+                            for rp in dc.get('pins', []):
+                                rn = rp.get('net', '')
+                                if rn and rn != cn and rn not in seen_d:
+                                    seen_d.add(rn)
+                                    frontier.append((rn, hops + 1))
+                if (not has_hv_diode_to_d or not has_blk_cap) and not has_hw_ocp_path:
+                    miss_parts = []
+                    if not has_hv_diode_to_d:
+                        miss_parts.append(f'至漏极({d_net or "?"})的高压快恢复二极管')
+                    if not has_blk_cap:
+                        miss_parts.append(f'至参考地({gnd2_net or ks_net or "?"})的消隐电容')
+                    add(
+                        '必改',
+                        '4.SiC驱动',
+                        qsheet,
+                        [qref, dref],
+                        [desat_net, d_net],
+                        f'{qref} 驱动器 {dref} 的 DESAT({desat_net}) 回路不完整，缺少：{"、".join(miss_parts)}',
+                        '不完整的 DESAT 回路无法检测短路且未检测到替代硬件过流比较器封锁 PWM 路径',
+                        '补齐高压快恢复二极管至对应漏极与消隐电容，或提供直封 PWM 的硬件过流比较器',
+                        '脚本判',
+                        'DRV_DESAT_INCOMPLETE',
+                        drv_comp.get('location'),
+                    )
             if vcc2_pin and vcc2_pin.get('net'):
                 sup = vcc2_pin['net']
                 if sup in drv_supplies_used:
@@ -1041,8 +1490,10 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
             ],
             'config_used': {
                 'derating': cfg['derating'],
-                'y_cap_max_total_nf': cfg['y_cap_max_total_nf'],
+                'y_cap_max_total_nf': max_y,
+                'y_cap_calc': y_calc,
                 'hv_threshold_v': cfg['hv_threshold_v'],
+                'propagation': cfg.get('propagation', {}),
             },
             'references': REFERENCES,
         },

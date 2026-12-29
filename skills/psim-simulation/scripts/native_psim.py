@@ -863,7 +863,8 @@ def main():
     item.add_argument('--vac', help='逗号分隔输入电压，如 176,220,264')
     item.add_argument('--vout', help='逗号分隔输出电压，如 200,350,500,750')
     item.add_argument('--load', help='逗号分隔负载系数，如 0.2,0.5,1.0')
-    item.add_argument('--max-cases', type=int)
+    item.add_argument('--max-cases', '--count', dest='max_cases', type=int, help='限制运行工况数量')
+    item.add_argument('--i-in-max', type=float, default=32.0, help='单相输入电流限幅（A），默认 32')
     item.add_argument('--schematic', type=Path, help='可选：Windows + PSIM 真机仿真目标 .psimsch')
     item = sub.add_parser('calc', help='生成 7kW 图腾柱 PFC + CLLC 设计计算书')
     item.add_argument('output', type=Path)
@@ -1003,6 +1004,7 @@ def main():
                 max_cases=args.max_cases,
                 schematic_path=args.schematic,
                 psim_dir=args.psim_dir,
+                i_in_max_a=args.i_in_max,
             )
         elif command == 'calc':
             from params_sync import calculate_design, export_calc_reports

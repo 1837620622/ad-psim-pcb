@@ -48,31 +48,172 @@ def via_current_count(current_a, drill_mm=0.4, plating_um=25.0, delta_t_c=20.0):
     }
 
 
-def clearance_creepage_ref(voltage_v, pollution_degree=2, altitude_m=2000, cti_group='IIIA', reinforced=True):
-    """给出可参考的电气间隙与爬电距离估算值（mm），明确不替代正式安规认证判定。"""
-    # 海拔修正系数（>2000m 按 IEC 60664-1 近似查表放大）
-    alt_factor = 1.0 if altitude_m <= 2000 else 1.0 + (altitude_m - 2000) / 1000.0 * 0.14
-    base_clr = 1.5 if voltage_v <= 300 else (3.0 if voltage_v <= 600 else (4.0 if voltage_v <= 800 else 5.5))
-    if reinforced:
-        base_clr *= 2.0
-    # 爬电按 CTI 与污染等级系数估算
-    pd_factor = {1: 0.7, 2: 1.0, 3: 1.6}.get(int(pollution_degree), 1.0)
-    cti_factor = {'I': 0.8, 'II': 0.9, 'IIIA': 1.0, 'IIIB': 1.15}.get(str(cti_group).upper(), 1.0)
-    base_crp = (voltage_v / 100.0) * 1.0 * pd_factor * cti_factor
+def _interp(x, pts):
+    """在有序 (x_i, y_i) 表点间做分段线性插值，越界钳位到端点。"""
+    if x <= pts[0][0]:
+        return float(pts[0][1])
+    if x >= pts[-1][0]:
+        return float(pts[-1][1])
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        if x0 <= x <= x1:
+            t = (x - x0) / max(x1 - x0, 1e-9)
+            return y0 + t * (y1 - y0)
+    return float(pts[-1][1])
+
+
+# IEC 60664-1:2020 Table F.1：标称系统电压（Vrms/Vdc）× 过电压类别 OVC -> 额定冲击耐压 U_imp (kV)
+IEC_60664_1_TABLE_F1 = [
+    (150.0, {'I': 0.8, 'II': 1.5, 'III': 2.5, 'IV': 4.0}),
+    (300.0, {'I': 1.5, 'II': 2.5, 'III': 4.0, 'IV': 6.0}),
+    (600.0, {'I': 2.5, 'II': 4.0, 'III': 6.0, 'IV': 8.0}),
+    (1000.0, {'I': 4.0, 'II': 6.0, 'III': 8.0, 'IV': 12.0}),
+]
+_IMPULSE_SERIES_KV = (0.33, 0.5, 0.8, 1.5, 2.5, 4.0, 6.0, 8.0, 12.0)
+
+# IEC 60664-1:2020 Table F.2：额定冲击耐压 U_imp (kV) -> 非均匀电场最小电气间隙 (mm)
+IEC_60664_1_TABLE_F2 = {
+    1: [
+        (0.33, 0.01),
+        (0.5, 0.04),
+        (0.8, 0.1),
+        (1.5, 0.5),
+        (2.5, 1.5),
+        (4.0, 3.0),
+        (6.0, 5.5),
+        (8.0, 8.0),
+        (12.0, 14.0),
+    ],
+    2: [
+        (0.33, 0.01),
+        (0.5, 0.04),
+        (0.8, 0.1),
+        (1.5, 0.5),
+        (2.5, 1.5),
+        (4.0, 3.0),
+        (6.0, 5.5),
+        (8.0, 8.0),
+        (12.0, 14.0),
+    ],
+    3: [
+        (0.33, 0.8),
+        (0.5, 0.8),
+        (0.8, 0.8),
+        (1.5, 0.8),
+        (2.5, 1.5),
+        (4.0, 3.0),
+        (6.0, 5.5),
+        (8.0, 8.0),
+        (12.0, 14.0),
+    ],
+}
+
+# IEC 60664-1:2020 Table F.4：工作电压 (V) × 污染等级 (PD) × CTI 材料组 -> 基本绝缘最小爬电距离 (mm)
+_F4_VOLTS = (50, 63, 80, 100, 125, 160, 200, 250, 320, 400, 500, 630, 800, 1000)
+_F4_ROWS = {
+    (1, 'ALL'): (0.04, 0.063, 0.1, 0.16, 0.25, 0.4, 0.63, 1.0, 1.6, 2.0, 2.5, 3.2, 4.0, 5.0),
+    (2, 'I'): (0.6, 0.63, 0.67, 0.71, 0.75, 0.8, 1.0, 1.25, 1.6, 2.0, 2.5, 3.2, 4.0, 5.0),
+    (2, 'II'): (0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.4, 1.8, 2.2, 2.8, 3.6, 4.5, 5.6, 7.1),
+    (2, 'IIIA'): (1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 2.0, 2.5, 3.2, 4.0, 5.0, 6.3, 8.0, 10.0),
+    (2, 'IIIB'): (1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 2.0, 2.5, 3.2, 4.0, 5.0, 6.3, 8.0, 10.0),
+    (3, 'I'): (1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.5, 3.2, 4.0, 5.0, 6.3, 8.0, 10.0, 12.5),
+    (3, 'II'): (1.7, 1.8, 1.9, 2.0, 2.1, 2.2, 2.8, 3.6, 4.5, 5.6, 7.1, 9.0, 11.0, 14.0),
+    (3, 'IIIA'): (1.9, 2.0, 2.1, 2.2, 2.4, 2.5, 3.2, 4.0, 5.0, 6.3, 8.0, 10.0, 12.5, 16.0),
+    (3, 'IIIB'): (1.9, 2.0, 2.1, 2.2, 2.4, 2.5, 3.2, 4.0, 5.0, 6.3, 8.0, 10.0, 12.5, 16.0),
+}
+
+# IEC 60664-1:2020 Table A.2：海拔 (>2000m) 电气间隙修正系数
+IEC_60664_1_TABLE_A2 = [(2000.0, 1.00), (3000.0, 1.14), (4000.0, 1.29), (5000.0, 1.48)]
+
+
+def _lookup_u_imp_kv(voltage_v, ovc='II', reinforced=True):
+    ovc_key = str(ovc or 'II').upper()
+    if ovc_key not in ('I', 'II', 'III', 'IV'):
+        ovc_key = 'II'
+    base_kv = IEC_60664_1_TABLE_F1[-1][1][ovc_key]
+    for vmax, mapping in IEC_60664_1_TABLE_F1:
+        if voltage_v <= vmax:
+            base_kv = mapping[ovc_key]
+            break
+    if not reinforced:
+        return base_kv
+    for candidate in _IMPULSE_SERIES_KV:
+        if candidate > base_kv + 1e-6:
+            return candidate
+    return base_kv
+
+
+def clearance_creepage_ref(
+    voltage_v, pollution_degree=2, altitude_m=2000, cti_group='IIIA', reinforced=True, ovc='II', u_imp_kv=None
+):
+    """按 IEC 60664-1:2020 Table F.1/F.2/F.4/A.2 查表插值估算电气间隙与爬电距离（mm）。
+
+    电气间隙由额定冲击耐压 U_imp 与过电压类别 OVC 查 Table F.2 并乘以 Table A.2 海拔系数；
+    爬电距离由工作电压、污染等级与材料组 CTI 查 Table F.4 插值（加强绝缘 ×2）。
+    明确不替代正式安规认证与工程师核定。
+    """
+    pd = int(pollution_degree)
+    if pd not in (1, 2, 3):
+        pd = 2
+    cti = str(cti_group or 'IIIA').upper()
+    if cti not in ('I', 'II', 'IIIA', 'IIIB'):
+        cti = 'IIIA'
+    eff_uimp = float(u_imp_kv) if u_imp_kv is not None else _lookup_u_imp_kv(voltage_v, ovc=ovc, reinforced=reinforced)
+    alt_factor = _interp(float(altitude_m), IEC_60664_1_TABLE_A2)
+    base_clr = _interp(eff_uimp, IEC_60664_1_TABLE_F2[pd])
+    ref_clr = round(base_clr * alt_factor, 2)
+
+    row_key = (1, 'ALL') if pd == 1 else (pd, cti)
+    crp_pts = list(zip(_F4_VOLTS, _F4_ROWS[row_key]))
+    base_crp = _interp(float(voltage_v), crp_pts)
     if reinforced:
         base_crp *= 2.0
-    base_crp = max(base_crp, base_clr)
+    ref_crp = round(max(base_crp, ref_clr), 2)
     return {
         'working_voltage_v': voltage_v,
         'insulation_type': '加强绝缘' if reinforced else '基本绝缘',
-        'pollution_degree': pollution_degree,
+        'pollution_degree': pd,
         'altitude_m': altitude_m,
-        'cti_group': cti_group,
-        'ref_clearance_mm': round(base_clr * alt_factor, 2),
-        'ref_creepage_mm': round(base_crp, 2),
+        'cti_group': cti,
+        'ovc': str(ovc).upper(),
+        'u_imp_kv': eff_uimp,
+        'altitude_factor': round(alt_factor, 3),
+        'ref_clearance_mm': ref_clr,
+        'ref_creepage_mm': ref_crp,
+        'standard_ref': 'IEC 60664-1:2020 Table F.1 / F.2 / F.4 / A.2',
         'disclaimer': (
-            '仅供参考初选，最终爬电与电气间隙必须由 PCB/安规工程师依据适用标准'
-            '（IEC 61851 / GB/T 18487 / IEC 60664）核定！'
+            '按 IEC 60664-1:2020 查表插值供初选参考；最终爬电与电气间隙必须由 PCB/安规工程师'
+            '依据适用产品标准（IEC 61851 / GB/T 18487 / IEC 60664-1）核定！'
+        ),
+    }
+
+
+def default_isolation_spacings(pollution_degree=2, altitude_m=2000, cti_group='IIIA', ovc='II'):
+    """7kW 充电模块安规间距唯一数据源（pcb_calc / pcb_review / export_kicad_dru 共用）。"""
+    return {
+        'PRI_HV__SEC_HV': clearance_creepage_ref(
+            750, pollution_degree=pollution_degree, altitude_m=altitude_m, cti_group=cti_group, reinforced=True, ovc=ovc
+        ),
+        'PRI_HV__LV_CTRL': clearance_creepage_ref(
+            450, pollution_degree=pollution_degree, altitude_m=altitude_m, cti_group=cti_group, reinforced=True, ovc=ovc
+        ),
+        'SEC_HV__LV_CTRL': clearance_creepage_ref(
+            750, pollution_degree=pollution_degree, altitude_m=altitude_m, cti_group=cti_group, reinforced=True, ovc=ovc
+        ),
+        'AC_IN__PE': clearance_creepage_ref(
+            264,
+            pollution_degree=pollution_degree,
+            altitude_m=altitude_m,
+            cti_group=cti_group,
+            reinforced=False,
+            ovc='III',
+        ),
+        'PRI_HV__PE': clearance_creepage_ref(
+            450,
+            pollution_degree=pollution_degree,
+            altitude_m=altitude_m,
+            cti_group=cti_group,
+            reinforced=False,
+            ovc=ovc,
         ),
     }
 
@@ -80,7 +221,7 @@ def clearance_creepage_ref(voltage_v, pollution_degree=2, altitude_m=2000, cti_g
 def generate_7kw_pcb_plan_and_rules(copper_oz=2.0, delta_t_c=20.0):
     """生成 7kW 充电模块典型 PCB 载流表、安规参考间距表、Net Class 规则 JSON 与叠层建议。"""
     current_specs = [
-        ('HV_AC_IN', '交流输入大电流（176V 满载）', 42.0),
+        ('HV_AC_IN', '交流输入大电流（176V 满载限幅 32A）', 32.0),
         ('HV_PFC_BUS', 'PFC 母线直流电流', 18.0),
         ('HV_SEC_OUT', '副边输出最大电流', 20.0),
         ('DRV_ISO', 'SiC 门极峰值/平均驱动走线', 2.0),
@@ -94,13 +235,8 @@ def generate_7kw_pcb_plan_and_rules(copper_oz=2.0, delta_t_c=20.0):
         traces.append({'net_class': ncls, 'desc': desc, **tw})
         vias.append({'net_class': ncls, 'desc': desc, **vc})
 
-    spacings = [
-        {'pair': 'PRI_HV <-> SEC_HV', **clearance_creepage_ref(750, reinforced=True)},
-        {'pair': 'PRI_HV <-> LV_CTRL', **clearance_creepage_ref(450, reinforced=True)},
-        {'pair': 'SEC_HV <-> LV_CTRL', **clearance_creepage_ref(750, reinforced=True)},
-        {'pair': 'AC_IN <-> PE', **clearance_creepage_ref(374, reinforced=False)},
-        {'pair': 'PFC_BUS_P <-> PGND_PFC', **clearance_creepage_ref(450, reinforced=False)},
-    ]
+    src = default_isolation_spacings()
+    spacings = [{'pair': k.replace('__', ' <-> '), **v} for k, v in src.items()]
 
     net_classes = [
         {
@@ -250,44 +386,58 @@ def export_pcb_calc(calc, folder):
 
 
 def export_kicad_dru(path, *, project_note='7kW SiC DC Charger (KiCad 9+)'):
-    """导出 KiCad 9+ 高压安全自定义规则（.kicad_dru）。
+    """导出 KiCad 9+ 高压安全自定义规则（.kicad_dru），数值严格来自 IEC 60664-1 唯一数据源。
 
     按行业最佳实践：绝不写入无条件的通用 clearance/edge_clearance 规则，
     避免静默覆盖板厂最小间距或高压 Net Class 间距！仅针对 HV Net Class 施加加强绝缘约束。
     """
+    src = default_isolation_spacings()
+    ps = src['PRI_HV__SEC_HV']
+    pl = src['PRI_HV__LV_CTRL']
+    sl = src['SEC_HV__LV_CTRL']
+    ap = src['AC_IN__PE']
     lines = [
         '(version 1)',
         f'# {project_note} — High-Voltage Creepage & Clearance Custom Rules (KiCad 9+ only)',
+        '# Source: IEC 60664-1:2020 Table F.1 / F.2 / F.4 / A.2 (PD2, CTI IIIa, <=2000m).',
         '# NOTE: No unconditional fab-minimum clearance rule is written here so it never overrides',
         '#       Board Setup -> Constraints or Net Class clearances.',
         '# Required Net Classes: AC_IN, PRI_HV, SEC_HV, LV_CTRL, PE',
         '# Disclaimer: Starting values only. Final creepage/clearance MUST be verified against',
         '#             IEC 61851 / GB/T 18487 / IEC 60664-1 with actual pollution degree & CTI.',
         '',
-        '(rule "HV_AC_IN functional: clearance"',
-        '\t(constraint clearance (min 2.5mm))',
-        "\t(condition \"(A.hasNetclass('AC_IN') && B.hasNetclass('AC_IN')) && A.Net != B.Net\"))",
-        '(rule "HV_AC_IN functional: creepage"',
-        '\t(constraint creepage (min 3.2mm))',
-        "\t(condition \"(A.hasNetclass('AC_IN') && B.hasNetclass('AC_IN')) && A.Net != B.Net\"))",
+        '(rule "HV_AC_IN to PE: basic clearance"',
+        f'\t(constraint clearance (min {ap["ref_clearance_mm"]:g}mm))',
+        "\t(condition \"(A.hasNetclass('AC_IN') && B.hasNetclass('PE')) "
+        "|| (A.hasNetclass('PE') && B.hasNetclass('AC_IN'))\"))",
+        '(rule "HV_AC_IN to PE: basic creepage"',
+        f'\t(constraint creepage (min {ap["ref_creepage_mm"]:g}mm))',
+        "\t(condition \"(A.hasNetclass('AC_IN') && B.hasNetclass('PE')) "
+        "|| (A.hasNetclass('PE') && B.hasNetclass('AC_IN'))\"))",
         '(rule "PRI_HV to SEC_HV: reinforced clearance"',
-        '\t(constraint clearance (min 6.4mm))',
+        f'\t(constraint clearance (min {ps["ref_clearance_mm"]:g}mm))',
         "\t(condition \"(A.hasNetclass('PRI_HV') && B.hasNetclass('SEC_HV')) "
         "|| (A.hasNetclass('SEC_HV') && B.hasNetclass('PRI_HV'))\"))",
         '(rule "PRI_HV to SEC_HV: reinforced creepage"',
-        '\t(constraint creepage (min 8.0mm))',
+        f'\t(constraint creepage (min {ps["ref_creepage_mm"]:g}mm))',
         "\t(condition \"(A.hasNetclass('PRI_HV') && B.hasNetclass('SEC_HV')) "
         "|| (A.hasNetclass('SEC_HV') && B.hasNetclass('PRI_HV'))\"))",
-        '(rule "HV to LV_CTRL: reinforced clearance"',
-        '\t(constraint clearance (min 5.0mm))',
-        "\t(condition \"((A.hasNetclass('PRI_HV') || A.hasNetclass('SEC_HV') || A.hasNetclass('AC_IN')) "
-        "&& B.hasNetclass('LV_CTRL')) || ((B.hasNetclass('PRI_HV') || B.hasNetclass('SEC_HV') "
-        "|| B.hasNetclass('AC_IN')) && A.hasNetclass('LV_CTRL'))\"))",
-        '(rule "HV to LV_CTRL: reinforced creepage"',
-        '\t(constraint creepage (min 6.4mm))',
-        "\t(condition \"((A.hasNetclass('PRI_HV') || A.hasNetclass('SEC_HV') || A.hasNetclass('AC_IN')) "
-        "&& B.hasNetclass('LV_CTRL')) || ((B.hasNetclass('PRI_HV') || B.hasNetclass('SEC_HV') "
-        "|| B.hasNetclass('AC_IN')) && A.hasNetclass('LV_CTRL'))\"))",
+        '(rule "PRI_HV to LV_CTRL: reinforced clearance"',
+        f'\t(constraint clearance (min {pl["ref_clearance_mm"]:g}mm))',
+        "\t(condition \"(A.hasNetclass('PRI_HV') && B.hasNetclass('LV_CTRL')) "
+        "|| (A.hasNetclass('LV_CTRL') && B.hasNetclass('PRI_HV'))\"))",
+        '(rule "PRI_HV to LV_CTRL: reinforced creepage"',
+        f'\t(constraint creepage (min {pl["ref_creepage_mm"]:g}mm))',
+        "\t(condition \"(A.hasNetclass('PRI_HV') && B.hasNetclass('LV_CTRL')) "
+        "|| (A.hasNetclass('LV_CTRL') && B.hasNetclass('PRI_HV'))\"))",
+        '(rule "SEC_HV to LV_CTRL: reinforced clearance"',
+        f'\t(constraint clearance (min {sl["ref_clearance_mm"]:g}mm))',
+        "\t(condition \"(A.hasNetclass('SEC_HV') && B.hasNetclass('LV_CTRL')) "
+        "|| (A.hasNetclass('LV_CTRL') && B.hasNetclass('SEC_HV'))\"))",
+        '(rule "SEC_HV to LV_CTRL: reinforced creepage"',
+        f'\t(constraint creepage (min {sl["ref_creepage_mm"]:g}mm))',
+        "\t(condition \"(A.hasNetclass('SEC_HV') && B.hasNetclass('LV_CTRL')) "
+        "|| (A.hasNetclass('LV_CTRL') && B.hasNetclass('SEC_HV'))\"))",
         '',
     ]
     p = Path(path)

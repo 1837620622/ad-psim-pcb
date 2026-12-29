@@ -61,6 +61,53 @@ def _load_font(size):
     return ImageFont.load_default()
 
 
+def _place_badge(fx, fy, bw_px, bh_px, placed, avoid_circles=(), min_x=10, min_y=10, max_x=1400, max_y=1000):
+    """为审板必改点选择不与已有徽章及其他红圈重叠的多圈候选框。"""
+    candidates = [
+        (36, -bh_px / 2),
+        (-36 - bw_px, -bh_px / 2),
+        (-bw_px / 2, -36 - bh_px),
+        (-bw_px / 2, 36),
+        (34, -34 - bh_px),
+        (34, 34),
+        (-34 - bw_px, -34 - bh_px),
+        (-34 - bw_px, 34),
+        (68, -bh_px / 2),
+        (-68 - bw_px, -bh_px / 2),
+        (-bw_px / 2, -68 - bh_px),
+        (-bw_px / 2, 68),
+        (62, -56 - bh_px),
+        (62, 56),
+        (-62 - bw_px, -56 - bh_px),
+        (-62 - bw_px, 56),
+    ]
+
+    def hits_circle(rect):
+        rx1, ry1, rx2, ry2 = rect
+        for cx, cy, cr in avoid_circles:
+            nx = max(rx1, min(cx, rx2))
+            ny = max(ry1, min(cy, ry2))
+            if (nx - cx) ** 2 + (ny - cy) ** 2 < (cr + 3) ** 2:
+                return True
+        return False
+
+    for dx, dy in candidates:
+        x1 = max(min_x, min(max_x - bw_px, fx + dx))
+        y1 = max(min_y, min(max_y - bh_px, fy + dy))
+        rect = (x1, y1, x1 + bw_px, y1 + bh_px)
+        if not hits_circle(rect) and not any(
+            not (rect[2] + 3 < r[0] or rect[0] - 3 > r[2] or rect[3] + 3 < r[1] or rect[1] - 3 > r[3]) for r in placed
+        ):
+            placed.append(rect)
+            return rect
+    idx = len(placed)
+    x1 = max(min_x, min(max_x - bw_px, fx + 40))
+    y1 = max(min_y, min(max_y - bh_px, fy - bh_px / 2 + (idx % 6) * (bh_px + 6)))
+    rect = (x1, y1, x1 + bw_px, y1 + bh_px)
+    placed.append(rect)
+    return rect
+
+
 def _stats(pcb_ir, review_report):
     comps = pcb_ir.get('components') or []
     tracks = pcb_ir.get('tracks') or []
@@ -168,6 +215,21 @@ def render_pcb_svg(pcb_ir, target, review_report=None, scale=5.0):
         )
         out.append(f'<circle cx="{hx:.1f}" cy="{hy:.1f}" r="{2.1 * scale:.1f}" fill="{BOARD_BG}"/>')
 
+    # 顶边散热冷板安装带示意（TI TIDA-01604 / PMP22650 工业布局规范）
+    hx1, hy1 = pt(60, bh)
+    hx2, hy2 = pt(232, bh - 4.5)
+    out.append(
+        f'<rect x="{hx1:.1f}" y="{hy1:.1f}" width="{hx2 - hx1:.1f}" height="{hy2 - hy1:.1f}" '
+        'fill="#90a4ae" fill-opacity="0.59" stroke="#cfd8dc" stroke-width="1"/>'
+    )
+    out.append(
+        f'<text x="{(hx1 + hx2) / 2:.1f}" y="{(hy1 + hy2) / 2 + 4:.1f}" fill="#0d1520" '
+        'font-family="Arial,sans-serif" font-size="11" font-weight="bold" text-anchor="middle">'
+        'HEATSINK / COLD PLATE EDGE (12x SiC MOSFET)</text>'
+        if bw > 250
+        else 'HEATSINK / COLD PLATE EDGE</text>'
+    )
+
     # 5 大功能分区
     for z in pcb_ir.get('zones') or []:
         x1, y1, x2, y2 = z['rect_mm']
@@ -213,16 +275,21 @@ def render_pcb_svg(pcb_ir, target, review_report=None, scale=5.0):
                 f'text-anchor="middle">SLOT {sw_mm:g}mm</text>'
             )
 
-    # 走线
-    for tr in pcb_ir.get('tracks') or []:
+    # 走线：先画 L4 Bottom，再半透明画 L1 Top，呈现叠层正负母排双层可视
+    ordered_tracks = sorted(
+        pcb_ir.get('tracks') or [],
+        key=lambda tr: 1 if str(tr.get('layer', 'Top')).lower().startswith('top') else 0,
+    )
+    for tr in ordered_tracks:
         x1, y1 = pt(tr['x1_mm'], tr['y1_mm'])
         x2, y2 = pt(tr['x2_mm'], tr['y2_mm'])
         is_top = str(tr.get('layer', 'Top')).lower().startswith('top')
         col = TOP_COLOR if is_top else BOT_COLOR
+        op = '0.74' if is_top else '0.88'
         sw = max(1.5, float(tr.get('width_mm', 0.3)) * scale)
         out.append(
             f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
-            f'stroke="{col}" stroke-width="{sw:.1f}" stroke-linecap="round" opacity="0.88"/>'
+            f'stroke="{col}" stroke-width="{sw:.1f}" stroke-linecap="round" opacity="{op}"/>'
         )
 
     # 过孔
@@ -260,18 +327,20 @@ def render_pcb_svg(pcb_ir, target, review_report=None, scale=5.0):
                 f'<rect x="{rx + rw - pw - 1.5:.1f}" y="{ry + rh * 0.28:.1f}" width="{pw:.1f}" '
                 f'height="{rh * 0.44:.1f}" fill="#c5a059" opacity="0.75"/>'
             )
-        # 1 脚圆点方向标
-        out.append(f'<circle cx="{rx + 5:.1f}" cy="{ry + 5:.1f}" r="2.2" fill="#ffd54f"/>')
-        tx, ty = pt(cx, cy)
-        fsize = 11 if rw >= 40 else (9 if rw >= 22 else 7.5)
-        out.append(
-            f'<text x="{tx:.1f}" y="{ty + 3.5:.1f}" fill="#ffffff" '
-            f'font-family="Consolas,monospace" font-size="{fsize:.1f}" font-weight="bold" '
-            f'text-anchor="middle">{html.escape(str(c.get("ref", "")))}</text>'
-        )
+        # 1 脚圆点方向标与位号（避免微小阻容重叠压字，仅在像素尺寸足够时绘制丝印位号）
+        if rw >= 22 and rh >= 10:
+            out.append(f'<circle cx="{rx + 5:.1f}" cy="{ry + 5:.1f}" r="2.2" fill="#ffd54f"/>')
+            tx, ty = pt(cx, cy)
+            fsize = 11 if rw >= 40 else 9
+            out.append(
+                f'<text x="{tx:.1f}" y="{ty + 3.5:.1f}" fill="#ffffff" '
+                f'font-family="Consolas,monospace" font-size="{fsize:.1f}" font-weight="bold" '
+                f'text-anchor="middle">{html.escape(str(c.get("ref", "")))}</text>'
+            )
 
-    # 高亮审板必改点
+    # 高亮审板必改点（8 方位防碰撞徽章 + 细引导线）
     if review_report:
+        placed_badges = []
         for f in review_report.get('findings') or []:
             if f.get('severity') != '必改' or not f.get('location'):
                 continue
@@ -281,9 +350,17 @@ def render_pcb_svg(pcb_ir, target, review_report=None, scale=5.0):
                 f'<circle cx="{fx:.1f}" cy="{fy:.1f}" r="24" fill="none" '
                 f'stroke="{ERR_RED}" stroke-width="1.2" stroke-dasharray="4,3"/>'
             )
-            out.append(f'<rect x="{fx + 14:.1f}" y="{fy - 10:.1f}" width="28" height="18" rx="4" fill="{ERR_RED}"/>')
+            bx1, by1, bx2, by2 = _place_badge(
+                fx, fy, 30, 18, placed_badges, min_x=8, min_y=36, max_x=w_px - 8, max_y=h_px - 75
+            )
+            bcx, bcy = (bx1 + bx2) / 2, (by1 + by2) / 2
             out.append(
-                f'<text x="{fx + 28:.1f}" y="{fy + 3:.1f}" fill="#ffffff" '
+                f'<line x1="{fx:.1f}" y1="{fy:.1f}" x2="{bcx:.1f}" y2="{bcy:.1f}" '
+                f'stroke="{ERR_RED}" stroke-width="1.3" opacity="0.85"/>'
+            )
+            out.append(f'<rect x="{bx1:.1f}" y="{by1:.1f}" width="30" height="18" rx="4" fill="{ERR_RED}"/>')
+            out.append(
+                f'<text x="{bcx:.1f}" y="{by1 + 13:.1f}" fill="#ffffff" '
                 'font-family="Arial,sans-serif" font-size="11" font-weight="bold" '
                 f'text-anchor="middle">#{f["id"]}</text>'
             )
@@ -415,7 +492,7 @@ def render_pcb_png(pcb_ir, target, review_report=None, scale=6.0):
     draw.rectangle([hx1, hy1, hx2, hy2], fill=(144, 164, 174, 150), outline='#cfd8dc', width=1)
     draw.text(
         ((hx1 + hx2) / 2, (hy1 + hy2) / 2),
-        'HEATSINK / COLD PLATE EDGE (Q1, Q2, D1)',
+        'HEATSINK / COLD PLATE EDGE (12x SiC MOSFET)' if bw > 250 else 'HEATSINK / COLD PLATE EDGE',
         fill='#0d1520',
         font=f_tick,
         anchor='mm',
@@ -469,17 +546,26 @@ def render_pcb_png(pcb_ir, target, review_report=None, scale=6.0):
             draw.rectangle([sx1, sy1, sx2, sy2], fill='#111111', outline='#ffd54f', width=2)
             draw.text(((sx1 + sx2) / 2, y1), f'SLOT {sw_mm:g}mm', fill='#ffd54f', font=f_tick, anchor='mm')
 
-    # 走线
-    for tr in pcb_ir.get('tracks') or []:
+    # 走线：先画 L4 Bottom，再半透明叠加 L1 Top（清楚呈现正负叠层母排）
+    ordered_tracks = sorted(
+        pcb_ir.get('tracks') or [],
+        key=lambda tr: 1 if str(tr.get('layer', 'Top')).lower().startswith('top') else 0,
+    )
+    track_overlay = Image.new('RGBA', (w_px, h_px), (0, 0, 0, 0))
+    tdraw = ImageDraw.Draw(track_overlay, 'RGBA')
+    for tr in ordered_tracks:
         x1, y1 = pt(tr['x1_mm'], tr['y1_mm'])
         x2, y2 = pt(tr['x2_mm'], tr['y2_mm'])
         is_top = str(tr.get('layer', 'Top')).lower().startswith('top')
-        col = TOP_COLOR if is_top else BOT_COLOR
+        rgb = (255, 82, 82, 185) if is_top else (64, 196, 255, 225)
         sw = max(2, round(float(tr.get('width_mm', 0.3)) * scale))
-        draw.line([(x1, y1), (x2, y2)], fill=col, width=sw)
+        target_d = tdraw if is_top else draw
+        target_d.line([(x1, y1), (x2, y2)], fill=rgb, width=sw)
         r = sw / 2
         for cx, cy in ((x1, y1), (x2, y2)):
-            draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col)
+            target_d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=rgb)
+    img.alpha_composite(track_overlay)
+    draw = ImageDraw.Draw(img, 'RGBA')
 
     # 过孔
     for v in pcb_ir.get('vias') or []:
@@ -505,20 +591,44 @@ def render_pcb_png(pcb_ir, target, review_report=None, scale=6.0):
             draw.rectangle([rx2 - 2 - pw, ry1 + (ry2 - ry1) * 0.28, rx2 - 2, ry1 + (ry2 - ry1) * 0.72], fill='#c5a059')
         if (rx2 - rx1) >= 28:
             draw.ellipse([rx1 + 4, ry1 + 4, rx1 + 9, ry1 + 9], fill='#ffd54f')
-        tx, ty = pt(cx, cy)
-        fnt = f_ref_lg if (rx2 - rx1) >= 48 else f_ref_sm
-        draw.text((tx, ty), str(c.get('ref', '')), fill='#ffffff', font=fnt, anchor='mm')
+        if (rx2 - rx1) >= 22 and (ry2 - ry1) >= 10:
+            tx, ty = pt(cx, cy)
+            fnt = f_ref_lg if (rx2 - rx1) >= 48 else f_ref_sm
+            draw.text((tx, ty), str(c.get('ref', '')), fill='#ffffff', font=fnt, anchor='mm')
 
-    # 高亮审板必改点
+    # 高亮审板必改点（防碰撞避开红圈本身，引导线从外圈边缘连至徽章）
     if review_report:
-        for f in review_report.get('findings') or []:
-            if f.get('severity') != '必改' or not f.get('location'):
-                continue
+        must_items = [
+            f for f in (review_report.get('findings') or []) if f.get('severity') == '必改' and f.get('location')
+        ]
+        avoid_circles = [
+            (pt(f['location'][0], f['location'][1])[0], pt(f['location'][0], f['location'][1])[1], 24)
+            for f in must_items
+        ]
+        placed_badges = []
+        for f in must_items:
             fx, fy = pt(f['location'][0], f['location'][1])
             draw.ellipse([fx - 22, fy - 22, fx + 22, fy + 22], outline=ERR_RED, width=4)
             draw.ellipse([fx - 30, fy - 30, fx + 30, fy + 30], outline=ERR_RED, width=2)
-            draw.rounded_rectangle([fx + 18, fy - 13, fx + 54, fy + 13], radius=5, fill=ERR_RED)
-            draw.text((fx + 36, fy), f'#{f["id"]}', fill='#ffffff', font=f_leg, anchor='mm')
+            bx1, by1, bx2, by2 = _place_badge(
+                fx,
+                fy,
+                38,
+                24,
+                placed_badges,
+                avoid_circles=avoid_circles,
+                min_x=10,
+                min_y=52,
+                max_x=w_px - 10,
+                max_y=h_px - 95,
+            )
+            bcx, bcy = (bx1 + bx2) / 2, (by1 + by2) / 2
+            dist = max(((bcx - fx) ** 2 + (bcy - fy) ** 2) ** 0.5, 1.0)
+            sx_l = fx + (bcx - fx) / dist * 22.0
+            sy_l = fy + (bcy - fy) / dist * 22.0
+            draw.line([(sx_l, sy_l), (bcx, bcy)], fill=ERR_RED, width=2)
+            draw.rounded_rectangle([bx1, by1, bx2, by2], radius=5, fill=ERR_RED)
+            draw.text((bcx, bcy), f'#{f["id"]}', fill='#ffffff', font=f_leg, anchor='mm')
 
     # 底部图例与叠层框
     ly = (bh + pad_t) * scale + 32

@@ -95,12 +95,49 @@ def estimate_switch_loss(
     }
 
 
+# 典型 7kW 模块系统附加/固定损耗默认参数（全部可配，供离线估算）
+DEFAULT_SYSTEM_LOSS_PARAMS = {
+    'p_aux_psu_w': 8.0,  # 辅助电源静态/变换损耗
+    'p_fan_w': 12.0,  # 强制风冷风扇功耗
+    'p_drivers_12ch_w': 6.0,  # 12 路 SiC 隔离驱动总功耗
+    'p_ctrl_sensing_w': 4.0,  # MCU/CAN/采样调理供电功耗
+    'p_core_fixed_w': 14.0,  # PFC 电感 + CLLC 主变固定磁芯铁损估算
+    'r_emi_relay_ohm': 0.035,  # EMI 滤波电感 + 继电器触点 + 保险丝等效串联电阻
+    'rds_pfc_lf_ohm': 0.025,  # 图腾柱工频桥臂单管等效导通电阻
+    'r_bus_esr_ohm': 0.035,  # 高压母线电解电容组等效 ESR
+    'r_mag_cu_pri_ohm': 0.020,  # 原边磁件绕组铜阻
+    'r_mag_cu_sec_ohm': 0.025,  # 副边磁件绕组铜阻
+    't_dead_s': 200e-9,  # 同步整流死区时间
+    'vf_body_v': 2.2,  # SiC MOSFET 死区体二极管压降
+    'pf_est': 0.99,  # 满载目标功率因数
+}
+
+
 def summarize_charger_7kw_losses(
-    p_out_w=7000.0, v_ac_rms=220.0, v_bus=450.0, v_out=500.0, fsw_pfc=90000.0, fsw_cllc=80000.0
+    p_out_w=7000.0,
+    v_ac_rms=220.0,
+    v_bus=450.0,
+    v_out=500.0,
+    fsw_pfc=90000.0,
+    fsw_cllc=80000.0,
+    loss_params=None,
 ):
-    """估算 7kW 图腾柱 PFC + 全桥 CLLC 主要开关器件损耗汇总。"""
-    i_in_rms = p_out_w / (0.97 * v_ac_rms)
+    """估算 7kW 图腾柱 PFC(4管) + 全桥 CLLC(原边4管+副边SiC同步整流4管) 与系统固定损耗汇总。"""
+    sp = dict(DEFAULT_SYSTEM_LOSS_PARAMS, **(loss_params or {}))
+    p_out_w = max(0.0, float(p_out_w))
+    v_ac_rms = max(float(v_ac_rms), 1.0)
+    v_out = max(float(v_out), 1.0)
+    v_bus = max(float(v_bus), 1.0)
+
+    # 固定损耗（轻载不随输出归零，避免 20% 负载效率倒挂）
+    p_fixed = sp['p_aux_psu_w'] + sp['p_fan_w'] + sp['p_drivers_12ch_w'] + sp['p_ctrl_sensing_w'] + sp['p_core_fixed_w']
+
+    # 输入侧电流（含固定损耗估算迭代）
+    i_in_rms = (p_out_w + p_fixed) / (0.965 * sp['pf_est'] * v_ac_rms)
     i_cllc_pri_rms = (p_out_w / 0.98) / (v_bus * 0.9) * math.sqrt(1.15)
+    i_out = p_out_w / v_out
+    i_sec_rms = i_out * math.pi / (2.0 * math.sqrt(2.0))
+
     pfc_q = estimate_switch_loss(
         i_rms_a=i_in_rms / math.sqrt(2), v_sw_v=v_bus, i_sw_a=i_in_rms * math.sqrt(2), fsw_hz=fsw_pfc, zvs_turn_on=False
     )
@@ -111,22 +148,36 @@ def summarize_charger_7kw_losses(
         fsw_hz=fsw_cllc,
         zvs_turn_on=True,
     )
-    # 估算 2 颗高频 PFC + 4 颗 CLLC 原边管子损耗
-    p_pfc_mos = pfc_q['p_total_w_each'] * 2
+    # 副边 4 颗 SiC MOSFET 同步整流 Rds_on + 死区体二极管导通模型（取代旧版二极管 1.1V 压降）
+    sr_rds = DEFAULT_SIC_DEVICE['rds_on_125c_ohm']
+    duty_dead = min(0.15, 2.0 * sp['t_dead_s'] * fsw_cllc)
+    p_sr_cond = 2.0 * ((i_sec_rms / math.sqrt(2.0)) ** 2) * sr_rds * 2.0  # 每半周期 2 管串联导通
+    p_sr_dead = 2.0 * i_out * sp['vf_body_v'] * duty_dead
+    p_sec_sr = p_sr_cond + p_sr_dead
+
+    p_pfc_hf = pfc_q['p_total_w_each'] * 2
+    p_pfc_lf = 2.0 * ((i_in_rms / math.sqrt(2.0)) ** 2) * sp['rds_pfc_lf_ohm']
+    p_emi_relay = (i_in_rms**2) * sp['r_emi_relay_ohm']
+    i_bus_ripple = 0.55 * i_in_rms
+    p_bus_esr = (i_bus_ripple**2) * sp['r_bus_esr_ohm']
     p_cllc_pri_mos = cllc_pri_q['p_total_w_each'] * 4
-    p_sec_rect = (p_out_w / max(v_out, 1.0)) * 1.1 * 2
-    p_mag = p_out_w * 0.012
-    p_loss_total = p_pfc_mos + p_cllc_pri_mos + p_sec_rect + p_mag
-    eta = p_out_w / (p_out_w + p_loss_total) * 100.0
+    p_mag_cu = (i_cllc_pri_rms**2) * sp['r_mag_cu_pri_ohm'] + (i_sec_rms**2) * sp['r_mag_cu_sec_ohm']
+
+    p_loss_total = p_fixed + p_emi_relay + p_pfc_lf + p_bus_esr + p_pfc_hf + p_cllc_pri_mos + p_sec_sr + p_mag_cu
+    eta = p_out_w / (p_out_w + p_loss_total) * 100.0 if p_out_w > 0 else 0.0
     return {
         'operating_point': {'p_out_w': p_out_w, 'v_ac_rms': v_ac_rms, 'v_bus': v_bus, 'v_out': v_out},
         'pfc_hf_mosfet_each': pfc_q,
         'cllc_pri_mosfet_each': cllc_pri_q,
         'totals_w': {
-            'pfc_hf_2x': round(p_pfc_mos, 2),
+            'fixed_aux_fan_drv_core': round(p_fixed, 2),
+            'emi_and_relay': round(p_emi_relay, 2),
+            'pfc_lf_2x': round(p_pfc_lf, 2),
+            'bus_cap_esr': round(p_bus_esr, 2),
+            'pfc_hf_2x': round(p_pfc_hf, 2),
             'cllc_pri_4x': round(p_cllc_pri_mos, 2),
-            'cllc_sec_rect': round(p_sec_rect, 2),
-            'magnetics_est': round(p_mag, 2),
+            'cllc_sec_sr_4x': round(p_sec_sr, 2),
+            'magnetics_copper': round(p_mag_cu, 2),
             'total_loss_est': round(p_loss_total, 2),
         },
         'efficiency_est_pct': round(eta, 2),

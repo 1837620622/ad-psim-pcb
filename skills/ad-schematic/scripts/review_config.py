@@ -2,6 +2,7 @@
 
 import copy
 import json
+import math
 from pathlib import Path
 import re
 
@@ -14,7 +15,16 @@ DEFAULT_CONFIG = {
         'res_v': 0.75,
         'res_p': 0.50,
     },
-    'y_cap_max_total_nf': 10.0,
+    'propagation': {
+        'max_pass_res_ohm': 10.0,
+    },
+    'y_cap_calc': {
+        'touch_current_limit_ma': 3.5,
+        'grid_voltage_rms_v': 264.0,
+        'grid_freq_hz': 50.0,
+        'safety_factor': 0.80,
+    },
+    'y_cap_max_total_nf': None,
     'hv_threshold_v': 60.0,
     'voltage_domains': {
         'AC_IN': {
@@ -89,6 +99,49 @@ def load_config(config_path=None):
         return copy.deepcopy(DEFAULT_CONFIG)
     custom = json.loads(Path(config_path).read_text(encoding='utf-8-sig'))
     return _deep_merge(DEFAULT_CONFIG, custom)
+
+
+def calc_y_cap_limit(cfg):
+    """按接触电流上限、电网电压与频率动态计算 Y 电容总量上限（nF）。
+
+    公式：C_Y_max = k_sf * I_touch / (2 * pi * f * V_grid)
+    若配置中显式给定了数值型 y_cap_max_total_nf，则尊重用户显式覆写。
+    """
+    yc = cfg.get('y_cap_calc') or {}
+    i_ma = float(yc.get('touch_current_limit_ma', 3.5))
+    v_grid = float(yc.get('grid_voltage_rms_v', 264.0))
+    freq = float(yc.get('grid_freq_hz', 50.0))
+    k_sf = float(yc.get('safety_factor', 0.80))
+    override = cfg.get('y_cap_max_total_nf')
+    if override is not None:
+        val = float(override)
+        return {
+            'max_total_nf': round(val, 2),
+            'is_override': True,
+            'params': {
+                'touch_current_limit_ma': i_ma,
+                'grid_voltage_rms_v': v_grid,
+                'grid_freq_hz': freq,
+                'safety_factor': k_sf,
+            },
+            'formula': f'显式配置覆写 y_cap_max_total_nf = {val:.2f} nF（参考接触电流公式见默认参数）',
+        }
+    i_a = i_ma * 1e-3
+    c_nf = (k_sf * i_a) / (2.0 * math.pi * max(freq, 1.0) * max(v_grid, 1.0)) * 1e9
+    return {
+        'max_total_nf': round(c_nf, 2),
+        'is_override': False,
+        'params': {
+            'touch_current_limit_ma': i_ma,
+            'grid_voltage_rms_v': v_grid,
+            'grid_freq_hz': freq,
+            'safety_factor': k_sf,
+        },
+        'formula': (
+            f'C_Y_max = k_sf * I_touch / (2*pi*f*V_grid) '
+            f'= {k_sf:g} * {i_ma:g}mA / (2*pi * {freq:g}Hz * {v_grid:g}V) = {c_nf:.2f} nF'
+        ),
+    }
 
 
 def classify_net(net_name, cfg, explicit_domains=None, explicit_iso=None):

@@ -1,6 +1,6 @@
 {
   "name": "ad-psim-pcb",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "Industrial Altium Designer, KiCad 6-9 & PSIM skills (CLI-first, zero idle memory + optional MCP): 7kW SiC PFC+CLLC schematic, PCB review, thermal sweep and native verification.",
   "license": "SEE LICENSE IN LICENSE",
@@ -31,7 +31,7 @@
     "skills/*/references/native/*.pas",
     "docs/VALIDATION.md",
     "docs/preview-backends.md",
-    "docs/images/*-rc*.png",
+    "docs/images/*.png",
     "COMPATIBILITY.md",
     "CHANGELOG.md",
     "requirements-optional.txt",

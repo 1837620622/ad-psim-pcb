@@ -89,9 +89,17 @@ def _norm_comp(ref, sheet, lib_id, footprint, value, params, pins):
                 return low[k]
         return ''
 
+    lib_val_up = f'{lib_id} {value}'.upper()
+    inferred_kind = ''
+    if 'UCC217' in lib_val_up or 'ISO58' in lib_val_up:
+        inferred_kind = 'ISO_DRIVER'
+    elif 'C3M0' in lib_val_up or 'SIC_MOSFET' in lib_val_up:
+        inferred_kind = 'SIC_MOSFET'
+
     return {
         'ref': ref,
         'sheet': sheet,
+        'kind': inferred_kind,
         'lib_ref': lib_id,
         'footprint': footprint.split(':')[-1] if footprint else '',
         'value': value,
@@ -263,11 +271,31 @@ def ingest_kicad_sch(path):
             for pin in _find_all(sym, 'pin'):
                 pnum = str(pin[1]) if len(pin) >= 2 else ''
                 pnet = explicit_nets.get(pnum, '')
+                pname = pr.get(f'PinFunc_{pnum}', pnum)
+                if pname == pnum:
+                    lib_up = str(lib_n[1]).upper()
+                    val_up = str(val).upper()
+                    if 'UCC217' in lib_up or 'UCC217' in val_up or 'ISO58' in lib_up:
+                        pname = {
+                            '1': 'VCC1',
+                            '2': 'IN+',
+                            '3': 'IN-',
+                            '4': 'FLT',
+                            '5': 'GND1',
+                            '6': 'VCC2',
+                            '7': 'OUT',
+                            '8': 'CLAMP',
+                            '9': 'DESAT',
+                            '10': 'VEE2',
+                            '11': 'GND2',
+                        }.get(pnum, pnum)
+                    elif 'C3M0' in lib_up or 'C3M0' in val_up or 'SIC_MOSFET' in lib_up:
+                        pname = {'1': 'D', '2': 'S', '3': 'KS', '4': 'G'}.get(pnum, pnum)
                 if pnum:
-                    pin_entries.append({'number': pnum, 'name': pnum, 'net': pnet, 'electrical': 'passive'})
+                    pin_entries.append({'number': pnum, 'name': pname, 'net': pnet, 'electrical': 'passive'})
                     if pnet:
                         nets[pnet].append(
-                            {'ref': ref, 'pin': pnum, 'pin_name': pnum, 'electrical': 'passive', 'sheet': stem}
+                            {'ref': ref, 'pin': pnum, 'pin_name': pname, 'electrical': 'passive', 'sheet': stem}
                         )
             comp = _norm_comp(ref, stem, str(lib_n[1]), fp, val, pr, pin_entries)
             comp['location'] = loc

@@ -3,23 +3,33 @@ Var
     Workspace : IWorkspace;
     Project : IProject;
     NativeDoc : IDocument;
-    Comp : Variant;
-    Param : Variant;
+    Comp : IComponent;
+    Param : IParameter;
     Net : INet;
     NetPin : INetItem;
     Violation : IViolation;
-    Inputs, OutLines : TStringList;
+    Inputs, OutLines, TraceLog : TStringList;
     Requested, LevelText, FpText, SrcLibText, DescText : String;
     I, J, K, L : Integer;
     Ok, Found : Boolean;
     Cancelled : LongBool;
     ServerDoc : IServerDocument;
 Begin
+    TraceLog := TStringList.Create;
+    TraceLog.Add('START');
+    TraceLog.SaveToFile('__TRACE__');
+
     Inputs := TStringList.Create;
     Inputs.LoadFromFile('__INPUTS__');
     Requested := Inputs.Strings(0);
+    TraceLog.Add('REQUESTED=' + Requested);
+    TraceLog.SaveToFile('__TRACE__');
+
     Workspace := GetWorkspace;
     Workspace.DM_OpenProject(Requested, True);
+    TraceLog.Add('OPEN_PROJECT_DONE count=' + IntToStr(Workspace.DM_ProjectCount));
+    TraceLog.SaveToFile('__TRACE__');
+
     Found := False;
     For I := 0 To Workspace.DM_ProjectCount - 1 Do
     Begin
@@ -27,14 +37,24 @@ Begin
         If UpperCase(Project.DM_ProjectFullPath) = UpperCase(Requested) Then
         Begin
             Found := True;
+            TraceLog.Add('PROJECT_MATCHED=' + Project.DM_ProjectFullPath);
+            TraceLog.SaveToFile('__TRACE__');
+
             For J := 1 To Inputs.Count - 1 Do
             Begin
+                TraceLog.Add('OPEN_DOC=' + Inputs.Strings(J));
+                TraceLog.SaveToFile('__TRACE__');
                 ServerDoc := Client.OpenDocument('SCH', Inputs.Strings(J));
                 If ServerDoc <> Nil Then Client.ShowDocument(ServerDoc);
             End;
+
             Project.DM_SetAsCurrentProject;
             Cancelled := False;
+            TraceLog.Add('COMPILE_BEGIN');
+            TraceLog.SaveToFile('__TRACE__');
             Ok := Project.DM_CompileEx(True, Cancelled);
+            TraceLog.Add('COMPILE_DONE docs=' + IntToStr(Project.DM_LogicalDocumentCount));
+            TraceLog.SaveToFile('__TRACE__');
 
             OutLines := TStringList.Create;
             OutLines.Add('META|PROJECT|' + Project.DM_ProjectFullPath);
@@ -47,15 +67,19 @@ Begin
             For J := 0 To Project.DM_LogicalDocumentCount - 1 Do
             Begin
                 NativeDoc := Project.DM_LogicalDocuments(J);
+                TraceLog.Add('DOC_BEGIN=' + NativeDoc.DM_FileName + ' comps=' + IntToStr(NativeDoc.DM_ComponentCount) + ' nets=' + IntToStr(NativeDoc.DM_NetCount));
+                TraceLog.SaveToFile('__TRACE__');
                 OutLines.Add('DOC|' + IntToStr(J) + '|' + NativeDoc.DM_FullPath + '|' + NativeDoc.DM_FileName);
 
                 For K := 0 To NativeDoc.DM_ComponentCount - 1 Do
                 Begin
                     Comp := NativeDoc.DM_Components(K);
+                    TraceLog.Add('COMP_IDX=' + IntToStr(K));
+                    TraceLog.SaveToFile('__TRACE__');
                     FpText := '';
                     SrcLibText := '';
                     DescText := '';
-                    Try FpText := Comp.DM_CurrentFootprint; Except End;
+                    Try FpText := Comp.DM_Footprint; Except End;
                     Try SrcLibText := Comp.DM_SourceLibraryName; Except End;
                     Try DescText := Comp.DM_Description; Except End;
                     OutLines.Add(
@@ -78,6 +102,8 @@ Begin
                     End;
                 End;
 
+                TraceLog.Add('NETS_BEGIN=' + NativeDoc.DM_FileName);
+                TraceLog.SaveToFile('__TRACE__');
                 For K := 0 To NativeDoc.DM_NetCount - 1 Do
                 Begin
                     Net := NativeDoc.DM_Nets(K);
@@ -95,6 +121,8 @@ Begin
                 End;
             End;
 
+            TraceLog.Add('VIOLATIONS_BEGIN=' + IntToStr(Project.DM_ViolationCount));
+            TraceLog.SaveToFile('__TRACE__');
             For J := 0 To Project.DM_ViolationCount - 1 Do
             Begin
                 Violation := Project.DM_Violations(J);
@@ -105,6 +133,8 @@ Begin
                 OutLines.Add('ERC|' + LevelText + '|' + Violation.DM_DescriptorString + '|' + Violation.DM_DetailString);
             End;
 
+            TraceLog.Add('SAVE_DUMP');
+            TraceLog.SaveToFile('__TRACE__');
             OutLines.SaveToFile('__DUMP__');
             OutLines.Free;
 
@@ -112,14 +142,19 @@ Begin
             OutLines.Add('Complete');
             OutLines.SaveToFile('__STATUS__');
             OutLines.Free;
+            TraceLog.Add('DONE');
+            TraceLog.SaveToFile('__TRACE__');
         End;
     End;
     If Not Found Then
     Begin
+        TraceLog.Add('NOT_FOUND');
+        TraceLog.SaveToFile('__TRACE__');
         OutLines := TStringList.Create;
         OutLines.Add('Failed=Project not found in workspace: ' + Requested);
         OutLines.SaveToFile('__STATUS__');
         OutLines.Free;
     End;
     Inputs.Free;
+    TraceLog.Free;
 End;

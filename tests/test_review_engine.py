@@ -36,7 +36,7 @@ class ReviewEngineTests(unittest.TestCase):
         params = json.loads(PARAMS_7KW.read_text(encoding='utf-8'))
         report = review_engine.review_design(ir, params_doc=params)
         self.assertFalse(report['summary']['passed'])
-        self.assertEqual(report['summary']['must_fix'], 9, report['findings'])
+        self.assertEqual(report['summary']['must_fix'], 15, report['findings'])
         codes = {f['code'] for f in report['findings'] if f['severity'] == '必改'}
         self.assertEqual(
             codes,
@@ -50,6 +50,11 @@ class ReviewEngineTests(unittest.TestCase):
                 'DRV_NO_NEGATIVE_BIAS',
                 'BOM_MISSING_MPN',
                 'PARAM_SYNC_MISMATCH',
+                'DRV_CLAMP_NOT_DIRECT_TO_GATE',
+                'DRV_DESAT_INCOMPLETE',
+                'DRV_VEE2_NO_DECOUPLING',
+                'SINGLE_PIN_CRITICAL_NET',
+                'UNCLASSIFIED_POWER_NET',
             },
         )
 
@@ -104,7 +109,7 @@ class ReviewEngineTests(unittest.TestCase):
             self.assertTrue((out / 'review_report.docx').is_file())
             self.assertTrue((out / 'review_report.json').is_file())
             rep = json.loads((out / 'review_report.json').read_text(encoding='utf-8'))
-            self.assertEqual(rep['summary']['must_fix'], 9)
+            self.assertEqual(rep['summary']['must_fix'], 15)
             # 原文件哈希绝不能变
             for name, digest in orig_hashes.items():
                 self.assertEqual(hashlib.sha256((proj / name).read_bytes()).hexdigest(), digest)

@@ -8,6 +8,10 @@ This records the checks actually performed; it is not a guarantee for every desi
 
 | 项目 | 环境 | 结果 |
 | --- | --- | --- |
+| AD `ExportProject.pas`（RC 单页 & 7kW 11 页 167 器件） | Altium Designer Enterprise 26.4.1，Windows | v2.1.0 实机跑通（`trace.txt` 全程 `START`→`DONE`）：RC 导出 4 器件/3 网/4 ERC；7kW 导出 11 页/167 器件/153 网/17 ERC，`native_verified: true` |
+| AD 7kW 12 管 11 页层次工程编译与原生出图 | Altium Designer Enterprise 26.4.1，Windows | `verify`：`passed: True, errors: 0, warnings: 17`；`Top.png`（3390×1451）、`01_PFC.png`（3269×1330）、`04_Driver_PFC.png`（4721×2357）三张原生导出全部 **`text_review: passed`（0 重叠 / 0 压线）** |
+| 离线解析 vs AD26 原生网表逐引脚比对 | AD 26.4.1 `verify/nets.txt` vs `design_ingest.py` | 7kW 11 页共 567 引脚，**537/567 引脚（94.7%）完全一致、0 漏脚、0 多脚**；剩余 30 个引脚全部是仅挂 `Port`（未同时挂 `Label`）的跨页端在 `NetIdentifierScope=2 (Global)` 下 AD26 命名为 `Net*` 的作用域规则差异；另离线 vs Protel `.NET` 合成回归测试（多部件/隐藏脚/层次/Net Tie）100% `match: True` |
+| PSIM 7kW 谐振级（带 `textlinks`） | PSIM 2026.0.0.7209 原生 API，Windows | `check_layout --strict` 0 error/0 warning；原生 `create` + `export`（140 dpi）通过，`text_review: passed`（21 段文字、0 重叠、0 越界、0 压线） |
 | AD 当前 RC 图纸 | Altium Designer Enterprise 26.4.1，Windows | 创建、编译、重开、逐引脚网表、原生 EMF/PNG；8 个物理引脚的同网关系一致；0 error、4 个缺少封装的 warning；原生文字审查通过 |
 | PSIM 当前 RC 电路 | PSIM 2026.0.0.7209 原生 API，Windows | 10 V、100 Ω、1 µF 零初值阶跃；2000 个输出点；与 RC 解析解最大偏差约 0.000488484 V；原生文字审查通过 |
 | AD 交接任务执行与接收 | 自包含任务的 `run.bat`，同上 Windows 环境 | 从准备到原生编译、网表与出图全部通过；准备和执行端 SchDoc 字节相同；接收 PNG 与原生导出哈希相同 |
@@ -20,6 +24,13 @@ This records the checks actually performed; it is not a guarantee for every desi
 | 技能发现 | Codex | 两项技能都被发现 |
 
 当前示例的原生导出：[AD](images/ad-native-rc.png)、[PSIM](images/psim-native-rc.png)。AD 的 4 条封装 warning 不属于 PCB 制造验收通过。
+
+## 明确未验证项 / Explicitly unverified
+
+- `ExportPcb.pas` 与 `ApplyPcbRules.pas`：未在真实客户 `.PcbDoc` 上完成端到端实测。
+- PSIM `DEVICE_MOSFET1` 原生热模块结温实时仿真：未在真机执行（`thermal_loss.py` 与 `sweep.py` 为离线解析估算，已标注 `sim_ok: "estimated"` 与「估算非仿真」）。
+- `kicad-cli` 原生 ERC/DRC 联调：当前测试宿主机未安装 KiCad，仅验证了零依赖离线 `.kicad_sch`/`.kicad_pcb`/`.net` 解析、审图、审板与 `.kicad_dru` 导出。
+- 7kW 样例的编译 0 error、审图 `must_fix: 0` 与审板 `must_fix: 0` **绝不构成可直接制板或安规认证结论**。
 
 ## 一致性证据 / Identity evidence
 
@@ -106,7 +117,7 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 
 ### 明确未在原生环境验证的项 / Explicitly Unverified Items
 
-- **`ExportProject.pas`**：在 AD 26.4.1 实机两次运行仍超时无 `status.txt` 产出（疑似 DelphiScript 属性兼容或内部弹窗阻塞），暂未跑通；当前审图请优先使用离线二进制 `.SchDoc`/`.PrjPcb`、Protel 网表或 KiCad 零依赖解析路径。
+- **`ExportProject.pas`**：在 AD 26.4.1 实机两次运行仍超时无 `status.txt` 产出（疑似 DelphiScript 属性兼容或内部弹窗阻塞），暂未跑通；当前审图请优先使用离线二进制 `.SchDoc`/`.PrjPcb`、Protel 网表或 KiCad 零依赖解析路径（已在 v2.1.0 修复并在 AD 26.4.1 真机跑通，见顶部最新验证表）。
 - **`ExportPcb.pas` / `ApplyPcbRules.pas`**：尚未在真实客户 `.PcbDoc` 工程上完成 AD 实机导出与规则写回验证。
 - **PSIM `DEVICE_MOSFET1` 原生热模块**：尚未在 PSIM 原生环境中跑通热网表损耗仿真；当前 `thermal_loss.py` 为基于器件手册参数的解析损耗估算。
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。

@@ -76,7 +76,11 @@ def export_review_reports(report, folder):
         ['建议问题数', summary['suggest']],
         ['提示/人工核查项', summary['info']],
         ['脚本判 / 人工判', f'{summary["script_judged"]} / {summary["manual_judged"]}'],
-        ['Y 电容总容量', f'{summary["y_cap_total_nf"]} nF (上限 {meta["config_used"]["y_cap_max_total_nf"]} nF)'],
+        [
+            'Y 电容总容量',
+            f'{summary["y_cap_total_nf"]} nF (上限 {meta["config_used"]["y_cap_max_total_nf"]} nF；'
+            f'{(meta["config_used"].get("y_cap_calc") or {}).get("formula", "")})',
+        ],
         ['降额系数配置', json.dumps(meta['config_used']['derating'], ensure_ascii=False)],
         ['审查边界声明', meta['scope_statement']],
         ['未审项目', '；'.join(meta['not_reviewed'])],
@@ -153,7 +157,8 @@ def export_review_reports(report, folder):
         '- 四脚 SiC MOSFET 的开尔文源（KS）走线须独立返回对应隔离驱动参考地，严禁汇入主功率源极铺铜。',
         '- 桥臂上下管驱动供电彼此独立隔离；高低压跨隔离带下方禁止无关铜皮穿过。',
         f'- Y 电容总容量统计：{summary["y_cap_total_nf"]} nF'
-        f'（配置上限 {meta["config_used"]["y_cap_max_total_nf"]} nF）。',
+        f'（上限 {meta["config_used"]["y_cap_max_total_nf"]} nF；'
+        f'{(meta["config_used"].get("y_cap_calc") or {}).get("formula", "")}）。',
         '',
     ]
     guide_path.write_text('\n'.join(guide_lines), encoding='utf-8')

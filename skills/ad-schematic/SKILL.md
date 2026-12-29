@@ -47,7 +47,7 @@ npx -y github:1837620622/ad-psim-pcb ad review <plan.json|.kicad_sch> review_out
 
 1. **检查环境 (`env`)**：识别操作系统、Python、Pillow、仿原生字体、`Altium Designer` 及可选 `kicad-cli`。
 2. **设计与单源参数**：
-   - 可从 6 套已验证子电路模板（`assets/templates/`：图腾柱 PFC、全桥 CLLC、隔离驱动、电压电流采样、辅助反激、预充继电器）或 7kW 9 页层次样例起步；
+   - 可从 6 套已验证子电路模板（`assets/templates/`：图腾柱 PFC、全桥 CLLC、隔离驱动、电压电流采样、辅助反激、预充继电器）或 7kW 11 页 12 管层次样例起步；
    - 支持优先引用原生库（`SchLib`/`IntLib`/`PcbLib`），缺失时生成 10 类专业电力电子符号（含体二极管与四脚开尔文源 SiC MOSFET、多绕组变压器同名端、继电器/接触器、保险丝、压敏、霍尔传感器、隔离驱动、光耦）；
    - 用 `calc` 生成设计计算书，用 `sync-params` 从单一参数源同步输出 AD 器件值、PSIM 参数与 Simulink `.m` 文件。
 3. **排版预检与离线预测**：`check` 修到 0 error（文字冲突用 `edit` 的 `place_text` 自动摆放）；`preflight --require-bom` 校验封装/MPN/厂家/耐压/电流功率并输出仿原生预览。
@@ -60,7 +60,7 @@ Mac/Linux 跨系统交接（`handoff` → Windows `run.bat` → `receive`）见 
 ## 内置样例
 
 - 基础回归：`assets/rc-filter-plan.json`（生成 `RC_Filter.SchDoc` SHA-256 跨系统固定）。
-- 7kW 9 页直流充电模块：`assets/charger-7kw/good-plan.json`（`Top` + 8 子页、`preflight --require-bom` 0/0、`review` 0 必改）、`faulty-plan.json`（9 类典型埋错 9/9 全中）、`params-7kw.json`。
+- 7kW 11 页直流充电模块：`assets/charger-7kw/good-plan.json`（`Top` + 10 子页、167 器件、12 颗 SiC MOSFET、0 单脚网络、`preflight --require-bom` 0/0、`review` 0 必改 0 建议）、`faulty-plan.json`（14 类 15 条必改全中）、`params-7kw.json`。
 - KiCad 8/9 样例：`assets/charger-7kw/charger-7kw-sample.kicad_sch`（零依赖解析并审图通过）。
 - 6 套子电路模板：`assets/templates/`。
 

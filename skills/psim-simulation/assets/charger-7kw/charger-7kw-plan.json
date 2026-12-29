@@ -1,6 +1,6 @@
 {
   "name": "Charger_7kW_CLLC_Stage",
-  "description": "7kW SiC DC Charger resonant stage model (calibrated for PSIM 2026.0.0.7209)",
+  "description": "7kW SiC DC Charger resonant stage model with textlinks (calibrated for PSIM 2026.0.0.7209)",
   "elements": [
     {
       "type": "SIMCONTROL",
@@ -20,7 +20,29 @@
         "PORTS": "{100,140}",
         "DIRECTION": 0,
         "Amplitude": "450.0"
-      }
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            44,
+            146,
+            86,
+            163
+          ]
+        },
+        {
+          "FieldName": "Amplitude",
+          "FieldIndex": 1,
+          "AREA": [
+            44,
+            164,
+            86,
+            181
+          ]
+        }
+      ]
     },
     {
       "type": "GROUND",
@@ -38,7 +60,19 @@
         "DIRECTION": 0,
         "On_Resistance": "0.032",
         "Diode_Voltage_Drop": "1.2"
-      }
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            248,
+            154,
+            282,
+            171
+          ]
+        }
+      ]
     },
     {
       "type": "GATING",
@@ -49,7 +83,19 @@
         "Frequency": "80000",
         "No__of_Points": "2",
         "Switching_Points": "0, 172"
-      }
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            118,
+            150,
+            156,
+            167
+          ]
+        }
+      ]
     },
     {
       "type": "MOSFET",
@@ -59,7 +105,19 @@
         "DIRECTION": 0,
         "On_Resistance": "0.032",
         "Diode_Voltage_Drop": "1.2"
-      }
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            248,
+            236,
+            282,
+            253
+          ]
+        }
+      ]
     },
     {
       "type": "GATING",
@@ -70,7 +128,19 @@
         "Frequency": "80000",
         "No__of_Points": "2",
         "Switching_Points": "180, 352"
-      }
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            118,
+            230,
+            156,
+            247
+          ]
+        }
+      ]
     },
     {
       "type": "L",
@@ -78,8 +148,30 @@
       "attributes": {
         "PORTS": "{260,200}",
         "DIRECTION": 0,
-        "Inductance": "1.660e-05"
-      }
+        "Inductance": "16.6u"
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            268,
+            164,
+            304,
+            181
+          ]
+        },
+        {
+          "FieldName": "Inductance",
+          "FieldIndex": 1,
+          "AREA": [
+            262,
+            146,
+            314,
+            163
+          ]
+        }
+      ]
     },
     {
       "type": "C",
@@ -87,8 +179,30 @@
       "attributes": {
         "PORTS": "{330,200}",
         "DIRECTION": 0,
-        "Capacitance": "2.390e-07"
-      }
+        "Capacitance": "239n"
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            338,
+            164,
+            374,
+            181
+          ]
+        },
+        {
+          "FieldName": "Capacitance",
+          "FieldIndex": 1,
+          "AREA": [
+            332,
+            146,
+            384,
+            163
+          ]
+        }
+      ]
     },
     {
       "type": "TF_IDEAL",
@@ -98,7 +212,19 @@
         "DIRECTION": 0,
         "Np__primary_": "4",
         "Ns__secondary_": "5"
-      }
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            428,
+            164,
+            462,
+            181
+          ]
+        }
+      ]
     },
     {
       "type": "DIODE",
@@ -107,7 +233,19 @@
         "PORTS": "{510,200}",
         "DIRECTION": 0,
         "Diode_Voltage_Drop": "1.0"
-      }
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            520,
+            164,
+            552,
+            181
+          ]
+        }
+      ]
     },
     {
       "type": "DIODE",
@@ -116,7 +254,19 @@
         "PORTS": "{490,250}",
         "DIRECTION": 270,
         "Diode_Voltage_Drop": "1.0"
-      }
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            506,
+            232,
+            540,
+            249
+          ]
+        }
+      ]
     },
     {
       "type": "C",
@@ -124,8 +274,30 @@
       "attributes": {
         "PORTS": "{590,200}",
         "DIRECTION": 90,
-        "Capacitance": "47e-6"
-      }
+        "Capacitance": "47u"
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            552,
+            224,
+            582,
+            241
+          ]
+        },
+        {
+          "FieldName": "Capacitance",
+          "FieldIndex": 1,
+          "AREA": [
+            542,
+            242,
+            586,
+            259
+          ]
+        }
+      ]
     },
     {
       "type": "R",
@@ -134,7 +306,29 @@
         "PORTS": "{650,200}",
         "DIRECTION": 90,
         "Resistance": "35.7"
-      }
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            666,
+            214,
+            712,
+            231
+          ]
+        },
+        {
+          "FieldName": "Resistance",
+          "FieldIndex": 1,
+          "AREA": [
+            666,
+            232,
+            712,
+            249
+          ]
+        }
+      ]
     },
     {
       "type": "GROUND",
@@ -150,7 +344,19 @@
       "attributes": {
         "PORTS": "{250,200}",
         "DIRECTION": 0
-      }
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            234,
+            120,
+            278,
+            137
+          ]
+        }
+      ]
     },
     {
       "type": "VP",
@@ -158,7 +364,19 @@
       "attributes": {
         "PORTS": "{620,200}",
         "DIRECTION": 0
-      }
+      },
+      "textlinks": [
+        {
+          "FieldName": "Name",
+          "FieldIndex": 0,
+          "AREA": [
+            606,
+            152,
+            656,
+            169
+          ]
+        }
+      ]
     },
     {
       "type": "WIRE",

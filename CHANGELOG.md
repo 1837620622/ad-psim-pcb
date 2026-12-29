@@ -1,5 +1,26 @@
 # 更新记录 / Changelog
 
+## 2.1.0
+
+### 新增与深修 / Added & Fixed
+
+- **离线 `.SchDoc`/`.PrjPcb` 解析重构（`design_ingest.py`）**：
+  - 引脚严格按 `CURRENTPARTID`/`OWNERPARTID` 与 `DISPLAYMODE`/`OWNERPARTDISPLAYMODE` 过滤，消除多部件与 DeMorgan 幽灵引脚；
+  - 隐藏引脚（`PINCONGLOMERATE & 0x04` / `ISHIDDEN=T`）按 `CONNECTTO` 或引脚名接入全局电源网，绝不参与几何导线短接；
+  - 支持总线（`RECORD=26`）与总线入口（`37`）、线束（`215/216/217`）、离图连接器（`225`）、Net Tie（`COMPONENTTYPE in 2/3/4` 保持两侧网名独立）与 NoERC（`22` 抑制单脚/悬空告警）；
+  - 解析 `.PrjPcb` `NetIdentifierScope`（`Automatic`/`Flat`/`Global`/`Hierarchical`），层次图仅经 `SheetSymbol`/`SheetEntry` 连子页 `Port`；
+  - 连通算法改为坐标哈希 + 水平/垂直线段桶索引 + 按秩路径压缩并查集，移除三重循环与 `list.index()`（1200 器件实测 `< 0.2s`）；
+  - 新增离线 vs Protel `.NET` 逐引脚 `compare_pin_nets` 回归测试（`match: True`）。
+- **`ExportProject.pas` AD26.4.1 真机跑通**：移除模块级 `Var` 与非法 DelphiScript `On E : Exception Do` 语法、改用强类型 `IComponent`/`IParameter`/`DM_Footprint` 并增加实时 `__TRACE__` 刷盘日志；在 AD26.4.1 实机上完整跑通 `RC_Filter`（4 器件/3 网/4 ERC）与 11 页 7kW 工程（167 器件/153 网/17 ERC）。
+- **电压域源头拓扑传播与未归类功率网报错**：`review_engine.py` 新增 `propagate_voltage_domains()`（经保险丝/电感/`<=10Ω` 电阻/继电器触点 3↔4/MOSFET D↔S/二极管传播，在分压电阻/变压器/隔离器件/电容处停止）；未归类且连接功率脚的网络报 `必改` `UNCLASSIFIED_POWER_NET`。
+- **SiC 驱动深度拓扑检查与 12 管完整 7kW 样例**：
+  - 严格检查 `VEE2` 必须连负压源（`DRV_VEE2_NO_SOURCE`）且有 `VEE2↔KS` 去耦电容（`DRV_VEE2_NO_DECOUPLING`）；`CLAMP` 必须直连 `G`（`DRV_CLAMP_NOT_DIRECT_TO_GATE`）；`DESAT` 必须经高压快恢复二极管至对应漏极且有消隐电容或存在硬件过流比较器直封 PWM（`DRV_DESAT_INCOMPLETE`）；`Rg` 须在 `OUT↔G` 间、`Rgs` 须在 `G↔KS` 间（`DRV_RG_TOPOLOGY_ERROR` / `DRV_RGS_TOPOLOGY_ERROR`）；
+  - 7kW `good-plan.json` 升级为 **11 页 12 颗 SiC MOSFET 完整电路（167 器件，PFC 4 + CLLC 原边 4 + 副边 SR 4 + 12 路独立隔离驱动）**：`preflight --require-bom` 0 error，`review` **`must_fix: 0, suggest: 0`** 且 **0 单脚网络**；`faulty-plan.json` 覆盖 14 类 15 条必改问题。
+- **单脚网络分级与 Y 电容接触电流公式**：高压/驱动/PWM 单脚网络升为 `必改` `SINGLE_PIN_CRITICAL_NET`，普通信号保持 `建议`，`NoERC` 豁免；Y 电容上限改为可配公式 `C_Y_max = k_sf * I_touch / (2*pi*f*V_grid)`（默认 3.5mA/264V/50Hz/0.8 → 33.76nF），公式同步写入报告与 `pcb_hv_guide.md`。
+- **PCB IEC 60664-1:2020 安规间距单一数据源**：`pcb_calc.py` 内置 Table F.1/F.2/F.4/A.2 查表插值与 `default_isolation_spacings()` 唯一数据源，`pcb_review.py` 与 `export_kicad_dru()` 彻底消除 6.4mm vs 15.0mm 冲突（有槽查间隙、无槽查爬电，仍保留安规工程师核定声明）；167 器件 `pcb-good.json` 在 4 大板厂预设下均 `must_fix: 0, suggest: 0`。
+- **PSIM 扫工况修复与 `--count` 参数**：离线估算模式 `sim_ok` 改为 `'estimated'`（非 `True`），Excel 与新生成的 `sweep_efficiency_est.png/svg` 醒目标注「估算非仿真」；`thermal_loss.py` 补齐固定损耗（辅助电源/风扇/12 路驱动/控制/铁损）、EMI/继电器、工频臂导通、母线 ESR 与副边 SiC 同步整流 `Rds_on` 模型（20% 负载效率 < 50% 负载效率）；`sweep.py` 新增单相 `32A` 输入电流限幅自动降功率；`native_psim.py sweep` 补齐 `--count` 参数别名。
+- **图集与文档**：修复 `docs/preview-backends.md` 4 处旧目录死链；`docs/images/` 收录 8 张 7kW 高清实战图（AD26 原生 / PSIM 2026 原生 / 便携 PCB 预览 / KiCad 预览 / 36 工况效率曲线估算图）并在中英文 `README` 展示；新增 `tests/test_audit_fixes.py`（22 项回归测试）。
+
 ## 2.0.0
 
 ### 破坏性变更 / Breaking Changes

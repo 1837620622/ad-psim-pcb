@@ -42,8 +42,8 @@ The RC evaluation found pixel differences for every portable renderer. `resvg-py
 
 ```bash
 python -m pip install -r requirements-optional.txt
-python skills/ad-schematic-layout/scripts/native_ad.py render plan.json preview.png --renderer resvg
-python skills/psim-simulation-layout/scripts/native_psim.py render plan.json preview.png --renderer resvg
+python skills/ad-schematic/scripts/native_ad.py render plan.json preview.png --renderer resvg
+python skills/psim-simulation/scripts/native_psim.py render plan.json preview.png --renderer resvg
 ```
 
 只需 PNG 便携渲染时也可单独安装 `resvg-py==0.5.0`；Windows 原生 EMF 转 PNG 使用 Python 3.11+ 和 Pillow 13。Python 3.10 的可选依赖只安装 resvg，避免选取带已知漏洞的旧 Pillow。`--renderer pillow` 保留旧后端，SVG 输出只用标准库。
@@ -51,7 +51,7 @@ python skills/psim-simulation-layout/scripts/native_psim.py render plan.json pre
 两端拥有相同、可合法使用的字体时，可显式指定：
 
 ```bash
-python skills/ad-schematic-layout/scripts/native_ad.py render plan.json preview.png --renderer resvg --font-dir ./fonts --no-system-fonts
+python skills/ad-schematic/scripts/native_ad.py render plan.json preview.png --renderer resvg --font-dir ./fonts --no-system-fonts
 ```
 
 `--font-file` 和 `--font-dir` 都可重复。禁用系统字体时必须提供字体；目录中应包含所需的 Times New Roman/Arial 或明确采用的替代字体，以及必要的中文字体。字体文件不随项目分发。结果 JSON 记录后端、是否加载系统字体与显式文件哈希。目录内容和系统字体变化仍会影响输出，提供目录不等于已证明字体完全相同。字体选项仅用于 resvg PNG；SVG 由打开它的查看器加载字体。
@@ -60,7 +60,7 @@ Explicit font files/directories and `--no-system-fonts` reduce uncontrolled font
 
 ## 原生一致性 / Native identity
 
-新图的离线预览仍是近似。要求看到实际软件图面时，用 [handoff / receive](../skills/ad-schematic-layout/references/handoff.md)：Windows 原软件出图和求解，Mac 接收相同字节的 PNG、SMV、CSV。接收器不重新画图或模拟另一个求解器。同一图片文件的显示缩放与屏幕色彩管理仍由查看设备决定。
+新图的离线预览仍是近似。要求看到实际软件图面时，用 [handoff / receive](../skills/ad-schematic/references/handoff.md)：Windows 原软件出图和求解，Mac 接收相同字节的 PNG、SMV、CSV。接收器不重新画图或模拟另一个求解器。同一图片文件的显示缩放与屏幕色彩管理仍由查看设备决定。
 
 For native results, Windows runs the actual applications. Mac receives the original PNG and simulation data without redrawing or recalculating them. Identical file bytes do not promise identical monitor scaling or color management.
 

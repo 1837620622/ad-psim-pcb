@@ -26,6 +26,28 @@
 
 第二行由本包在没装 AD、PSIM 的 Linux 上生成。和第一行的 Windows 原生导出逐像素比较：图像尺寸相同；只看线条和文字（不算白底），AD 有 97.8%、PSIM 有 97.0% 的像素在 1 像素内对齐。比较方法见 [docs/VALIDATION.md](docs/VALIDATION.md)。
 
+## 7kW SiC 直流充电模块实战图集（v2.1.0）
+
+以 **12 颗 1200V SiC MOSFET**（图腾柱 PFC 4 管 + 全桥 CLLC 原边 4 管 + 副边同步整流 4 管）、**11 页层次原理图（167 器件）**、**4 层 2oz 工业 PCB** 与 **PSIM 2026 谐振级**为核心回归工程，以下严格区分**原生软件导出**、**便携审板预览**与**离线解析估算**：
+
+| AD26 原生导出 · 11 页顶层总览（`text_review: passed`） | AD26 原生导出 · 4 管图腾柱 PFC（`text_review: passed`） |
+| --- | --- |
+| ![AD26 7kW 11 页顶层总览](docs/images/ad-7kw-top.png) | ![AD26 7kW 4 管图腾柱 PFC](docs/images/ad-7kw-pfc.png) |
+
+| AD26 原生导出 · 4 路完整 SiC 隔离驱动（`UCC21750` + 独立正负压电源） | PSIM 2026 原生导出 · CLLC 谐振级（`text_review: passed`） |
+| --- | --- |
+| ![AD26 7kW SiC 隔离驱动](docs/images/ad-7kw-driver.png) | ![PSIM 2026 7kW CLLC 谐振级](docs/images/psim-7kw-cllc.png) |
+
+| 便携审板预览 · 12-SiC 工业 4L 2oz 布局（`Must-Fix: 0`） | 便携审板预览 · 埋错版红圈标注（`Must-Fix: 12`） |
+| --- | --- |
+| ![7kW PCB 正常版便携预览](docs/images/pcb-7kw-good.png) | ![7kW PCB 埋错版便携预览](docs/images/pcb-7kw-faulty.png) |
+
+| KiCad 8/9 `.kicad_pcb` 离线审板预览（`Must-Fix: 0`） | 36 工况效率曲线（**离线解析估算非仿真** · 32A 输入限幅） |
+| --- | --- |
+| ![KiCad 8/9 7kW PCB 预览](docs/images/pcb-7kw-kicad.png) | ![36 工况效率曲线估算非仿真](docs/images/psim-sweep-eff-est.png) |
+
+> 注：以上 PCB 图为便携布局预览（非原生 `PcbDoc` 导出）；效率曲线已醒目标注**估算非仿真**并含固定损耗、EMI/工频臂/ESR 与副边 SiC 同步整流 `Rds_on` 及单相 32A 输入限幅降额。
+
 ## 三项技能能力总览
 
 | 维度 | `ad-schematic`（AD / KiCad 原理图） | `ad-pcb`（AD / KiCad PCB） | `psim-simulation`（PSIM 仿真） |
@@ -71,7 +93,7 @@ npx -y github:1837620622/ad-psim-pcb ad env
 npx -y github:1837620622/ad-psim-pcb pcb env
 npx -y github:1837620622/ad-psim-pcb psim env
 
-# AD / KiCad 原理图：7kW 9 页预检、审图、BOM、计算书与单源参数同步
+# AD / KiCad 原理图：7kW 11 页预检、审图、BOM、计算书与单源参数同步
 python skills/ad-schematic/scripts/native_ad.py preflight skills/ad-schematic/assets/charger-7kw/good-plan.json work/ad-pre --require-bom
 python skills/ad-schematic/scripts/native_ad.py review skills/ad-schematic/assets/charger-7kw/good-plan.json work/ad-rev --params skills/ad-schematic/assets/charger-7kw/params-7kw.json
 python skills/ad-schematic/scripts/native_ad.py review skills/ad-schematic/assets/charger-7kw/charger-7kw-sample.kicad_sch work/kicad-rev
@@ -131,7 +153,7 @@ ad-psim-pcb/
 
 ## 验证状态
 
-- 完整验证证据与**明确未验证项**（含 `ExportProject.pas` AD26 超时未跑通、`ExportPcb.pas`/`ApplyPcbRules.pas` 未在真实客户板实测、`DEVICE_MOSFET1` 原生热模块未实测、`kicad-cli` 未在无 KiCad 宿主机实测）见 [docs/VALIDATION.md](docs/VALIDATION.md)。
+- 完整验证证据与**明确未验证项**（`ExportProject.pas` 已在 AD26.4.1 对 RC 及 11 页 167 器件 7kW 工程真机跑通；仍未验证项：`ExportPcb.pas`/`ApplyPcbRules.pas` 真实客户 `.PcbDoc`、`DEVICE_MOSFET1` 原生热模块、无 KiCad 宿主机的 `kicad-cli`）见 [docs/VALIDATION.md](docs/VALIDATION.md)。
 - 可移植测试命令：`python -m unittest discover -s tests -v`。
 
 ## 授权与联系

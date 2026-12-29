@@ -57,16 +57,33 @@ ELECTRICAL_NAMES = {
 class _UnionFind:
     def __init__(self):
         self.parent = {}
+        self.rank = {}
 
     def find(self, x):
-        self.parent.setdefault(x, x)
-        while self.parent[x] != x:
-            self.parent[x] = self.parent[self.parent[x]]
-            x = self.parent[x]
-        return x
+        if x not in self.parent:
+            self.parent[x] = x
+            self.rank[x] = 0
+            return x
+        parent = self.parent
+        root = x
+        while parent[root] != root:
+            root = parent[root]
+        while parent[x] != root:
+            nxt = parent[x]
+            parent[x] = root
+            x = nxt
+        return root
 
     def union(self, a, b):
-        self.parent[self.find(a)] = self.find(b)
+        ra, rb = self.find(a), self.find(b)
+        if ra == rb:
+            return ra
+        if self.rank[ra] < self.rank[rb]:
+            ra, rb = rb, ra
+        self.parent[rb] = ra
+        if self.rank[ra] == self.rank[rb]:
+            self.rank[ra] += 1
+        return ra
 
 
 def _decode_text(path):
@@ -346,18 +363,62 @@ def ingest_protel_and_bom(netlist_path, bom_path=None, pdf_path=None):
     }
 
 
+def _parse_int(value, default=0):
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _entry_anchor(sym_rec, entry_rec):
+    """计算 SheetEntry（RECORD=16）或 HarnessEntry（RECORD=216）的外端连接坐标。"""
+    if 'LOCATION.X' in entry_rec and 'LOCATION.Y' in entry_rec:
+        return (round(float(entry_rec['LOCATION.X'])), round(float(entry_rec['LOCATION.Y'])))
+    sx = float(sym_rec.get('LOCATION.X', 0))
+    sy = float(sym_rec.get('LOCATION.Y', 0))
+    sw = float(sym_rec.get('XSIZE', 0))
+    sh = float(sym_rec.get('YSIZE', 0))
+    side = _parse_int(entry_rec.get('SIDE', 0))
+    dist = _parse_int(entry_rec.get('DISTANCEFROMTOP', 0)) * 10.0 + (
+        float(entry_rec.get('DISTANCEFROMTOP_FRAC1', 0) or 0) / 10000.0
+    )
+    if side == 0:
+        return (round(sx), round(sy - dist))
+    if side == 1:
+        return (round(sx + sw), round(sy - dist))
+    if side == 2:
+        return (round(sx + dist), round(sy))
+    if side == 3:
+        return (round(sx + dist), round(sy - sh))
+    return (round(sx), round(sy))
+
+
+def _point_on_rect_border(pt, rect, tol=2):
+    px, py = pt
+    x1, y1, x2, y2 = rect
+    on_lr = (abs(px - x1) <= tol or abs(px - x2) <= tol) and (y1 - tol <= py <= y2 + tol)
+    on_tb = (abs(py - y1) <= tol or abs(py - y2) <= tol) and (x1 - tol <= px <= x2 + tol)
+    return on_lr or on_tb
+
+
 def _extract_schdoc_file(path):
-    """二进制完整解析单个 .SchDoc：保留所有带库图形、多部件、封装 RECORD=45 与参数 RECORD=41。"""
+    """二进制完整解析单个 .SchDoc：支持多部件/DeMorgan 过滤、隐藏引脚、总线、线束、离图、Net Tie 与 NoERC。"""
     records = read_schdoc(path)
     sheet_name = Path(path).stem
     part_records = {}
     children = defaultdict(list)
     sheet_symbols = {}
+    harness_connectors = {}
     ports = []
+    off_sheets = []
     wires = []
+    bus_segs = []
+    bus_entries = []
+    harness_segs = []
     labels = []
     power_ports = []
     junctions = []
+    no_erc_pts = []
 
     for idx, rec in enumerate(records):
         kind = rec.get('RECORD')
@@ -365,6 +426,16 @@ def _extract_schdoc_file(path):
             part_records[idx] = rec
         elif kind == '15':
             sheet_symbols[idx] = {'record': rec, 'sheet': sheet_name, 'name': '', 'filename': '', 'entries': []}
+        elif kind == '215':
+            x = float(rec.get('LOCATION.X', 0))
+            y = float(rec.get('LOCATION.Y', 0))
+            w = float(rec.get('XSIZE', 0))
+            h = float(rec.get('YSIZE', 0))
+            harness_connectors[idx] = {
+                'record': rec,
+                'rect': (min(x, x + w), min(y, y - h), max(x, x + w), max(y, y - h)),
+                'entries': [],
+            }
         if 'OWNERINDEX' in rec:
             try:
                 owner = int(rec['OWNERINDEX']) + 1
@@ -378,7 +449,7 @@ def _extract_schdoc_file(path):
         seen = set()
         out = []
         while stack:
-            cidx, crec = stack.pop(0)
+            cidx, crec = stack.pop()
             if cidx in seen:
                 continue
             seen.add(cidx)
@@ -386,13 +457,20 @@ def _extract_schdoc_file(path):
             stack.extend(children.get(cidx, []))
         return out
 
-    # 合并同位号多部件器件
+    # 合并同位号多部件器件，并严格按 CURRENTPARTID 与 DISPLAYMODE 过滤引脚
     comp_by_ref = {}
     pin_hot_map = defaultdict(list)
+    hidden_pins = []
+    all_pins = []
+
     for idx, rec in part_records.items():
         desc = all_descendants(idx)
         des_rec = next((r for r in desc if r.get('RECORD') == '34'), None)
         ref = (des_rec or {}).get('TEXT') or f'#{idx}'
+        cur_part = _parse_int(rec.get('CURRENTPARTID', 1), 1)
+        disp_mode = _parse_int(rec.get('DISPLAYMODE', 0), 0)
+        comp_type = str(rec.get('COMPONENTTYPE', '0')).strip()
+        lib_ref = rec.get('LIBREFERENCE', '')
         params = {}
         footprint = ''
         value = ''
@@ -407,146 +485,336 @@ def _extract_schdoc_file(path):
                     value = pval
             elif rk == '45' and r.get('MODELTYPE', '').upper() == 'PCBLIB' and r.get('MODELNAME'):
                 footprint = r['MODELNAME']
+        is_net_tie = (
+            comp_type in ('2', '3', '4')
+            or 'NETTIE' in lib_ref.upper()
+            or 'NET_TIE' in lib_ref.upper()
+            or str(params.get('Role', '')).upper() == 'NET_TIE'
+        )
         if ref not in comp_by_ref:
             comp_by_ref[ref] = {
                 'ref': ref,
                 'sheet': sheet_name,
-                'lib_ref': rec.get('LIBREFERENCE', ''),
+                'lib_ref': lib_ref,
                 'footprint': footprint or params.get('Footprint', ''),
                 'source_library': rec.get('SOURCELIBRARYNAME', ''),
                 'description': rec.get('COMPONENTDESCRIPTION', ''),
-                'value': value or rec.get('LIBREFERENCE', ''),
+                'value': value or lib_ref,
                 'params': params,
                 'pins': [],
                 'location': [round(float(rec.get('LOCATION.X', 0))), round(float(rec.get('LOCATION.Y', 0)))],
+                'is_net_tie': is_net_tie,
             }
         else:
             comp_by_ref[ref]['params'].update(params)
             if footprint and not comp_by_ref[ref]['footprint']:
                 comp_by_ref[ref]['footprint'] = footprint
+            if is_net_tie:
+                comp_by_ref[ref]['is_net_tie'] = True
+
         for r in desc:
-            if r.get('RECORD') == '2':
-                hot = tuple(round(v) for v in pin_end(r))
-                elec = ELECTRICAL_NAMES.get(int(float(r.get('ELECTRICAL', 4))), 'passive')
-                pin_info = {
-                    'number': r.get('DESIGNATOR', ''),
-                    'name': r.get('NAME', ''),
-                    'electrical': elec,
-                    'hot': hot,
-                    'sheet': sheet_name,
-                    'ref': ref,
-                    'net': '',
-                }
-                comp_by_ref[ref]['pins'].append(pin_info)
-                pin_hot_map[hot].append(pin_info)
+            if r.get('RECORD') != '2':
+                continue
+            p_part = _parse_int(r.get('OWNERPARTID', 0), 0)
+            p_mode = _parse_int(r.get('OWNERPARTDISPLAYMODE', 0), 0)
+            # 1.1: 仅保留属于当前实例部件（或公共 0/-1）且匹配当前显示模式的引脚
+            if p_part not in (0, -1, cur_part) or p_mode != disp_mode:
+                continue
+            flags = _parse_int(r.get('PINCONGLOMERATE', 0), 0)
+            is_hidden = bool(flags & 4) or str(r.get('ISHIDDEN', '')).upper() == 'T'
+            hot = tuple(round(v) for v in pin_end(r))
+            elec = ELECTRICAL_NAMES.get(_parse_int(r.get('ELECTRICAL', 4), 4), 'passive')
+            pin_info = {
+                'number': r.get('DESIGNATOR', ''),
+                'name': r.get('NAME', ''),
+                'electrical': elec,
+                'hot': hot,
+                'sheet': sheet_name,
+                'ref': ref,
+                'net': '',
+                'hidden': is_hidden,
+                'hidden_net': (r.get('CONNECTTO') or r.get('NAME') or '').strip() if is_hidden else '',
+            }
+            pin_idx = len(all_pins)
+            pin_info['_idx'] = pin_idx
+            all_pins.append(pin_info)
+            comp_by_ref[ref]['pins'].append(pin_info)
+            if is_hidden:
+                hidden_pins.append(pin_info)
+            else:
+                pin_hot_map[hot].append(pin_idx)
 
     # 解析层次图纸块与端口
     for idx, sym in sheet_symbols.items():
+        srec = sym['record']
         for _, crec in children.get(idx, []):
-            if crec.get('RECORD') == '32':
+            ck = crec.get('RECORD')
+            if ck == '32':
                 sym['name'] = crec.get('TEXT', '')
-            elif crec.get('RECORD') == '33':
+            elif ck == '33':
                 sym['filename'] = crec.get('TEXT', '')
-            elif crec.get('RECORD') == '16':
+            elif ck == '16':
                 sym['entries'].append(
                     {
                         'name': crec.get('NAME', ''),
-                        'side': int(float(crec.get('SIDE', 0))),
-                        'distance': float(crec.get('DISTANCEFROMTOP', 0)) * 10.0
-                        + float(crec.get('DISTANCEFROMTOP_FRAC1', 0)) / 10000.0,
-                        'io_type': int(float(crec.get('IOTYPE', 3))),
+                        'side': _parse_int(crec.get('SIDE', 0), 0),
+                        'distance': _parse_int(crec.get('DISTANCEFROMTOP', 0), 0) * 10.0
+                        + float(crec.get('DISTANCEFROMTOP_FRAC1', 0) or 0) / 10000.0,
+                        'io_type': _parse_int(crec.get('IOTYPE', 3), 3),
+                        'at': _entry_anchor(srec, crec),
                     }
                 )
         sym.pop('record', None)
 
+    # 解析线束连接器入口
+    for idx, hc in harness_connectors.items():
+        hrec = hc['record']
+        for _, crec in children.get(idx, []):
+            if crec.get('RECORD') == '216':
+                hc['entries'].append({'name': crec.get('NAME', '').strip(), 'at': _entry_anchor(hrec, crec)})
+        hc.pop('record', None)
+
     for rec in records[2:]:
         kind = rec.get('RECORD')
         if kind == '27':
-            cnt = int(float(rec.get('LOCATIONCOUNT', 0)))
+            cnt = _parse_int(rec.get('LOCATIONCOUNT', 0), 0)
             pts = [(round(float(rec[f'X{i}'])), round(float(rec[f'Y{i}']))) for i in range(1, cnt + 1)]
             wires.extend((a, b) for a, b in zip(pts, pts[1:]) if a != b)
+        elif kind == '26':
+            cnt = _parse_int(rec.get('LOCATIONCOUNT', 0), 0)
+            pts = [(round(float(rec[f'X{i}'])), round(float(rec[f'Y{i}']))) for i in range(1, cnt + 1)]
+            bus_segs.extend((a, b) for a, b in zip(pts, pts[1:]) if a != b)
+        elif kind == '37':
+            bus_entries.append(
+                (
+                    (round(float(rec.get('LOCATION.X', 0))), round(float(rec.get('LOCATION.Y', 0)))),
+                    (round(float(rec.get('CORNER.X', 0))), round(float(rec.get('CORNER.Y', 0)))),
+                )
+            )
+        elif kind == '217':
+            cnt = _parse_int(rec.get('LOCATIONCOUNT', 0), 0)
+            pts = [(round(float(rec[f'X{i}'])), round(float(rec[f'Y{i}']))) for i in range(1, cnt + 1)]
+            harness_segs.extend((a, b) for a, b in zip(pts, pts[1:]) if a != b)
         elif kind == '25':
-            labels.append({'name': rec.get('TEXT', ''), 'at': tuple(round(v) for v in point(rec))})
+            labels.append({'name': rec.get('TEXT', '').strip(), 'at': tuple(round(v) for v in point(rec))})
         elif kind == '17':
-            power_ports.append({'name': rec.get('TEXT', ''), 'at': tuple(round(v) for v in point(rec))})
+            power_ports.append({'name': rec.get('TEXT', '').strip(), 'at': tuple(round(v) for v in point(rec))})
         elif kind == '18':
             px, py = point(rec)
             w = float(rec.get('WIDTH', 60))
             ports.append(
                 {
                     'sheet': sheet_name,
-                    'name': rec.get('NAME', ''),
+                    'name': rec.get('NAME', '').strip(),
                     'at': (round(px), round(py)),
                     'end': (round(px + w), round(py)),
-                    'io_type': int(float(rec.get('IOTYPE', 3))),
+                    'io_type': _parse_int(rec.get('IOTYPE', 3), 3),
                 }
             )
+        elif kind == '225':
+            nm = (rec.get('TEXT') or rec.get('NAME') or '').strip()
+            off_sheets.append({'sheet': sheet_name, 'name': nm, 'at': tuple(round(v) for v in point(rec))})
+        elif kind == '22':
+            no_erc_pts.append(tuple(round(v) for v in point(rec)))
         elif kind == '29':
             junctions.append(tuple(round(v) for v in point(rec)))
 
-    # 单页电气连接重构（端点 + 热端在线段中段 + 同名标号 + 电源端口 + Port）
-    def on_seg(p, seg):
-        (x1, y1), (x2, y2) = seg
-        px, py = p
-        if x1 == x2 == px:
-            return min(y1, y2) <= py <= max(y1, y2)
-        if y1 == y2 == py:
-            return min(x1, x2) <= px <= max(x1, x2)
-        return False
+    # 1.5: 坐标哈希 + 水平/垂直线段桶索引 + 按秩路径压缩并查集（彻底取代三重循环与 list.index）
+    h_segs = defaultdict(list)  # y -> [(x1, x2, wire_id)]
+    v_segs = defaultdict(list)  # x -> [(y1, y2, wire_id)]
+    endpoint_wires = defaultdict(list)
+
+    for i, ((x1, y1), (x2, y2)) in enumerate(wires):
+        endpoint_wires[(x1, y1)].append(i)
+        endpoint_wires[(x2, y2)].append(i)
+        if y1 == y2:
+            h_segs[y1].append((min(x1, x2), max(x1, x2), i))
+        elif x1 == x2:
+            v_segs[x1].append((min(y1, y2), max(y1, y2), i))
+
+    def wires_at_point(pt):
+        px, py = pt
+        hits = list(endpoint_wires.get(pt, ()))
+        for x1, x2, wid in h_segs.get(py, ()):
+            if x1 <= px <= x2:
+                hits.append(wid)
+        for y1, y2, wid in v_segs.get(px, ()):
+            if y1 <= py <= y2:
+                hits.append(wid)
+        return hits
 
     uf = _UnionFind()
-    for i, seg in enumerate(wires):
+    for i in range(len(wires)):
         uf.find(('w', i))
-        for p in seg:
-            for j, other in enumerate(wires):
-                if on_seg(p, other):
-                    uf.union(('w', i), ('w', j))
-    for p in junctions:
-        hits = [i for i, seg in enumerate(wires) if on_seg(p, seg)]
+
+    # 端点重合（O(1) 哈希合并）与端点 T 接其他线段中段
+    for pt, wids in endpoint_wires.items():
+        first = ('w', wids[0])
+        for wid in wids[1:]:
+            uf.union(first, ('w', wid))
+        px, py = pt
+        for x1, x2, wid in h_segs.get(py, ()):
+            if x1 <= px <= x2:
+                uf.union(first, ('w', wid))
+        for y1, y2, wid in v_segs.get(px, ()):
+            if y1 <= py <= y2:
+                uf.union(first, ('w', wid))
+
+    # 显式 Junction 节点合并相交线段
+    for pt in junctions:
+        hits = wires_at_point(pt)
         for h in hits[1:]:
             uf.union(('w', hits[0]), ('w', h))
 
-    all_pins = [p for c in comp_by_ref.values() for p in c['pins']]
-    for k, pin in enumerate(all_pins):
-        key = ('p', k)
-        uf.find(key)
-        for i, seg in enumerate(wires):
-            if on_seg(pin['hot'], seg):
-                uf.union(key, ('w', i))
-        for other in pin_hot_map.get(pin['hot'], []):
-            if other is not pin:
-                uf.union(key, ('p', all_pins.index(other)))
+    # 非隐藏引脚接入导线及同坐标互连（O(1) 查表，绝不使用 list.index）
+    for pin in all_pins:
+        pidx = pin['_idx']
+        pkey = ('p', pidx)
+        uf.find(pkey)
+        if pin['hidden']:
+            continue
+        hot = pin['hot']
+        for wid in wires_at_point(hot):
+            uf.union(pkey, ('w', wid))
+    for pin_indices in pin_hot_map.values():
+        if len(pin_indices) > 1:
+            base = ('p', pin_indices[0])
+            for pidx in pin_indices[1:]:
+                uf.union(base, ('p', pidx))
 
-    named_groups = defaultdict(list)
-    for tag, items in (('lbl', labels), ('pwr', power_ports), ('port', ports)):
-        for n, item in enumerate(items):
-            key = (tag, n)
-            uf.find(key)
-            named_groups[item['name']].append(key)
-            anchors = [item['at']]
-            if tag == 'port':
-                anchors.append(item['end'])
-            for anc in anchors:
-                for i, seg in enumerate(wires):
-                    if on_seg(anc, seg):
-                        uf.union(key, ('w', i))
-                for pin in pin_hot_map.get(anc, []):
-                    uf.union(key, ('p', all_pins.index(pin)))
-    for members in named_groups.values():
+    # 锚点类网络标识符接入页内并查集
+    def connect_anchor(node_key, anchors):
+        uf.find(node_key)
+        for anc in anchors:
+            for wid in wires_at_point(anc):
+                uf.union(node_key, ('w', wid))
+            for pidx in pin_hot_map.get(anc, ()):
+                uf.union(node_key, ('p', pidx))
+
+    root_meta = defaultdict(
+        lambda: {
+            'labels': set(),
+            'powers': set(),
+            'ports': set(),
+            'offsheets': set(),
+            'hidden': set(),
+            'entries': set(),
+        }
+    )
+
+    for n, item in enumerate(labels):
+        key = ('lbl', n)
+        connect_anchor(key, [item['at']])
+    for n, item in enumerate(power_ports):
+        key = ('pwr', n)
+        connect_anchor(key, [item['at']])
+    for n, item in enumerate(ports):
+        key = ('port', n)
+        connect_anchor(key, [item['at'], item['end']])
+    for n, item in enumerate(off_sheets):
+        key = ('off', n)
+        connect_anchor(key, [item['at']])
+
+    # SheetEntry 外端坐标接入父页导线
+    entry_nodes = []
+    for sym_idx, sym in enumerate(sheet_symbols.values()):
+        for e_idx, entry in enumerate(sym['entries']):
+            key = ('entry', sym_idx, e_idx)
+            connect_anchor(key, [entry['at']])
+            entry_nodes.append((sym, entry, key))
+
+    # Signal Harness 连通：把同一束线上的 HarnessConnector 归组，并按同名 Entry 跨接
+    h_uf = _UnionFind()
+    h_ep = defaultdict(list)
+    for i, (a, b) in enumerate(harness_segs):
+        h_uf.find(('hs', i))
+        h_ep[a].append(i)
+        h_ep[b].append(i)
+    for _pt, hids in h_ep.items():
+        for hid in hids[1:]:
+            h_uf.union(('hs', hids[0]), ('hs', hid))
+    hc_list = list(harness_connectors.values())
+    hc_entry_keys = []
+    for hc_i, hc in enumerate(hc_list):
+        h_uf.find(('hc', hc_i))
+        for hs_i, (a, b) in enumerate(harness_segs):
+            if _point_on_rect_border(a, hc['rect']) or _point_on_rect_border(b, hc['rect']):
+                h_uf.union(('hc', hc_i), ('hs', hs_i))
+        for e_i, entry in enumerate(hc['entries']):
+            ekey = ('hce', hc_i, e_i)
+            connect_anchor(ekey, [entry['at']])
+            hc_entry_keys.append((hc_i, entry['name'], ekey))
+    bundle_entries = defaultdict(list)
+    for hc_i, ename, ekey in hc_entry_keys:
+        if ename:
+            bundle_entries[(h_uf.find(('hc', hc_i)), ename)].append(ekey)
+    for keys in bundle_entries.values():
+        for k in keys[1:]:
+            uf.union(keys[0], k)
+
+    # 页内同名标号 / 电源 / 端口 / 离图连接器 / 隐藏引脚合并
+    same_sheet_groups = defaultdict(list)
+    for n, item in enumerate(labels):
+        if item['name']:
+            same_sheet_groups[('lbl', item['name'])].append(('lbl', n))
+    for n, item in enumerate(power_ports):
+        if item['name']:
+            same_sheet_groups[('pwr', item['name'])].append(('pwr', n))
+    for n, item in enumerate(ports):
+        if item['name']:
+            same_sheet_groups[('port', item['name'])].append(('port', n))
+    for n, item in enumerate(off_sheets):
+        if item['name']:
+            same_sheet_groups[('off', item['name'])].append(('off', n))
+    for pin in hidden_pins:
+        hnet = pin['hidden_net']
+        pkey = ('p', pin['_idx'])
+        if hnet:
+            same_sheet_groups[('hidden', hnet)].append(pkey)
+    for members in same_sheet_groups.values():
         for m in members[1:]:
             uf.union(members[0], m)
 
-    group_name = {}
-    for nm, members in sorted(named_groups.items()):
-        group_name.setdefault(uf.find(members[0]), nm)
+    # 收集每个页内连通分量的全部标识符来源
+    for n, item in enumerate(labels):
+        if item['name']:
+            root_meta[uf.find(('lbl', n))]['labels'].add(item['name'])
+    for n, item in enumerate(power_ports):
+        if item['name']:
+            root_meta[uf.find(('pwr', n))]['powers'].add(item['name'])
+    for n, item in enumerate(ports):
+        if item['name']:
+            root_meta[uf.find(('port', n))]['ports'].add(item['name'])
+    for n, item in enumerate(off_sheets):
+        if item['name']:
+            root_meta[uf.find(('off', n))]['offsheets'].add(item['name'])
+    for pin in hidden_pins:
+        if pin['hidden_net']:
+            root_meta[uf.find(('p', pin['_idx']))]['hidden'].add(pin['hidden_net'])
+    for _sym, entry, key in entry_nodes:
+        r = uf.find(key)
+        entry['local_root'] = r
+        if entry['name']:
+            root_meta[r]['entries'].add(entry['name'])
+
+    # 记录 Port 对应的页内连通根，供跨页 Hierarchical 合并使用
+    for n, item in enumerate(ports):
+        item['local_root'] = uf.find(('port', n))
+
+    # 选定页内显示名称（仅用于单页读取或无跨页冲突时）
+    def pick_local_name(root):
+        info = root_meta.get(root)
+        if info:
+            for k in ('powers', 'hidden', 'ports', 'offsheets', 'labels', 'entries'):
+                if info[k]:
+                    return sorted(info[k])[0]
+        return f'NET_{sheet_name}_{root[0]}_{root[1]}'
 
     sheet_nets = defaultdict(list)
-    for k, pin in enumerate(all_pins):
-        root = uf.find(('p', k))
-        net = group_name.get(root)
-        if net is None:
-            # 没有命名则按页内自动编号
-            net = f'NET_{sheet_name}_{root[0]}_{root[1]}'
+    for pin in all_pins:
+        root = uf.find(('p', pin['_idx']))
+        pin['local_root'] = root
+        net = pick_local_name(root)
         pin['net'] = net
         sheet_nets[net].append(
             {
@@ -558,21 +826,60 @@ def _extract_schdoc_file(path):
             }
         )
 
+    # NoERC 匹配到的引脚与网络
+    no_erc = []
+    for pt in no_erc_pts:
+        matched_pins = [all_pins[pidx] for pidx in pin_hot_map.get(pt, ())]
+        if matched_pins:
+            for mp in matched_pins:
+                no_erc.append(
+                    {'sheet': sheet_name, 'at': list(pt), 'ref': mp['ref'], 'pin': mp['number'], 'net': mp['net']}
+                )
+        else:
+            wids = wires_at_point(pt)
+            net_name = pick_local_name(uf.find(('w', wids[0]))) if wids else ''
+            no_erc.append({'sheet': sheet_name, 'at': list(pt), 'ref': '', 'pin': '', 'net': net_name})
+
+    # Net Tie 登记（保持两侧网络独立，绝不短接）
+    net_ties = []
+    for comp in comp_by_ref.values():
+        if comp.get('is_net_tie'):
+            tie_nets = sorted({p['net'] for p in comp['pins'] if p.get('net')})
+            net_ties.append({'ref': comp['ref'], 'sheet': sheet_name, 'nets': tie_nets})
+
+    # 清理内部临时字段前保存 _local_meta 给跨页合并使用
+    local_roots_info = {r: {k: sorted(v) for k, v in info.items()} for r, info in root_meta.items()}
     return {
         'sheet': {'name': sheet_name, 'filename': Path(path).name, 'path': str(path)},
         'components': [_enrich_component(c) for c in comp_by_ref.values()],
         'nets': dict(sheet_nets),
         'sheet_symbols': list(sheet_symbols.values()),
         'ports': ports,
+        'off_sheets': off_sheets,
+        'no_erc': no_erc,
+        'net_ties': net_ties,
+        'bus_count': len(bus_segs),
+        'bus_entry_count': len(bus_entries),
+        '_local_roots': local_roots_info,
     }
 
 
+SCOPE_MAP = {0: 'Automatic', 1: 'Flat', 2: 'Global', 3: 'Hierarchical'}
+
+
 def ingest_schdoc_or_prj(target, bom_path=None):
-    """二进制读取单个 .SchDoc 或整个 .PrjPcb（自动发现多页与合并跨页同名端口网络）。"""
+    """二进制读取单个 .SchDoc 或整个 .PrjPcb，按 NetIdentifierScope 合并跨页网络。"""
     target = Path(target).resolve()
     sch_files = []
+    configured_scope = 'Global'
     if target.suffix.lower() == '.prjpcb':
         text = _decode_text(target)
+        m_scope = re.search(r'(?m)^NetIdentifierScope=(\d+)', text)
+        if m_scope:
+            configured_scope = SCOPE_MAP.get(int(m_scope.group(1)), 'Automatic')
+        else:
+            # AD26 实测：仅写 HierarchyMode 而未显式指定 NetIdentifierScope 时按 Global 处理
+            configured_scope = 'Global'
         for m in re.finditer(r'(?m)^DocumentPath=([^\r\n]+)', text):
             doc = (target.parent / m.group(1).strip()).resolve()
             if doc.suffix.lower() == '.schdoc' and doc.is_file():
@@ -582,19 +889,157 @@ def ingest_schdoc_or_prj(target, bom_path=None):
     else:
         raise ValueError(f'不支持的文件类型：{target}')
 
+    parsed_pages = [_extract_schdoc_file(f) for f in sch_files]
+    has_sheet_syms = any(p['sheet_symbols'] for p in parsed_pages)
+    has_ports = any(p['ports'] or p['off_sheets'] for p in parsed_pages)
+    if configured_scope == 'Automatic':
+        effective_scope = 'Hierarchical' if has_sheet_syms else ('Flat' if has_ports else 'Global')
+    else:
+        effective_scope = configured_scope
+
+    # 1.4: 跨页网络并查集
+    x_uf = _UnionFind()
+    node_meta = {}
+    ports_by_sheet_name = defaultdict(list)
+
+    for pg in parsed_pages:
+        sname = pg['sheet']['name']
+        for lroot, info in pg['_local_roots'].items():
+            xkey = (sname, lroot)
+            x_uf.find(xkey)
+            node_meta[xkey] = info
+        for port in pg['ports']:
+            if port['name']:
+                xkey = (sname, port['local_root'])
+                x_uf.find(xkey)
+                ports_by_sheet_name[(sname.upper(), port['name'])].append(xkey)
+        for comp in pg['components']:
+            for pin in comp['pins']:
+                x_uf.find((sname, pin['local_root']))
+
+    # 电源端口与隐藏电源脚始终跨页同名合并
+    global_power_groups = defaultdict(list)
+    global_label_groups = defaultdict(list)
+    flat_port_groups = defaultdict(list)
+    offsheet_groups = defaultdict(list)
+
+    for xkey, info in node_meta.items():
+        for nm in info.get('powers', ()) + info.get('hidden', ()):
+            global_power_groups[nm].append(xkey)
+        for nm in info.get('labels', ()):
+            global_label_groups[nm].append(xkey)
+        for nm in info.get('ports', ()):
+            flat_port_groups[nm].append(xkey)
+        for nm in info.get('offsheets', ()):
+            offsheet_groups[nm].append(xkey)
+
+    # 电源端口与隐藏电源脚始终跨页同名合并；若其他页局部 Label 与已声明的全局电源/隐藏脚同名，按 AD 电源规则并入该电源网
+    for nm, members in global_power_groups.items():
+        for m in members[1:]:
+            x_uf.union(members[0], m)
+        for lm in global_label_groups.get(nm, ()):
+            x_uf.union(members[0], lm)
+
+    if effective_scope == 'Global':
+        for grp in (global_label_groups, flat_port_groups, offsheet_groups):
+            for members in grp.values():
+                for m in members[1:]:
+                    x_uf.union(members[0], m)
+    elif effective_scope == 'Flat':
+        for grp in (flat_port_groups, offsheet_groups):
+            for members in grp.values():
+                for m in members[1:]:
+                    x_uf.union(members[0], m)
+    else:  # Hierarchical
+        # 仅通过父页 SheetSymbol -> SheetEntry <-> 子页同名 Port 连通！
+        for pg in parsed_pages:
+            parent_sname = pg['sheet']['name']
+            for sym in pg['sheet_symbols']:
+                child_stem = Path(sym.get('filename', '')).stem.upper()
+                if not child_stem:
+                    continue
+                for entry in sym.get('entries', ()):
+                    ename = entry.get('name', '')
+                    if not ename:
+                        continue
+                    parent_key = (parent_sname, entry['local_root'])
+                    for child_key in ports_by_sheet_name.get((child_stem, ename), ()):
+                        x_uf.union(parent_key, child_key)
+
+    # 汇总每个跨页连通组的候选名
+    group_info = defaultdict(
+        lambda: {'powers': set(), 'hidden': set(), 'ports': set(), 'offsheets': set(), 'labels': set(), 'sheets': set()}
+    )
+    for xkey, info in node_meta.items():
+        groot = x_uf.find(xkey)
+        group_info[groot]['sheets'].add(xkey[0])
+        for k in ('powers', 'hidden', 'ports', 'offsheets', 'labels'):
+            group_info[groot][k].update(info.get(k, ()))
+
+    # 初步选定网名；若多个互不连通的跨页组同名（例如 Flat/Hierarchical 下两页各有局部 LOCAL_SIG），加页前缀防合并
+    all_groots = set()
+    for pg in parsed_pages:
+        sname = pg['sheet']['name']
+        for comp in pg['components']:
+            for pin in comp['pins']:
+                groot = x_uf.find((sname, pin['local_root']))
+                all_groots.add(groot)
+                group_info[groot]['sheets'].add(sname)
+
+    raw_name_by_groot = {}
+    name_to_groots = defaultdict(list)
+    for groot in sorted(all_groots, key=lambda g: (g[0], g[1][0], g[1][1])):
+        gi = group_info[groot]
+        chosen = None
+        for k in ('powers', 'hidden', 'ports', 'offsheets', 'labels'):
+            if gi[k]:
+                chosen = sorted(gi[k])[0]
+                break
+        if not chosen:
+            chosen = f'NET_{groot[0]}_{groot[1][0]}_{groot[1][1]}'
+        raw_name_by_groot[groot] = chosen
+        name_to_groots[chosen].append(groot)
+
+    final_name_by_groot = {}
+    for chosen, groots in name_to_groots.items():
+        if len(groots) == 1:
+            final_name_by_groot[groots[0]] = chosen
+        else:
+            for g in groots:
+                final_name_by_groot[g] = f'{g[0]}::{chosen}'
+
     sheets = []
     components = []
     sheet_symbols = []
     all_ports = []
+    all_no_erc = []
+    all_net_ties = []
     merged_nets = defaultdict(list)
-    for f in sch_files:
-        parsed = _extract_schdoc_file(f)
-        sheets.append(parsed['sheet'])
-        components.extend(parsed['components'])
-        sheet_symbols.extend(parsed['sheet_symbols'])
-        all_ports.extend(parsed['ports'])
-        for net, members in parsed['nets'].items():
-            merged_nets[net].extend(members)
+
+    for pg in parsed_pages:
+        sname = pg['sheet']['name']
+        sheets.append(pg['sheet'])
+        sheet_symbols.extend(pg['sheet_symbols'])
+        all_ports.extend(pg['ports'])
+        all_no_erc.extend(pg['no_erc'])
+        all_net_ties.extend(pg['net_ties'])
+        for comp in pg['components']:
+            for pin in comp['pins']:
+                groot = x_uf.find((sname, pin['local_root']))
+                net_name = final_name_by_groot[groot]
+                pin['net'] = net_name
+                pin.pop('local_root', None)
+                pin.pop('_idx', None)
+                merged_nets[net_name].append(
+                    {
+                        'ref': pin['ref'],
+                        'pin': pin['number'],
+                        'pin_name': pin['name'],
+                        'electrical': pin['electrical'],
+                        'sheet': sname,
+                    }
+                )
+            components.append(comp)
 
     if bom_path:
         bom = parse_bom(bom_path)
@@ -605,11 +1050,19 @@ def ingest_schdoc_or_prj(target, bom_path=None):
                         comp[k] = v
 
     return {
-        'meta': {'source': 'binary_schdoc', 'target': str(target), 'sheet_count': len(sheets)},
+        'meta': {
+            'source': 'binary_schdoc',
+            'target': str(target),
+            'sheet_count': len(sheets),
+            'net_identifier_scope': configured_scope,
+            'effective_scope': effective_scope,
+        },
         'sheets': sheets,
         'components': components,
         'nets': dict(merged_nets),
         'hierarchy': {'sheet_symbols': sheet_symbols, 'ports': all_ports},
+        'no_erc': all_no_erc,
+        'net_ties': all_net_ties,
         'erc_violations': [],
     }
 

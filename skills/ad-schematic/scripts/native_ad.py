@@ -271,7 +271,11 @@ def create(plan, folder, allow_layout_errors=False):
             merged_pin_map.update(one.get('pin_map') or {})
             total_parts += len(one.get('parts', []))
         h_mode = int(plan.get('hierarchy_mode', 3))
-        proj_text = f'[Design]\r\nVersion=1.0\r\nHierarchyMode={h_mode}\r\n\r\n' + '\r\n'.join(doc_lines)
+        net_scope = int(plan.get('net_identifier_scope', 2))
+        proj_text = (
+            f'[Design]\r\nVersion=1.0\r\nHierarchyMode={h_mode}\r\nNetIdentifierScope={net_scope}\r\n\r\n'
+            + '\r\n'.join(doc_lines)
+        )
         project.write_bytes(proj_text.encode('utf-8-sig'))
         if merged_pin_map:
             write_json(folder / 'expected.json', {'pin_map': merged_pin_map})
@@ -668,11 +672,27 @@ def export_project(ad_exe, project, folder, timeout):
         raise ValueError('工程没有引用 SchDoc')
     (job / 'inputs.txt').write_text('\n'.join(map(str, [staged, *documents])), encoding='utf-16')
     script = (NATIVE / 'ExportProject.pas').read_text('ascii')
-    for placeholder, name in (('__INPUTS__', 'inputs.txt'), ('__STATUS__', 'status.txt'), ('__DUMP__', 'dump.txt')):
+    trace_file = job / 'trace.txt'
+    for placeholder, name in (
+        ('__INPUTS__', 'inputs.txt'),
+        ('__STATUS__', 'status.txt'),
+        ('__DUMP__', 'dump.txt'),
+        ('__TRACE__', 'trace.txt'),
+    ):
         script = script.replace(placeholder, str(job / name))
     target = job / 'ExportProj.pas'
     target.write_text(script, encoding='ascii')
-    invoke(ad_exe, target, 'ExportProject', job, timeout)
+    try:
+        invoke(ad_exe, target, 'ExportProject', job, timeout)
+    except (TimeoutError, RuntimeError) as exc:
+        trace_tail = ''
+        if trace_file.is_file():
+            dst_trace = folder / 'trace.txt'
+            shutil.copy2(trace_file, dst_trace)
+            trace_tail = trace_file.read_text(encoding='utf-8-sig', errors='replace')[-1200:]
+        raise type(exc)(f'{exc}\n[trace.txt]\n{trace_tail}' if trace_tail else str(exc)) from exc
+    if trace_file.is_file():
+        shutil.copy2(trace_file, folder / 'trace.txt')
     dump_copy = folder / 'native-dump.txt'
     shutil.copy2(job / 'dump.txt', dump_copy)
     design_ir = ingest_native_dump(dump_copy)

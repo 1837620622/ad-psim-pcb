@@ -23,7 +23,9 @@ import math
 from pathlib import Path
 
 from office_export import write_docx, write_xlsx
-from pcb_calc import ipc2152_trace_width_mm, via_current_count
+from pcb_calc import default_isolation_spacings, ipc2152_trace_width_mm, via_current_count
+
+_DEFAULT_SPACINGS = default_isolation_spacings()
 
 # 常见板厂制造能力预设（工程参考基线，下单前须核对板厂最新工艺网页）
 FAB_PRESETS = {
@@ -62,12 +64,9 @@ FAB_PRESETS = {
 }
 
 DEFAULT_PCB_CONFIG = {
-    'isolation_clearance_mm': {
-        'PRI_HV__SEC_HV': 6.4,
-        'PRI_HV__LV_CTRL': 5.0,
-        'SEC_HV__LV_CTRL': 6.4,
-        'AC_IN__PE': 3.0,
-    },
+    'isolation_clearance_mm': {k: v['ref_clearance_mm'] for k, v in _DEFAULT_SPACINGS.items()},
+    'isolation_creepage_mm': {k: v['ref_creepage_mm'] for k, v in _DEFAULT_SPACINGS.items()},
+    'isolation_standard_ref': 'IEC 60664-1:2020 Table F.1 / F.2 / F.4 / A.2 (PD2, CTI IIIa, <=2000m)',
     'high_current_nets': {
         'AC_L': 30.0,
         'AC_N': 30.0,
@@ -276,8 +275,15 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
             'PCB_MISSING_ISOLATION_SLOT',
         )
 
-    for pair_key, min_mm in cfg['isolation_clearance_mm'].items():
+    creep_cfg = cfg.get('isolation_creepage_mm') or {}
+    std_ref = cfg.get('isolation_standard_ref', 'IEC 60664-1:2020 Table F.1 / F.2 / F.4 / A.2')
+    for pair_key, clr_mm in cfg['isolation_clearance_mm'].items():
         z1, z2 = pair_key.split('__', 1)
+        crp_mm = float(creep_cfg.get(pair_key, clr_mm))
+        # 若两域间存在机械隔离槽，二维投影需至少满足电气间隙（槽外爬电仍由安规工程师核定）；无槽则按爬电距离校验
+        use_slot_clr = bool(slots) and ({z1, z2} == {'PRI_HV', 'SEC_HV'})
+        min_mm = float(clr_mm) if use_slot_clr else max(float(clr_mm), crp_mm)
+        req_kind = '电气间隙（已设隔离槽）' if use_slot_clr else '爬电距离（无跨带槽）'
         for t1 in zone_tracks.get(z1, []):
             for t2 in zone_tracks.get(z2, []):
                 a = (t1['x1_mm'], t1['y1_mm'])
@@ -292,8 +298,9 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                         [],
                         [t1['net'], t2['net']],
                         f'跨隔离域走线间距不足：{t1["net"]}({z1}) 与 {t2["net"]}({z2}) '
-                        f'边缘距仅 {edge_dist:.2f}mm < 要求 {min_mm:.2f}mm',
-                        f'参考隔离间距配置 {pair_key}>={min_mm}mm（最终由安规标准确定）',
+                        f'边缘距仅 {edge_dist:.2f}mm < {req_kind} {min_mm:.2f}mm'
+                        f'（间隙参考 {clr_mm}mm / 爬电参考 {crp_mm}mm）',
+                        f'出处 {std_ref}；最终须由安规工程师核定',
                         '拉开高压走线并确认隔离挖槽位置',
                         '脚本判',
                         'PCB_ISOLATION_CLEARANCE_FAIL',
