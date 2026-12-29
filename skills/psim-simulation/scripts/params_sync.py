@@ -166,7 +166,7 @@ def calculate_design(spec=None):
                 'symbol': symbol,
                 'formula': formula,
                 'assumptions': assumptions,
-                'value': round(value_si, 6) if abs(value_si) < 1e6 else round(value_si, 2),
+                'value': float(f'{value_si:.6g}') if value_si else 0.0,
                 'unit': unit,
                 'recommended': recommended,
                 'notes': notes,
@@ -461,7 +461,12 @@ def export_calc_report(calc, folder):
     ]
     rows = []
     for item in calc['items']:
-        val_text = f'{item["value"]} {item["unit"]}'.strip()
+        v = float(item['value'])
+        unit = str(item.get('unit', ''))
+        if unit and v and (abs(v) < 1e-2 or abs(v) >= 1e5):
+            val_text = fmt_eng(v, unit, 4)
+        else:
+            val_text = f'{v:g} {unit}'.strip()
         row = [
             item['section'],
             item['name'],

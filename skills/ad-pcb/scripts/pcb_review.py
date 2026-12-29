@@ -109,7 +109,9 @@ FINDING_HEADERS = ['序号', '等级', '层/区域', '位号', '网络', '问题
 
 
 def _seg_dist(a, b, c, d):
-    """两条二维线段最短距离。"""
+    """两条二维线段最短距离（相交时为 0）。"""
+    if _segments_intersect(a, b, c, d):
+        return 0.0
 
     def point_to_seg(p, s1, s2):
         px, py = p
@@ -151,35 +153,86 @@ def _segments_intersect(p1, p2, q1, q2):
     return bool(abs(o4) <= 1e-9 and on_seg(q1, p2, q2))
 
 
-def _slot_separates(a, b, c, d, slots):
-    """判断物理隔离槽是否真正位于线段 ab 与 cd 的连线之间。"""
+def _slot_separates(a, b, c, d, slots, width1=0.0, width2=0.0):
+    """判断物理隔离槽是否真正横跨在线段 ab 与 cd 的隔离带之间。
+
+    仅当槽同时满足：(1) 走向横切隔离带（与两线最短连线方向近似垂直）；(2) 与最短隔离连线相交；
+    (3) 沿槽方向覆盖两条走线（含线宽）的投影并两侧留有余量，才认定该槽切断了爬电路径。
+    小圆点槽、与走线平行的槽或只覆盖一小段的槽一律不算。
+    """
     if not slots:
         return False
 
-    def closest_pair():
-        cands = [
-            ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (c[0] + d[0]) / 2.0, (c[1] + d[1]) / 2.0),
-            (a[0], a[1], c[0], c[1]),
-            (a[0], a[1], d[0], d[1]),
-            (b[0], b[1], c[0], c[1]),
-            (b[0], b[1], d[0], d[1]),
-        ]
-        best = min(cands, key=lambda t: math.hypot(t[0] - t[2], t[1] - t[3]))
-        return (best[0], best[1]), (best[2], best[3])
+    def closest_points():
+        def proj(p, s1, s2):
+            dx, dy = s2[0] - s1[0], s2[1] - s1[1]
+            den = dx * dx + dy * dy
+            if den == 0:
+                return s1
+            t = max(0.0, min(1.0, ((p[0] - s1[0]) * dx + (p[1] - s1[1]) * dy) / den))
+            return (s1[0] + t * dx, s1[1] + t * dy)
 
-    p_m, q_m = closest_pair()
+        cands = [(p, proj(p, c, d)) for p in (a, b)] + [(p, proj(p, a, b)) for p in (c, d)]
+        return min(cands, key=lambda t: math.hypot(t[0][0] - t[1][0], t[0][1] - t[1][1]))
+
+    p_m, q_m = closest_points()
+    gx, gy = q_m[0] - p_m[0], q_m[1] - p_m[1]
+    glen = math.hypot(gx, gy)
+    if glen < 1e-6:
+        return False
+    ux, uy = gx / glen, gy / glen
+
+    def span_of(p1, p2, half_w, vx, vy):
+        t1 = p1[0] * vx + p1[1] * vy
+        t2 = p2[0] * vx + p2[1] * vy
+        dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+        length = math.hypot(dx, dy)
+        # 线宽只在线段法向方向扩展：与隔槽方向平行的走线沿线方向不额外加宽
+        ext = abs(half_w) if length < 1e-9 else abs((-dy / length) * vx + (dx / length) * vy) * abs(half_w)
+        return min(t1, t2) - ext, max(t1, t2) + ext
+
     for s in slots:
         sx1, sy1 = float(s.get('x1_mm', 0.0)), float(s.get('y1_mm', 0.0))
         sx2, sy2 = float(s.get('x2_mm', 0.0)), float(s.get('y2_mm', 0.0))
-        if _segments_intersect(p_m, q_m, (sx1, sy1), (sx2, sy2)):
-            return True
+        sx, sy = sx2 - sx1, sy2 - sy1
+        slen = math.hypot(sx, sy)
+        if slen < 1e-6:
+            continue
+        vx, vy = sx / slen, sy / slen
+        # (1) 横切：槽走向与最短隔离连线近似垂直（±30° 内）
+        if abs(ux * vx + uy * vy) > 0.5:
+            continue
+        # (2) 槽中心线必须与最短隔离连线相交
+        if not _segments_intersect(p_m, q_m, (sx1, sy1), (sx2, sy2)):
+            continue
+        # (3) 沿槽方向须覆盖两条走线（含线宽）的投影范围并两侧留有余量
+        margin = max(1.0, 0.5 * float(s.get('width_mm', 0.0) or 0.0))
+        s_proj = (sx1 * vx + sy1 * vy, sx2 * vx + sy2 * vy)
+        s_lo, s_hi = min(s_proj), max(s_proj)
+        e1 = span_of(a, b, width1 * 0.5, vx, vy)
+        e2 = span_of(c, d, width2 * 0.5, vx, vy)
+        t_lo, t_hi = min(e1[0], e2[0]), max(e1[1], e2[1])
+        if s_lo > t_lo - margin + 1e-9 or s_hi < t_hi + margin - 1e-9:
+            continue
+        return True
     return False
 
 
 def _parse_ohms(val):
     import re as _re
 
-    s = str(val or '').strip().upper().replace('Ω', '')
+    s = str(val or '').strip().upper().replace('Ω', '').replace('OHM', '').replace(' ', '')
+    if not s:
+        return None
+    # 科学计数法或带单位后缀：1e6 / 4.7e3 / 4.7k / 470R / 1M
+    m = _re.fullmatch(r'([+-]?(?:\d+\.?\d*|\.\d+)(?:E[+-]?\d+)?)([KMRG]?)', s)
+    if m:
+        v = float(m.group(1))
+        return v * {'M': 1e6, 'K': 1e3, 'G': 1e9}.get(m.group(2), 1.0)
+    # 工程缩写：4k7 / 2M2 / 10R5
+    m = _re.fullmatch(r'(\d+)([KMR])(\d+)', s)
+    if m:
+        return float(f'{m.group(1)}.{m.group(3)}') * {'M': 1e6, 'K': 1e3, 'R': 1.0}[m.group(2)]
     m = _re.search(r'(\d+(?:\.\d+)?)\s*(M|K|R)?', s)
     if not m:
         return None
@@ -193,21 +246,26 @@ def _parse_ohms(val):
 
 
 def _seg_intersects_rect(a, b, rx1, ry1, rx2, ry2):
-    """二维线段是否穿过矩形内部（含端点落在内部）。"""
+    """二维线段是否穿过矩形（Liang–Barsky 精确裁剪，含端点落在边界或内部）。"""
     x1, y1 = a
     x2, y2 = b
-    if (rx1 < x1 < rx2 and ry1 < y1 < ry2) or (rx1 < x2 < rx2 and ry1 < y2 < ry2):
-        return True
-    # 快速包络排斥
-    if max(x1, x2) <= rx1 or min(x1, x2) >= rx2 or max(y1, y2) <= ry1 or min(y1, y2) >= ry2:
-        return False
-    # 采样检测（简明稳定、避免退化误差）
-    for k in range(1, 16):
-        t = k / 16.0
-        px, py = x1 + (x2 - x1) * t, y1 + (y2 - y1) * t
-        if rx1 < px < rx2 and ry1 < py < ry2:
-            return True
-    return False
+    dx, dy = x2 - x1, y2 - y1
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, x1 - rx1), (dx, rx2 - x1), (-dy, y1 - ry1), (dy, ry2 - y1)):
+        if abs(p) < 1e-12:
+            if q < 0:
+                return False
+        else:
+            r = q / p
+            if p < 0:
+                if r > t1:
+                    return False
+                t0 = max(t0, r)
+            else:
+                if r < t0:
+                    return False
+                t1 = min(t1, r)
+    return t0 <= t1
 
 
 def _dist_comp(a, b):
@@ -222,7 +280,9 @@ def _zone_of_net(net, net_zones):
         return 'LV_CTRL'
     if any(k in u for k in ('VOUT', 'SEC_', 'BAT_')):
         return 'SEC_HV'
-    if any(k in u for k in ('AC_', 'BUS', 'PFC', 'PRI_', 'PGND')):
+    if any(k in u for k in ('AC_', 'ACIN', 'L_IN', 'N_IN')):
+        return 'AC_IN'
+    if any(k in u for k in ('BUS', 'PFC', 'PRI_', 'PGND')):
         return 'PRI_HV'
     if u in ('PE', 'EARTH', 'FG'):
         return 'PE'
@@ -329,6 +389,36 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
         if z:
             zone_tracks[z].append(tr)
 
+    # 隔离间距检查对象：走线与过孔（过孔按焊盘外径计半径，同样参与跨域间距核查）
+    zone_objs = defaultdict(list)
+    for tr in tracks:
+        z = _zone_of_net(tr.get('net', ''), net_zones)
+        if z:
+            zone_objs[z].append(
+                {
+                    'kind': 'track',
+                    'net': tr.get('net', ''),
+                    'layer': tr.get('layer', 'Top'),
+                    'a': (float(tr['x1_mm']), float(tr['y1_mm'])),
+                    'b': (float(tr['x2_mm']), float(tr['y2_mm'])),
+                    'half': 0.5 * float(tr.get('width_mm', 0.0)),
+                }
+            )
+    for v in vias:
+        z = _zone_of_net(v.get('net', ''), net_zones)
+        if z:
+            vp = (float(v.get('x_mm', 0.0)), float(v.get('y_mm', 0.0)))
+            zone_objs[z].append(
+                {
+                    'kind': 'via',
+                    'net': v.get('net', ''),
+                    'layer': 'Via',
+                    'a': vp,
+                    'b': vp,
+                    'half': 0.5 * float(v.get('dia_mm', 0.8)),
+                }
+            )
+
     has_pri_sec = bool(zone_tracks.get('PRI_HV') and zone_tracks.get('SEC_HV'))
     if has_pri_sec and cfg.get('require_isolation_slot') and not slots:
         add(
@@ -349,30 +439,31 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
         z1, z2 = pair_key.split('__', 1)
         crp_mm = float(creep_cfg.get(pair_key, clr_mm))
         reported_pair = False
-        for t1 in zone_tracks.get(z1, []):
+        for o1 in zone_objs.get(z1, []):
             if reported_pair:
                 break
-            for t2 in zone_tracks.get(z2, []):
-                a = (t1['x1_mm'], t1['y1_mm'])
-                b = (t1['x2_mm'], t1['y2_mm'])
-                c = (t2['x1_mm'], t2['y1_mm'])
-                d = (t2['x2_mm'], t2['y2_mm'])
-                # 只有物理隔离槽真正位于该对走线之间时才按电气间隙校验；否则严格按爬电距离校验
-                use_slot_clr = ({z1, z2} == {'PRI_HV', 'SEC_HV'}) and _slot_separates(a, b, c, d, slots)
+            for o2 in zone_objs.get(z2, []):
+                a, b = o1['a'], o1['b']
+                c, d = o2['a'], o2['b']
+                # 只有物理隔离槽真正横跨在该对铜皮之间时才按电气间隙校验；否则严格按爬电距离校验
+                use_slot_clr = _slot_separates(a, b, c, d, slots, o1['half'] * 2.0, o2['half'] * 2.0)
                 min_mm = float(clr_mm) if use_slot_clr else max(float(clr_mm), crp_mm)
                 req_kind = '电气间隙（已设隔离槽隔开）' if use_slot_clr else '爬电距离（无跨带隔槽）'
-                edge_dist = _seg_dist(a, b, c, d) - 0.5 * (t1.get('width_mm', 0.0) + t2.get('width_mm', 0.0))
+                edge_dist = _seg_dist(a, b, c, d) - (o1['half'] + o2['half'])
                 if edge_dist < min_mm:
+                    n1 = f'{o1["net"]}(Via)' if o1['kind'] == 'via' else o1['net']
+                    n2 = f'{o2["net"]}(Via)' if o2['kind'] == 'via' else o2['net']
+                    kind_txt = '过孔' if (o1['kind'] == 'via' and o2['kind'] == 'via') else '走线/过孔'
                     add(
                         '必改',
-                        f'{t1.get("layer", "Top")}/{t2.get("layer", "Top")}',
+                        f'{o1["layer"]}/{o2["layer"]}',
                         [],
-                        [t1['net'], t2['net']],
-                        f'跨隔离域走线间距不足：{t1["net"]}({z1}) 与 {t2["net"]}({z2}) '
+                        [o1['net'], o2['net']],
+                        f'跨隔离域{kind_txt}间距不足：{n1}({z1}) 与 {n2}({z2}) '
                         f'边缘距仅 {edge_dist:.2f}mm < {req_kind} {min_mm:.2f}mm'
                         f'（间隙参考 {clr_mm}mm / 爬电参考 {crp_mm}mm）',
                         f'出处 {std_ref}；最终须由安规工程师核定',
-                        '拉开高压走线并确认隔离挖槽位置确实隔开跨带走线',
+                        '拉开高压走线/过孔并确认隔离挖槽位置确实隔开跨带铜皮',
                         '脚本判',
                         'PCB_ISOLATION_CLEARANCE_FAIL',
                         [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2],

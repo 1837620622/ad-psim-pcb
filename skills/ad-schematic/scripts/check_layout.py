@@ -1067,10 +1067,23 @@ def check_hierarchy(plan):
     if not sheets:
         return {'enabled': False, 'errors': 0, 'warnings': 0, 'findings': []}
     findings = []
-    sheet_map = {f'{s["name"]}.SchDoc'.lower(): s for s in sheets}
+    for s in sheets:
+        sname = s.get('name')
+        if not isinstance(sname, str) or not re.fullmatch(r'[\w-]+', sname):
+            findings.append(
+                {
+                    'severity': 'error',
+                    'code': 'SHEET_NAME_INVALID',
+                    'message': (
+                        f'子页名称 {sname!r} 非法：只允许字母、数字、中文、下划线或短横线（禁止路径分隔符、.. 或空名）'
+                    ),
+                    'hint': '重命名该子页，不要包含 / \\ .. 等路径片段。',
+                }
+            )
+    sheet_map = {f'{s.get("name", "")}.SchDoc'.lower(): s for s in sheets}
     ports_by_file = {}
     for s in sheets:
-        fname = f'{s["name"]}.SchDoc'.lower()
+        fname = f'{s.get("name", "")}.SchDoc'.lower()
         ports_by_file[fname] = {p['name']: p for p in s.get('ports', [])}
 
     for s in sheets:

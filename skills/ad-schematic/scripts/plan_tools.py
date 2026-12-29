@@ -1,6 +1,7 @@
 """AD 建模计划工具：把现有 SchDoc 导入为计划、按操作清单修改计划、正交补线。
 
-导入只支持本生成器能重建的图元（矩形符号器件、R/C/L/Y、导线、标号、电源端口、文字）；
+导入支持本生成器能重建的图元（矩形符号器件、R/C/L/Y、导线、标号、电源端口、文字）；
+带封装模型（RECORD 44/45/46/47/48）的器件会转换为 `footprint`；
 带库图形的原生器件会列为 unsupported，应改用 AD 原生脚本编辑。
 """
 
@@ -121,8 +122,26 @@ def import_records(records, name='Imported'):
         designator = next((c for c in children if c.get('RECORD') == '34'), None)
         pins = [c for c in children if c.get('RECORD') == '2']
         rects = [c for c in children if c.get('RECORD') == '14']
-        others = [c for c in children if c.get('RECORD') not in ('2', '6', '14', '34', '41', *IGNORED)]
+        others = [c for c in children if c.get('RECORD') not in ('2', '6', '14', '34', '41', '44', *IGNORED)]
         library = record.get('LIBREFERENCE', '')
+        # 封装模型：RECORD 44（Implementation List）→ RECORD 45（MODELNAME），或 Footprint 参数；
+        # 只有 44 却没有可解析的 MODELNAME 时仍按不可表示报出
+        footprint_parts = []
+        for child_idx, child in enumerate(records):
+            if child.get('RECORD') == '44' and child.get('OWNERINDEX') == str(index - 1):
+                model_name = ''
+                for grand in records:
+                    if grand.get('RECORD') == '45' and grand.get('OWNERINDEX') == str(child_idx - 1):
+                        model_name = str(grand.get('MODELNAME', '') or '').strip()
+                        break
+                footprint_parts.append(model_name)
+        if any(not name for name in footprint_parts):
+            others.append({'RECORD': '44', 'reason': '封装模型记录缺少 MODELNAME'})
+        footprint = next((name for name in footprint_parts if name), '')
+        if not footprint:
+            fp_param = next((c for c in children if c.get('RECORD') == '41' and c.get('NAME') == 'Footprint'), None)
+            if fp_param:
+                footprint = str(fp_param.get('TEXT', '') or '').strip()
         texts = {}
         if designator:
             texts['designator_at'] = [_number(v) for v in point(designator)]
@@ -175,6 +194,8 @@ def import_records(records, name='Imported'):
             unsupported.append({'ref': ref, 'reason': '符号图形无法用计划表示'})
             continue
         part.update(texts)
+        if footprint:
+            part['footprint'] = footprint
         parameters = [copy.deepcopy(c) for c in children if c.get('RECORD') == '41' and c.get('NAME') != 'Comment']
         if parameters:
             part['parameters'] = parameters

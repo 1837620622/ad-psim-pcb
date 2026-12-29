@@ -34,11 +34,18 @@ def ipc2152_trace_width_mm(current_a, copper_oz=2.0, delta_t_c=20.0, internal=Fa
 
 def via_current_count(current_a, drill_mm=0.4, plating_um=25.0, delta_t_c=20.0):
     """估算单颗过孔载流（IPC-2221 近似内层系数）与推荐并联最少过孔数。"""
+    if drill_mm <= 0 or plating_um <= 0 or delta_t_c <= 0:
+        raise ValueError('钻孔直径、镀铜厚度和允许温升须为正数')
+    if current_a < 0:
+        raise ValueError('电流不能为负数')
     circumference_mm = math.pi * drill_mm
     area_mm2 = circumference_mm * (plating_um * 1e-3)
     area_mil2 = area_mm2 / (0.0254 * 0.0254)
     i_single = 0.024 * (delta_t_c**0.44) * (area_mil2**0.725)
-    count = max(2, math.ceil(current_a / max(i_single * 0.8, 0.1)))
+    if current_a == 0:
+        count = 0
+    else:
+        count = max(2, math.ceil(current_a / max(i_single * 0.8, 0.1)))
     return {
         'current_a': current_a,
         'drill_mm': drill_mm,
@@ -224,6 +231,12 @@ def default_isolation_spacings(pollution_degree=2, altitude_m=2000, cti_group='I
             reinforced=False,
             ovc=ovc,
         ),
+        'AC_IN__SEC_HV': clearance_creepage_ref(
+            750, pollution_degree=pollution_degree, altitude_m=altitude_m, cti_group=cti_group, reinforced=True, ovc=ovc
+        ),
+        'SEC_HV__PE': clearance_creepage_ref(
+            750, pollution_degree=pollution_degree, altitude_m=altitude_m, cti_group=cti_group, reinforced=True, ovc=ovc
+        ),
     }
 
 
@@ -405,6 +418,8 @@ def export_kicad_dru(path, *, project_note='7kW SiC DC Charger (KiCad 9+)'):
     pl = src['PRI_HV__LV_CTRL']
     sl = src['SEC_HV__LV_CTRL']
     ap = src['AC_IN__PE']
+    asec = src['AC_IN__SEC_HV']
+    spe = src['SEC_HV__PE']
     lines = [
         '(version 1)',
         f'# {project_note} — High-Voltage Creepage & Clearance Custom Rules (KiCad 9+ only)',
@@ -447,6 +462,22 @@ def export_kicad_dru(path, *, project_note='7kW SiC DC Charger (KiCad 9+)'):
         f'\t(constraint creepage (min {sl["ref_creepage_mm"]:g}mm))',
         "\t(condition \"(A.hasNetclass('SEC_HV') && B.hasNetclass('LV_CTRL')) "
         "|| (A.hasNetclass('LV_CTRL') && B.hasNetclass('SEC_HV'))\"))",
+        '(rule "AC_IN to SEC_HV: reinforced clearance"',
+        f'\t(constraint clearance (min {asec["ref_clearance_mm"]:g}mm))',
+        "\t(condition \"(A.hasNetclass('AC_IN') && B.hasNetclass('SEC_HV')) "
+        "|| (A.hasNetclass('SEC_HV') && B.hasNetclass('AC_IN'))\"))",
+        '(rule "AC_IN to SEC_HV: reinforced creepage"',
+        f'\t(constraint creepage (min {asec["ref_creepage_mm"]:g}mm))',
+        "\t(condition \"(A.hasNetclass('AC_IN') && B.hasNetclass('SEC_HV')) "
+        "|| (A.hasNetclass('SEC_HV') && B.hasNetclass('AC_IN'))\"))",
+        '(rule "SEC_HV to PE: reinforced clearance"',
+        f'\t(constraint clearance (min {spe["ref_clearance_mm"]:g}mm))',
+        "\t(condition \"(A.hasNetclass('SEC_HV') && B.hasNetclass('PE')) "
+        "|| (A.hasNetclass('PE') && B.hasNetclass('SEC_HV'))\"))",
+        '(rule "SEC_HV to PE: reinforced creepage"',
+        f'\t(constraint creepage (min {spe["ref_creepage_mm"]:g}mm))',
+        "\t(condition \"(A.hasNetclass('SEC_HV') && B.hasNetclass('PE')) "
+        "|| (A.hasNetclass('PE') && B.hasNetclass('SEC_HV'))\"))",
         '',
     ]
     p = Path(path)

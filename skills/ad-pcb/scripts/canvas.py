@@ -10,30 +10,100 @@ import zlib
 
 FONT_FILES = {
     'serif': (
+        'C:/Windows/Fonts/times.ttf',
         'times.ttf',
         'Times New Roman.ttf',
         '/System/Library/Fonts/Supplemental/Times New Roman.ttf',
         '/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf',
+        '/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf',
+        '/usr/share/fonts/liberation-serif/LiberationSerif-Regular.ttf',
         'LiberationSerif-Regular.ttf',
         'DejaVuSerif.ttf',
+        '/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf',
     ),
     'sans': (
+        'C:/Windows/Fonts/arial.ttf',
         'arial.ttf',
+        'Arial.ttf',
         '/System/Library/Fonts/Supplemental/Arial.ttf',
         '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
+        '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf',
+        '/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf',
         'LiberationSans-Regular.ttf',
         'DejaVuSans.ttf',
+        '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
     ),
     'cjk': (
-        'simsun.ttc',
+        'C:/Windows/Fonts/msyh.ttc',
         'msyh.ttc',
-        '/System/Library/Fonts/STHeiti Light.ttc',
+        'C:/Windows/Fonts/simhei.ttf',
+        'simhei.ttf',
+        'simsun.ttc',
+        'C:/Windows/Fonts/simsun.ttc',
         '/System/Library/Fonts/PingFang.ttc',
-        '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+        '/System/Library/Fonts/Hiragino Sans GB.ttc',
+        '/System/Library/Fonts/STHeiti Light.ttc',
+        '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
+        '/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc',
         '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
+        'wqy-zenhei.ttc',
+        'wqy-microhei.ttc',
+        '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+        '/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc',
+        '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc',
         'NotoSansCJK-Regular.ttc',
+        '/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc',
+        '/usr/share/fonts/noto-cjk/NotoSerifCJK-Regular.ttc',
+        '/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.ttf',
+        '/usr/share/fonts/pickle-hwp/NotoSerifCJKkr-Regular.ttf',
     ),
 }
+
+# SVG 字族回退链：西文字体在前、CJK 字体在后，缺字时由查看器按字形逐字回退，避免豆腐块。
+SVG_FAMILIES = {
+    'serif': (
+        "'Times New Roman', Times, 'Liberation Serif', 'Noto Serif CJK SC', 'Noto Serif CJK KR', 'Songti SC', "
+        "'WenQuanYi Zen Hei', SimSun, serif"
+    ),
+    'sans': (
+        "Arial, 'Liberation Sans', Helvetica, 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB', "
+        "'Noto Sans CJK SC', 'Noto Sans CJK KR', 'WenQuanYi Zen Hei', SimSun, sans-serif"
+    ),
+    'cjk': (
+        "'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', 'Noto Sans CJK KR', "
+        "'WenQuanYi Zen Hei', SimSun, sans-serif"
+    ),
+    'mono': "Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono CJK KR', monospace",
+}
+
+
+def pil_font(size, family='sans', text=''):
+    """按文本选字体（CJK 优先 cjk 字族，西文/符号用 sans/serif 并带 cjk 回退），返回 Pillow 字体对象。"""
+    from PIL import ImageFont
+
+    want = 'cjk' if _cjk(text) else family
+    faces = _font_faces()
+    tried = set()
+    for fam in (want, 'sans', 'cjk', 'serif'):
+        face = faces.get(fam)
+        if not face or face['path'] in tried:
+            continue
+        tried.add(face['path'])
+        try:
+            return ImageFont.truetype(face['path'], size, index=face.get('index', 0))
+        except OSError:
+            continue
+    seen = set()
+    for fam in (want, 'sans', 'serif', 'cjk'):
+        for candidate in FONT_FILES.get(fam, ()):
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            try:
+                return ImageFont.truetype(candidate, size)
+            except OSError:
+                continue
+    return ImageFont.load_default()
 
 
 def color(value, default=0):
@@ -77,14 +147,11 @@ class Svg:
 
     def text(self, x, y, value, size, fill, family='serif', rotation=0, anchor='start', bold=False, italic=False):
         px, py = self.p(x, y)
-        families = {
-            'serif': "'Times New Roman', Times, 'Liberation Serif', serif",
-            'sans': "Arial, 'Liberation Sans', Helvetica, sans-serif",
-        }
+        families = SVG_FAMILIES
         style = (' font-weight="bold"' if bold else '') + (' font-style="italic"' if italic else '')
         turn = f' transform="rotate({-90 * rotation} {px:.2f} {py:.2f})"' if rotation else ''
         self.items.append(
-            f'<text x="{px:.2f}" y="{py:.2f}" font-family="{families[family]}" '
+            f'<text x="{px:.2f}" y="{py:.2f}" font-family="{families.get(family, families["sans"])}" '
             f'font-size="{size * self.scale:.2f}" fill="{fill}" text-anchor="{anchor}"{style}{turn}>'
             f'{html.escape(value)}</text>'
         )
@@ -161,7 +228,8 @@ class Raster(Svg):
         key = ('cjk' if _cjk(value) else family, max(4, round(size)))
         if key not in self.fonts:
             self.fonts[key] = ImageFont.load_default()
-            for candidate in FONT_FILES[key[0]] + FONT_FILES['serif']:
+            fallbacks = FONT_FILES['serif'] + FONT_FILES['cjk'] if key[0] != 'cjk' else ()
+            for candidate in FONT_FILES[key[0]] + fallbacks:
                 try:
                     self.fonts[key] = ImageFont.truetype(candidate, key[1])
                     break
@@ -399,14 +467,29 @@ FACES = {
         ('Arimo', False, ('/usr/share/fonts/truetype/croscore/Arimo-Regular.ttf', 'Arimo-Regular.ttf')),
     ),
     'cjk': (
-        ('SimSun', True, ('simsun.ttc',)),
-        ('Songti SC', False, ('/System/Library/Fonts/Supplemental/Songti.ttc',)),
+        ('Microsoft YaHei', True, ('C:/Windows/Fonts/msyh.ttc', 'msyh.ttc')),
+        ('SimHei', True, ('C:/Windows/Fonts/simhei.ttf', 'simhei.ttf')),
+        ('SimSun', True, ('C:/Windows/Fonts/simsun.ttc', 'simsun.ttc')),
         (
-            'Noto Serif CJK',
+            'PingFang SC',
             False,
             (
-                '/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc',
-                '/usr/share/fonts/noto-cjk/NotoSerifCJK-Regular.ttc',
+                '/System/Library/Fonts/PingFang.ttc',
+                '/System/Library/Fonts/Supplemental/PingFang.ttc',
+                '/System/Library/Fonts/Hiragino Sans GB.ttc',
+            ),
+        ),
+        ('Songti SC', False, ('/System/Library/Fonts/Supplemental/Songti.ttc',)),
+        (
+            'WenQuanYi Zen Hei',
+            False,
+            (
+                '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
+                '/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc',
+                '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
+                '/usr/share/fonts/wqy-zenhei/wqy-zenhei.ttc',
+                'wqy-zenhei.ttc',
+                'wqy-microhei.ttc',
             ),
         ),
         (
@@ -414,8 +497,21 @@ FACES = {
             False,
             (
                 '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
-                '/System/Library/Fonts/PingFang.ttc',
-                '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
+                '/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc',
+                '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc',
+                '/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.ttf',
+                'NotoSansCJK-Regular.ttc',
+                'NotoSansCJKkr-Regular.ttf',
+            ),
+        ),
+        (
+            'Noto Serif CJK',
+            False,
+            (
+                '/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc',
+                '/usr/share/fonts/noto-cjk/NotoSerifCJK-Regular.ttc',
+                '/usr/share/fonts/pickle-hwp/NotoSerifCJKkr-Regular.ttf',
+                'NotoSerifCJK-Regular.ttc',
             ),
         ),
     ),

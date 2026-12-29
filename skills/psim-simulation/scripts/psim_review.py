@@ -68,10 +68,33 @@ def _parse_switching_points(text):
 
 
 def _intervals_overlap(a, b):
-    return max(a[0], b[0]) < min(a[1], b[1])
+    # 边界相等（如 0~180°/180~360°，零死区）也按重叠处理，避免漏判直通风险
+    return max(a[0], b[0]) <= min(a[1], b[1]) + 1e-9
+
+
+def _is_complementary_gate_pair(n1, n2):
+    """判定两个 GATING 是否属于同一桥臂的互补上下管。
+
+    仅识别明确的高低侧后缀：`_H`/`_L`、`_HIGH`/`_LOW`，或 `G1`/`G2` 这类同前缀编号；
+    绝不把 `PWM_HV`/`PWM_LV`（高/低电压端口）误配为同一桥臂。
+    """
+    a, b = str(n1 or '').upper(), str(n2 or '').upper()
+    for hi, lo in (('_HIGH', '_LOW'), ('_H', '_L')):
+        if a.endswith(hi) and b.endswith(lo) and a[: -len(hi)] == b[: -len(lo)]:
+            return True
+        if b.endswith(hi) and a.endswith(lo) and b[: -len(hi)] == a[: -len(lo)]:
+            return True
+    m1 = re.fullmatch(r'(.+?)1', a)
+    m2 = re.fullmatch(r'(.+?)2', b)
+    if m1 and m2 and m1.group(1) == m2.group(1):
+        return True
+    m1 = re.fullmatch(r'(.+?)2', a)
+    m2 = re.fullmatch(r'(.+?)1', b)
+    return bool(m1 and m2 and m1.group(1) == m2.group(1))
 
 
 def review_psim_plan(plan, *, waveform_csv=None, max_fsw_hz=120000.0):
+    plan = plan if isinstance(plan, dict) else {}
     elements = plan.get('elements') or []
     sim_ctrl = {}
     for el in elements:
@@ -102,7 +125,7 @@ def review_psim_plan(plan, *, waveform_csv=None, max_fsw_hz=120000.0):
         seq += 1
 
     # 1. 悬空端口检查
-    nets = port_nets(plan)
+    nets = port_nets(dict(plan, elements=elements))
     for pin_id, members in sorted(nets.items()):
         if pin_id.startswith(('GROUND:', 'SIMCONTROL:', 'LABEL:', 'VP:', 'GATING:')):
             continue
@@ -120,7 +143,7 @@ def review_psim_plan(plan, *, waveform_csv=None, max_fsw_hz=120000.0):
 
     # 2. 参数数量级检查
     gating_blocks = []
-    fsw_detected = max_fsw_hz
+    fsw_detected = 0.0
     for el in elements:
         t = kind(el)
         nm = el.get('name', t)
@@ -198,24 +221,18 @@ def review_psim_plan(plan, *, waveform_csv=None, max_fsw_hz=120000.0):
                     'PSIM_NO_DEADTIME',
                 )
 
-    # 3. 门极驱动重叠直通检测（配对命名如 G_H / G_L 或 G1 / G2 同桥臂）
+    # 未检测到任何 GATING 开关频率时才回退到上限默认值
+    if fsw_detected <= 0:
+        fsw_detected = max_fsw_hz
+
+    # 3. 门极驱动重叠直通检测（配对命名如 G_H / G_L、G_HIGH / G_LOW 或 G1 / G2 同桥臂）
     for i in range(len(gating_blocks)):
         for j in range(i + 1, len(gating_blocks)):
             n1, f1, p1 = gating_blocks[i]
             n2, f2, p2 = gating_blocks[j]
             if f1 <= 0 or f1 != f2 or not p1 or not p2:
                 continue
-            pair = (n1.upper(), n2.upper())
-            is_leg_pair = (
-                (pair[0].replace('_H', '') == pair[1].replace('_L', '') and '_H' in pair[0] and '_L' in pair[1])
-                or (pair[0].replace('H', '') == pair[1].replace('L', '') and pair[0] != pair[1])
-                or (
-                    re.sub(r'[12]$', '', pair[0]) == re.sub(r'[12]$', '', pair[1])
-                    and pair[0].endswith('1')
-                    and pair[1].endswith('2')
-                )
-            )
-            if not is_leg_pair:
+            if not _is_complementary_gate_pair(n1, n2):
                 continue
             for iv1 in p1:
                 for iv2 in p2:

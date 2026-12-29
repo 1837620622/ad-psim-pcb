@@ -176,6 +176,8 @@ def main():
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(json.dumps(ir, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
             res = {'pcb_ir': str(args.output), 'components': len(ir['components']), 'tracks': len(ir['tracks'])}
+            if ir.get('warnings'):
+                res['warnings'] = ir['warnings']
         elif cmd == 'review':
             from pcb_ingest import ingest_pcb_auto
             from pcb_render import render_pcb_png, render_pcb_svg

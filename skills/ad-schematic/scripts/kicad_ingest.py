@@ -224,6 +224,7 @@ def ingest_kicad_sch(path):
     sheets = []
     sheet_symbols = []
     ports = []
+    connectivity_elements = 0
 
     for sch_path in sch_files:
         stem = sch_path.stem
@@ -231,6 +232,10 @@ def ingest_kicad_sch(path):
         tree = parse_sexpr(sch_path.read_text(encoding='utf-8-sig', errors='replace'))
         if not tree or tree[0] != 'kicad_sch':
             continue
+
+        # 统计导线/标号/结点类图元：若存在这类连通性图元却未提取到任何网络，须阻断静默假通过
+        for tag in ('wire', 'label', 'global_label', 'junction', 'bus', 'bus_entry'):
+            connectivity_elements += len(_find_all(tree, tag))
 
         # 记录层次图纸块与端口
         for sh in _find_all(tree, 'sheet'):
@@ -301,6 +306,22 @@ def ingest_kicad_sch(path):
             comp['location'] = loc
             comp_map[ref] = comp
 
+    ingest_warnings = []
+    if not nets and connectivity_elements:
+        ingest_warnings.append(
+            {
+                'code': 'KICAD_CONNECTIVITY_NOT_EXTRACTED',
+                'severity': '必改',
+                'message': (
+                    f'KiCad 原理图含 {connectivity_elements} 个导线/网络标号/结点元素，'
+                    '但未提取到任何网络（net_count=0）：'
+                    '当前离线解析仅识别器件自定义 PinNet_* 属性，尚未实现导线-标号几何连通提取，'
+                    '电压域传播/耐压降额/隔离等电气审查结果不可信。请在 KiCad 中导出网表 (.net) 或用 '
+                    'kicad-cli sch export netlist 生成 .net 后再审图。'
+                ),
+                'suggestion': '在 KiCad 中“导出 → 网表(.net)”后改用 .net 文件重新执行审图',
+            }
+        )
     return {
         'meta': {'source': 'kicad_sch', 'project_name': p.stem, 'path': str(p)},
         'sheets': sheets,
@@ -308,4 +329,5 @@ def ingest_kicad_sch(path):
         'nets': dict(nets),
         'hierarchy': {'sheet_symbols': sheet_symbols, 'ports': ports},
         'erc_violations': [],
+        'ingest_warnings': ingest_warnings,
     }

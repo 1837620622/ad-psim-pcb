@@ -19,7 +19,7 @@ def _decode_text(path):
 
 
 def ingest_pcb_plan(path):
-    data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    data = json.loads(_decode_text(path))
     return {
         'meta': {'source': 'pcb_plan_json', 'name': data.get('name', Path(path).stem), 'path': str(path)},
         'board': data.get('board') or {'width_mm': 240.0, 'height_mm': 140.0, 'layers': 4, 'copper_oz': 2.0},
@@ -104,46 +104,109 @@ def ingest_pcb_dump(path):
 
 
 def ingest_pnp_csv(path):
-    """读取贴片坐标 Pick & Place CSV 作为离线器件位置来源。"""
+    """读取贴片坐标 Pick & Place CSV 作为离线器件位置来源。
+
+    兼容常见表头（Designator/Ref/RefDes/位号，Mid X/Center-X/LocX/中心X，Package/Footprint/封装，
+    Rotation/Rot/旋转）、`,` / `;` / Tab 分隔、UTF-16/UTF-8-SIG/GBK 编码、分号 CSV 的小数逗号以及
+    mm/mil/in 单位换算。表头无法识别或坐标无法解析时显式报错/告警，绝不静默归零为 (0,0)。
+    """
     text = _decode_text(path)
     lines = [ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith('Altium')]
+    empty = {
+        'meta': {'source': 'pnp_csv'},
+        'board': {},
+        'zones': [],
+        'slots': [],
+        'components': [],
+        'tracks': [],
+        'vias': [],
+        'net_zones': {},
+        'drc_violations': [],
+    }
     if not lines:
-        return {
-            'meta': {'source': 'pnp_csv'},
-            'board': {},
-            'zones': [],
-            'slots': [],
-            'components': [],
-            'tracks': [],
-            'vias': [],
-            'net_zones': {},
-            'drc_violations': [],
-        }
-    reader = csv.DictReader(lines)
+        return empty
+
+    delimiter = _detect_delimiter(lines[0])
+    decimal_comma = delimiter != ','
+    rows = list(csv.reader(lines, delimiter=delimiter))
+    if not rows:
+        return empty
+    raw_header = [h.strip() for h in rows[0]]
+    cols = {}
+    units = {}
+    for idx, cell in enumerate(raw_header):
+        name, unit = _normalize_header(cell)
+        key = _match_pnp_column(name)
+        if key and key not in cols:
+            cols[key] = idx
+            units[key] = unit
+    missing = [
+        label
+        for key, label in (
+            ('ref', '位号(Designator/Ref/RefDes)'),
+            ('x', 'X 坐标(Mid X/Center-X/LocX)'),
+            ('y', 'Y 坐标(Mid Y/Center-Y/LocY)'),
+        )
+        if key not in cols
+    ]
+    if missing:
+        raise ValueError(f'PnP CSV 表头无法识别，缺少列：{"、".join(missing)}；读到的表头：{raw_header}')
+
+    def cell(row, key):
+        idx = cols.get(key)
+        if idx is None or idx >= len(row):
+            return ''
+        return (row[idx] or '').strip()
+
     comps = []
-    for row in reader:
-        low = {k.strip().lower(): (v or '').strip() for k, v in row.items() if k}
-        ref = low.get('designator') or low.get('ref') or ''
+    warnings = []
+    for line_no, row in enumerate(rows[1:], start=2):
+        if not row or not any(str(c).strip() for c in row):
+            continue
+        ref = cell(row, 'ref')
         if not ref:
             continue
-        x_raw = low.get('center-x(mm)') or low.get('mid x') or low.get('x') or '0'
-        y_raw = low.get('center-y(mm)') or low.get('mid y') or low.get('y') or '0'
-        x_val = float(re.sub(r'[^0-9.\-]', '', x_raw) or 0)
-        y_val = float(re.sub(r'[^0-9.\-]', '', y_raw) or 0)
+        x_raw, y_raw = cell(row, 'x'), cell(row, 'y')
+        x_val = _parse_length_mm(x_raw, units.get('x', ''), decimal_comma)
+        y_val = _parse_length_mm(y_raw, units.get('y', ''), decimal_comma)
+        if x_val is None or y_val is None:
+            warnings.append(f'第 {line_no} 行 {ref}: 坐标无法解析（X={x_raw!r}, Y={y_raw!r}），已跳过而非归零')
+            continue
+        if 'rotation' in cols:
+            rotation = _parse_angle(cell(row, 'rotation'), decimal_comma)
+            if rotation is None:
+                warnings.append(f'第 {line_no} 行 {ref}: 旋转角无法解析，按 0° 处理')
+                rotation = 0.0
+        else:
+            rotation = 0.0
+        layer_raw = cell(row, 'layer') if 'layer' in cols else ''
+        low_layer = layer_raw.lower()
+        if 'bot' in low_layer:
+            layer = 'Bottom'
+        elif 'top' in low_layer or not layer_raw:
+            layer = 'Top'
+        else:
+            layer = layer_raw
         comps.append(
             {
                 'ref': ref,
-                'footprint': low.get('footprint', ''),
-                'layer': low.get('layer', 'Top'),
-                'x_mm': x_val,
-                'y_mm': y_val,
-                'rotation': float(re.sub(r'[^0-9.\-]', '', low.get('rotation', '0')) or 0),
+                'footprint': cell(row, 'footprint'),
+                'layer': layer,
+                'x_mm': round(x_val, 4),
+                'y_mm': round(y_val, 4),
+                'rotation': rotation,
                 'width_mm': 5.0,
                 'height_mm': 5.0,
             }
         )
+    if not comps:
+        detail = ('；' + '；'.join(warnings[:4])) if warnings else ''
+        raise ValueError(f'PnP CSV 未解析出任何有效器件（{len(rows) - 1} 行数据均无可用坐标或位号）{detail}')
+    meta = {'source': 'pnp_csv', 'path': str(path), 'delimiter': {'\t': 'tab'}.get(delimiter, delimiter)}
+    if warnings:
+        meta['warnings'] = warnings
     return {
-        'meta': {'source': 'pnp_csv', 'path': str(path)},
+        'meta': meta,
         'board': {'width_mm': 240.0, 'height_mm': 140.0, 'layers': 4, 'copper_oz': 2.0},
         'zones': [],
         'slots': [],
@@ -152,7 +215,86 @@ def ingest_pnp_csv(path):
         'vias': [],
         'net_zones': {},
         'drc_violations': [],
+        'warnings': warnings,
     }
+
+
+_PNP_ALIASES = {
+    'ref': {
+        'designator',
+        'ref',
+        'refdes',
+        'reference',
+        'reference designator',
+        'part',
+        'component',
+        '位号',
+        '标号',
+        '元件位号',
+    },
+    'x': {'centerx', 'midx', 'x', 'locx', 'posx', 'placementx', 'originx', 'x坐标', '中心x'},
+    'y': {'centery', 'midy', 'y', 'locy', 'posy', 'placementy', 'originy', 'y坐标', '中心y'},
+    'footprint': {'footprint', 'package', 'pattern', 'footprintname', '封装'},
+    'layer': {'layer', 'side', '层', 'layername'},
+    'rotation': {'rotation', 'rot', 'angle', 'orient', 'orientation', '旋转', '角度'},
+}
+_UNIT_TO_MM = {'mm': 1.0, 'mil': 0.0254, 'mils': 0.0254, 'in': 25.4, 'inch': 25.4, 'um': 0.001}
+_BAD_TOKENS = {'', 'n/a', 'na', 'nan', '-', '--', 'none', 'null', 'x'}
+
+
+def _detect_delimiter(line):
+    best, best_n = ',', 0
+    for delim in ('\t', ';', ','):
+        n = line.count(delim)
+        if n > best_n:
+            best, best_n = delim, n
+    return best
+
+
+def _normalize_header(cell):
+    s = str(cell or '').strip().lower()
+    unit = ''
+    m = re.search(r'[\(\[]\s*(mm|mil|mils|inch|in|um|µm|μ)\s*[\)\]]', s)
+    if m:
+        unit = m.group(1).replace('μ', 'u').replace('µ', 'u')
+        s = (s[: m.start()] + s[m.end() :]).strip()
+    s = re.sub(r'[\s_\-]+', '', s)
+    return s, unit
+
+
+def _match_pnp_column(name):
+    for key, aliases in _PNP_ALIASES.items():
+        if name in {re.sub(r'[\s_\-]+', '', a.lower()) for a in aliases}:
+            return key
+    return None
+
+
+def _parse_length_mm(raw, header_unit='', decimal_comma=False):
+    s = str(raw or '').strip()
+    if s.lower() in _BAD_TOKENS:
+        return None
+    if decimal_comma and ',' in s and '.' not in s:
+        s = s.replace(',', '.')
+    s = s.replace('μ', 'u').replace('µ', 'u')
+    m = re.fullmatch(r'([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z]*)\s*', s)
+    if not m:
+        return None
+    unit = m.group(2).lower()
+    if unit in ('', 'mm'):
+        unit = (header_unit or 'mm').lower()
+    if unit not in _UNIT_TO_MM:
+        return None
+    return float(m.group(1)) * _UNIT_TO_MM[unit]
+
+
+def _parse_angle(raw, decimal_comma=False):
+    s = str(raw or '').strip()
+    if s.lower() in _BAD_TOKENS:
+        return 0.0
+    if decimal_comma and ',' in s and '.' not in s:
+        s = s.replace(',', '.')
+    m = re.fullmatch(r'([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(?:°|deg)?', s, re.I)
+    return float(m.group(1)) if m else None
 
 
 def ingest_pcb_auto(target):

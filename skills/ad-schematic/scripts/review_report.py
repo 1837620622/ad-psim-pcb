@@ -171,8 +171,12 @@ def export_review_reports(report, folder):
     }
 
 
-def annotate_schdoc_copies(source_files, report, out_dir):
-    """在 SchDoc 副本上用 AD 原生 Note（RECORD=209）标出问题位置，绝不改动原文件。"""
+def annotate_schdoc_copies(source_files, report, out_dir, *, max_notes_per_sheet=30):
+    """在 SchDoc 副本上用 AD 原生 Note（RECORD=209）标出问题位置，绝不改动原文件。
+
+    全局性问题（`sheet=''`）只批注在第一个副本（汇总页）上，不重复盖到每一页；
+    每页批注条数超过上限时在结果中如实记录 `notes_skipped` / `truncated`，不再静默截断。
+    """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     results = []
@@ -181,11 +185,15 @@ def annotate_schdoc_copies(source_files, report, out_dir):
         if f['severity'] == '提示' and f['judge_mode'] == '人工判':
             continue
         findings_by_sheet.setdefault(f.get('sheet', ''), []).append(f)
-
+    global_findings = list(findings_by_sheet.get('', []))
+    sources = []
     for src_item in source_files:
         src = Path(src_item).resolve()
         if src.suffix.lower() != '.schdoc' or not src.is_file():
             continue
+        sources.append(src)
+
+    for pos, src in enumerate(sources):
         dst = out_dir / f'{src.stem}.annotated.SchDoc'
         if dst.resolve() == src:
             raise ValueError('批注输出路径不能覆盖原文件')
@@ -204,9 +212,13 @@ def annotate_schdoc_copies(source_files, report, out_dir):
         # 通过临时 Sheet 实例复用 note()
         helper = Sheet()
         helper.records = list(records)
-        matched = findings_by_sheet.get(src.stem, []) + findings_by_sheet.get('', [])
+        matched = list(findings_by_sheet.get(src.stem, []))
+        if pos == 0 and global_findings:
+            matched = matched + global_findings
+        limit = max(0, int(max_notes_per_sheet))
+        limited = matched[:limit]
         count = 0
-        for item in matched[:30]:
+        for item in limited:
             first_ref = (item.get('refs') or '').split(',')[0].strip()
             x, y = part_loc.get(first_ref, (40, 40 + count * 35))
             text = f'[#{item["id"]} {item["severity"]}] {item["issue"]}'
@@ -224,5 +236,15 @@ def annotate_schdoc_copies(source_files, report, out_dir):
                 'Additional': encode({'HEADER': helper.records[0].get('HEADER', '')}),
             },
         )
-        results.append({'source': str(src), 'annotated': str(dst), 'notes_added': count})
+        entry = {
+            'source': str(src),
+            'annotated': str(dst),
+            'notes_added': count,
+            'findings_matched': len(matched),
+            'notes_skipped': max(0, len(matched) - len(limited)),
+            'truncated': len(matched) > len(limited),
+        }
+        if pos == 0 and global_findings:
+            entry['global_findings_included'] = len(global_findings)
+        results.append(entry)
     return results

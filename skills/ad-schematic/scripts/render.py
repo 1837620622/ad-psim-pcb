@@ -388,15 +388,36 @@ def render_records(records, target, scale=None, zones=True, **canvas_options):
 
 
 def render_file(source, target, scale=None, **canvas_options):
-    """source 可为 SchDoc 或计划 JSON。"""
+    """source 可为 SchDoc 或计划 JSON（单页或 `{"sheets": [...]}` 多页计划，多页时渲染首页）。"""
     import json
 
     from native_ad import build
     from schdoc import read
 
     source = Path(source)
+    sheet_name = None
     if source.suffix.lower() == '.json':
-        records = build(json.loads(source.read_text(encoding='utf-8-sig'))).records
+        plan = json.loads(source.read_text(encoding='utf-8-sig'))
+        if plan.get('sheets'):
+            sheets = plan['sheets']
+            if not sheets:
+                raise ValueError('多页计划里没有任何图纸')
+            first = sheets[0]
+            one = dict(
+                first,
+                units=first.get('units', plan.get('units', '10mil')),
+                grid=first.get('grid', plan.get('grid', 10)),
+                libraries=first.get('libraries', plan.get('libraries', [])),
+            )
+            sheet_name = str(first.get('name', 'Sheet1'))
+            records = build(one).records
+        else:
+            records = build(plan).records
     else:
         records = read(source)
-    return render_records(records, target, scale, **canvas_options)
+    result = render_records(records, target, scale, **canvas_options)
+    if sheet_name:
+        result['sheet'] = sheet_name
+        result['sheet_count'] = len(plan.get('sheets') or [])
+        result['note'] = f'便携渲染，不是 AD 原生导出（多页计划默认渲染首页 {sheet_name}）'
+    return result

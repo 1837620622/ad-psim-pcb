@@ -47,16 +47,68 @@ def build_sweep_cases(
     return cases
 
 
+def _xml_escape(text):
+    return str(text).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+
+
+def _text_width(text, size):
+    """估算文字像素宽度：全角/CJK 约 1.0 em，西文/数字约 0.58 em。"""
+    return sum(size * (1.0 if ord(ch) > 0x2E80 else 0.58) for ch in str(text))
+
+
+def _seg_hits_box(p1, p2, box):
+    """线段与矩形是否相交（Liang–Barsky 裁剪）。"""
+    x1, y1 = p1
+    x2, y2 = p2
+    rx1, ry1, rx2, ry2 = box
+    dx, dy = x2 - x1, y2 - y1
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, x1 - rx1), (dx, rx2 - x1), (-dy, y1 - ry1), (dy, ry2 - y1)):
+        if abs(p) < 1e-12:
+            if q < 0:
+                return False
+        else:
+            r = q / p
+            if p < 0:
+                if r > t1:
+                    return False
+                t0 = max(t0, r)
+            else:
+                if r < t0:
+                    return False
+                t1 = min(t1, r)
+    return t0 <= t1
+
+
 def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
-    """生成带醒目「估算非仿真 / ESTIMATED (NOT SIMULATION)」水印与标题的效率曲线（SVG + 可选 PNG）。"""
+    """生成干净的工程数据手册风格效率曲线（白底、细网格、防碰撞数据标签）SVG + PNG。"""
     out_dir = Path(out_dir)
     svg_path = out_dir / 'sweep_efficiency_est.svg'
     png_path = out_dir / 'sweep_efficiency_est.png'
 
-    w, h = 980, 560
-    ml, mr, mt, mb = 78, 42, 82, 74
+    try:
+        from canvas import SVG_FAMILIES, pil_font
+    except ImportError:  # pragma: no cover - canvas 与 sweep 同目录
+        SVG_FAMILIES = {'sans': 'Arial, Helvetica, sans-serif'}
+
+        def pil_font(size, family='sans', text=''):
+            from PIL import ImageFont
+
+            return ImageFont.load_default()
+
+    w, h = 1000, 640
+    ml, mr, mt, mb = 92, 44, 104, 104
     pw, ph = w - ml - mr, h - mt - mb
-    colors = {176.0: '#ff7043', 220.0: '#29b6f6', 264.0: '#66bb6a'}
+    colors = {176.0: '#C2410C', 220.0: '#1D4ED8', 264.0: '#15803D'}
+    series_colors = ('#C2410C', '#1D4ED8', '#15803D', '#7C3AED', '#0F766E')
+    INK = '#111827'
+    AXIS = '#374151'
+    TICK = '#4B5563'
+    GRID = '#E5E7EB'
+    GRID_MINOR = '#F1F5F9'
+    DERATED = '#F59E0B'
+    DERATED_EDGE = '#92400E'
+    SANS = SVG_FAMILIES['sans']
 
     xs = [float(r['p_out_w']) for r in results] or [0.0, 7000.0]
     ys = [float(r['eff_est_pct']) for r in results] or [85.0, 98.0]
@@ -65,6 +117,7 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
     y_max = min(99.0, math.ceil((max(ys) + 1.5) / 1.0) * 1.0)
     if y_max <= y_min:
         y_max = y_min + 10.0
+    step_y = 2.0 if (y_max - y_min) <= 14 else 4.0
 
     def sx(val):
         return ml + (val - x_min) / (x_max - x_min) * pw
@@ -72,169 +125,305 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
     def sy(val):
         return mt + ph - (val - y_min) / (y_max - y_min) * ph
 
-    lines = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">',
-        '<rect width="100%" height="100%" fill="#0f172a"/>',
-        f'<rect x="{ml}" y="{mt}" width="{pw}" height="{ph}" fill="#111e33" stroke="#334155" stroke-width="1.2"/>',
-        '<rect x="18" y="14" width="944" height="34" rx="5" fill="#7f1d1d" stroke="#ef4444" stroke-width="1.2"/>',
-        '<text x="490" y="36" fill="#fecaca" font-family="Microsoft YaHei,Arial,sans-serif" font-size="14" '
-        'font-weight="bold" text-anchor="middle">'
-        f'离线解析估算非仿真 | ESTIMATED - NOT PSIM SIMULATION | 单相输入限幅 {i_in_max_a:g}A</text>',
-        '<text x="490" y="68" fill="#e2e8f0" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" '
-        'font-weight="bold" text-anchor="middle">'
-        '7kW SiC PFC + CLLC 效率曲线估算（含固定损耗、EMI/工频臂/ESR 与副边 SiC 同步整流 Rds_on）</text>',
-        # 背景斜水印
-        '<text x="490" y="310" fill="#ef4444" fill-opacity="0.11" font-family="Arial,sans-serif" font-size="46" '
-        'font-weight="bold" text-anchor="middle" transform="rotate(-18 490 310)">ESTIMATED / 估算非仿真</text>',
-    ]
-
-    # 网格与坐标刻度
-    for xv in range(0, int(x_max) + 1, 1000):
-        px = sx(xv)
-        lines.append(f'<line x1="{px:.1f}" y1="{mt}" x2="{px:.1f}" y2="{mt + ph}" stroke="#24344d" stroke-width="1"/>')
-        lines.append(
-            f'<text x="{px:.1f}" y="{mt + ph + 22}" fill="#94a3b8" font-family="Consolas,monospace" '
-            f'font-size="11" text-anchor="middle">{xv}</text>'
-        )
-    step_y = 2.0 if (y_max - y_min) <= 14 else 4.0
-    yv = y_min
-    while yv <= y_max + 0.01:
-        py = sy(yv)
-        lines.append(f'<line x1="{ml}" y1="{py:.1f}" x2="{ml + pw}" y2="{py:.1f}" stroke="#24344d" stroke-width="1"/>')
-        lines.append(
-            f'<text x="{ml - 10}" y="{py + 4:.1f}" fill="#94a3b8" font-family="Consolas,monospace" '
-            f'font-size="11" text-anchor="end">{yv:.0f}%</text>'
-        )
-        yv += step_y
-
-    # 按 Vac 分组绘制代表曲线（Vout=500V，若无则取全部点按功率排序）
-    for vac in sorted({float(r['vac_rms']) for r in results}):
+    vacs = sorted({float(r['vac_rms']) for r in results})
+    vac_colors = {vac: colors.get(vac, series_colors[i % len(series_colors)]) for i, vac in enumerate(vacs)}
+    series = []
+    for vac in vacs:
         grp = [r for r in results if float(r['vac_rms']) == vac and float(r['vout_v']) == 500.0]
         if not grp:
             grp = [r for r in results if float(r['vac_rms']) == vac]
         grp.sort(key=lambda r: (float(r['p_out_w']), float(r['load_pct'])))
-        col = colors.get(vac, '#e2e8f0')
-        if len(grp) >= 2:
-            pts = ' '.join(f'{sx(r["p_out_w"]):.1f},{sy(r["eff_est_pct"]):.1f}' for r in grp)
-            lines.append(f'<polyline points="{pts}" fill="none" stroke="{col}" stroke-width="2.6"/>')
-        for r in grp:
-            px, py = sx(r['p_out_w']), sy(r['eff_est_pct'])
-            mark = '#ffd54f' if r.get('input_derated') else col
-            lines.append(
-                f'<circle cx="{px:.1f}" cy="{py:.1f}" r="4.5" fill="{mark}" stroke="#0f172a" stroke-width="1"/>'
-            )
-            lines.append(
-                f'<text x="{px:.1f}" y="{py - 9:.1f}" fill="#e2e8f0" font-family="Consolas,monospace" '
-                f'font-size="10" text-anchor="middle">{r["eff_est_pct"]:.1f}%</text>'
-            )
+        series.append((vac, grp))
 
-    # 图例
-    lx = ml + 14
-    for idx, vac in enumerate(sorted({float(r['vac_rms']) for r in results})):
-        col = colors.get(vac, '#e2e8f0')
-        ly = mt + 20 + idx * 20
-        lines.append(f'<line x1="{lx}" y1="{ly}" x2="{lx + 26}" y2="{ly}" stroke="{col}" stroke-width="3"/>')
-        lines.append(
-            f'<text x="{lx + 34}" y="{ly + 4}" fill="#e2e8f0" font-family="Microsoft YaHei,Arial,sans-serif" '
-            f'font-size="12">Vac = {vac:g} Vrms</text>'
+    segments = []
+    markers = []  # (px, py, derated)
+    raw_labels = []  # (px, py, text, color)
+    for vac, grp in series:
+        col = vac_colors[vac]
+        pts = [(sx(float(r['p_out_w'])), sy(float(r['eff_est_pct']))) for r in grp]
+        for a, b in zip(pts, pts[1:]):
+            segments.append((a, b))
+        for (px, py), r in zip(pts, grp):
+            derated = bool(r.get('input_derated'))
+            markers.append((px, py, derated, col))
+            raw_labels.append((px, py, f'{float(r["eff_est_pct"]):.1f}%', col))
+
+    # ---- 数据标签自动避让：以数据点为圆心做多环搜索，避开数据点、曲线与已放标签 ----
+    fs = 11.0
+    th = fs + 3.0
+    placed = []
+    labels = []
+
+    def box_cost(box):
+        if box[0] < ml + 2 or box[2] > ml + pw - 2 or box[1] < mt + 2 or box[3] > mt + ph - 2:
+            return 1000.0
+        cost = 0.0
+        for mx, my, _, _ in markers:
+            if box[0] - 5 <= mx <= box[2] + 5 and box[1] - 5 <= my <= box[3] + 5:
+                cost += 4.0
+        for s in segments:
+            if _seg_hits_box(s[0], s[1], box):
+                cost += 3.0
+        for b in placed:
+            if not (box[2] < b[0] or box[0] > b[2] or box[3] < b[1] or box[1] > b[3]):
+                cost += 20.0
+        return cost
+
+    ring_angles = (-90, 90, 0, 180, -45, -135, 45, 135, -60, -120, 60, 120, -30, -150, 30, 150)
+    for px, py, txt, col in raw_labels:
+        tw = _text_width(txt, fs)
+        chosen = None
+        best_cost = None
+        for radius in (12.0, 20.0, 28.0, 38.0, 50.0, 64.0):
+            for ang in ring_angles:
+                rad = math.radians(ang)
+                ex = abs(math.cos(rad)) * (tw / 2)
+                ey = abs(math.sin(rad)) * (th / 2)
+                r_eff = (
+                    radius + max(ex, ey)
+                    if (abs(math.cos(rad)) > 0.2 and abs(math.sin(rad)) > 0.2)
+                    else radius + (ex if abs(math.cos(rad)) > 0.2 else ey)
+                )
+                cx = px + math.cos(rad) * r_eff
+                cy = py + math.sin(rad) * r_eff
+                box = (cx - tw / 2 - 2, cy - th / 2 - 2, cx + tw / 2 + 2, cy + th / 2 + 2)
+                cost = box_cost(box)
+                if chosen is None or cost < best_cost:
+                    best_cost = cost
+                    chosen = (cx, cy, box)
+                if cost <= 0.0:
+                    break
+            if best_cost is not None and best_cost <= 0.0:
+                break
+        if chosen is None:
+            cx, cy = px, py - 13 - th / 2
+            chosen = (cx, cy, (cx - tw / 2 - 2, cy - th / 2 - 2, cx + tw / 2 + 2, cy + th / 2 + 2))
+        placed.append(chosen[2])
+        labels.append((chosen[0], chosen[1], txt, col))
+
+    banner_text = f'ESTIMATED — NOT PSIM SIMULATION ｜ 离线解析估算 · 非 PSIM 仿真 ｜ 单相输入限幅 {i_in_max_a:g} A'
+    title_text = f'7kW SiC PFC + CLLC 效率曲线估算（V_out = 500 V，{len(results)} 工况；η 为估算值非仿真结果）'
+    xlabel = 'P_out (W) — 实际输出功率'
+    ylabel = 'η (%) — 估算效率'
+
+    legend_items = [(vac_colors[vac], f'Vac = {vac:g} Vrms') for vac in vacs] + [(DERATED, '限幅降额点')]
+    leg_fs = 12.0
+    leg_sw, leg_gap, leg_space = 22.0, 6.0, 24.0
+    leg_total = sum(leg_sw + leg_gap + _text_width(t, leg_fs) + leg_space for _, t in legend_items) - leg_space
+    leg_x = max(24.0, (w - leg_total) / 2)
+    leg_y = h - 24.0
+
+    # ---------------------------------------------------------------- SVG
+    svg = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">',
+        '<rect width="100%" height="100%" fill="#FFFFFF"/>',
+        f'<rect x="24" y="14" width="{w - 48}" height="34" rx="4" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.4"/>',
+        f'<text x="{w / 2:.1f}" y="36.5" fill="#991B1B" font-family="{SANS}" font-size="14" font-weight="bold" '
+        f'text-anchor="middle">{_xml_escape(banner_text)}</text>',
+        f'<text x="{w / 2:.1f}" y="84" fill="{INK}" font-family="{SANS}" font-size="17" font-weight="bold" '
+        f'text-anchor="middle">{_xml_escape(title_text)}</text>',
+        f'<rect x="{ml}" y="{mt}" width="{pw}" height="{ph}" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="1.2"/>',
+    ]
+    # 网格与刻度
+    xv = x_min
+    while xv <= x_max + 0.01:
+        px = sx(xv)
+        major = abs(xv % 1000.0) < 1e-6
+        svg.append(
+            f'<line x1="{px:.1f}" y1="{mt}" x2="{px:.1f}" y2="{mt + ph}" stroke="{GRID if major else GRID_MINOR}" '
+            f'stroke-width="{1.0 if major else 0.8}"/>'
         )
-    lines.append(
-        f'<circle cx="{lx + 13}" cy="{mt + 22 + 3 * 20}" r="4.5" fill="#ffd54f" stroke="#0f172a" stroke-width="1"/>'
+        if major:
+            svg.append(
+                f'<line x1="{px:.1f}" y1="{mt + ph}" x2="{px:.1f}" y2="{mt + ph + 5}" stroke="{AXIS}" '
+                'stroke-width="1"/>'
+            )
+            svg.append(
+                f'<text x="{px:.1f}" y="{mt + ph + 20}" fill="{TICK}" font-family="{SANS}" font-size="11" '
+                f'text-anchor="middle">{xv:.0f}</text>'
+            )
+        xv += 500.0
+    yv = y_min
+    while yv <= y_max + 0.01:
+        py = sy(yv)
+        major = abs((yv - y_min) % step_y) < 1e-6 or abs((yv - y_min) % step_y - step_y) < 1e-6
+        svg.append(
+            f'<line x1="{ml}" y1="{py:.1f}" x2="{ml + pw}" y2="{py:.1f}" stroke="{GRID if major else GRID_MINOR}" '
+            f'stroke-width="{1.0 if major else 0.8}"/>'
+        )
+        if major:
+            svg.append(f'<line x1="{ml - 5}" y1="{py:.1f}" x2="{ml}" y2="{py:.1f}" stroke="{AXIS}" stroke-width="1"/>')
+            svg.append(
+                f'<text x="{ml - 9}" y="{py + 4:.1f}" fill="{TICK}" font-family="{SANS}" font-size="11" '
+                f'text-anchor="end">{yv:g}%</text>'
+            )
+        yv += 1.0
+    svg.append(
+        f'<text x="{ml + pw / 2:.1f}" y="{mt + ph + 52}" fill="{AXIS}" font-family="{SANS}" font-size="13" '
+        f'font-weight="bold" text-anchor="middle">{_xml_escape(xlabel)}</text>'
     )
-    lines.append(
-        f'<text x="{lx + 34}" y="{mt + 26 + 3 * 20}" fill="#ffd54f" font-family="Microsoft YaHei,Arial,sans-serif" '
-        'font-size="11">黄点 = 触发输入限幅降额</text>'
+    svg.append(
+        f'<text x="30" y="{mt + ph / 2:.1f}" fill="{AXIS}" font-family="{SANS}" font-size="13" font-weight="bold" '
+        f'text-anchor="middle" transform="rotate(-90 30 {mt + ph / 2:.1f})">{_xml_escape(ylabel)}</text>'
     )
-    lines.append(
-        f'<text x="{ml + pw / 2:.1f}" y="{h - 24}" fill="#cbd5e1" font-family="Microsoft YaHei,Arial,sans-serif" '
-        'font-size="13" text-anchor="middle">实际输出功率 Pout (W)</text>'
+    # 斜水印（浅灰）
+    svg.append(
+        f'<text x="{ml + pw / 2:.1f}" y="{mt + ph / 2 + 12:.1f}" fill="#94A3B8" fill-opacity="0.10" '
+        f'font-family="{SANS}" font-size="52" font-weight="bold" text-anchor="middle" '
+        f'transform="rotate(-16 {ml + pw / 2:.1f} {mt + ph / 2:.1f})">ESTIMATED — NOT SIMULATION</text>'
     )
-    lines.append(
-        f'<text x="24" y="{mt + ph / 2:.1f}" fill="#cbd5e1" font-family="Microsoft YaHei,Arial,sans-serif" '
-        f'font-size="13" text-anchor="middle" transform="rotate(-90 24 {mt + ph / 2:.1f})">估算效率 η (%)</text>'
-    )
-    lines.append('</svg>')
-    svg_path.write_text('\n'.join(lines), encoding='utf-8')
+    # 曲线
+    for vac, grp in series:
+        col = vac_colors[vac]
+        pts = [(sx(float(r['p_out_w'])), sy(float(r['eff_est_pct']))) for r in grp]
+        if len(pts) >= 2:
+            svg.append(
+                '<polyline points="' + ' '.join(f'{x:.1f},{y:.1f}' for x, y in pts) + f'" fill="none" stroke="{col}" '
+                'stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>'
+            )
+    for px, py, derated, col in markers:
+        if derated:
+            svg.append(
+                f'<circle cx="{px:.1f}" cy="{py:.1f}" r="5.5" fill="{DERATED}" stroke="{DERATED_EDGE}" '
+                'stroke-width="1.6"/>'
+            )
+        else:
+            svg.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="5" fill="#FFFFFF" stroke="{col}" stroke-width="2.4"/>')
+    for cx, cy, txt, _col in labels:
+        svg.append(
+            f'<text x="{cx:.1f}" y="{cy + fs * 0.36:.1f}" fill="{INK}" font-family="{SANS}" font-size="{fs:g}" '
+            f'text-anchor="middle" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round" '
+            f'paint-order="stroke">{_xml_escape(txt)}</text>'
+        )
+    # 图例
+    item_x = leg_x
+    for col, txt in legend_items:
+        if txt == '限幅降额点':
+            svg.append(
+                f'<circle cx="{item_x + leg_sw / 2:.1f}" cy="{leg_y:.1f}" r="5.2" fill="{col}" '
+                f'stroke="{DERATED_EDGE}" stroke-width="1.4"/>'
+            )
+        else:
+            svg.append(
+                f'<line x1="{item_x:.1f}" y1="{leg_y:.1f}" x2="{item_x + leg_sw:.1f}" y2="{leg_y:.1f}" '
+                f'stroke="{col}" stroke-width="3"/>'
+            )
+            svg.append(
+                f'<circle cx="{item_x + leg_sw / 2:.1f}" cy="{leg_y:.1f}" r="3.6" fill="#FFFFFF" '
+                f'stroke="{col}" stroke-width="2"/>'
+            )
+        svg.append(
+            f'<text x="{item_x + leg_sw + leg_gap:.1f}" y="{leg_y + 4:.1f}" fill="{INK}" font-family="{SANS}" '
+            f'font-size="{leg_fs:g}">{_xml_escape(txt)}</text>'
+        )
+        item_x += leg_sw + leg_gap + _text_width(txt, leg_fs) + leg_space
+    svg.append('</svg>')
+    svg_path.write_text('\n'.join(svg), encoding='utf-8')
 
-    # 若可用 Pillow，同步生成高清 PNG 便于 README 直接展示
+    # ---------------------------------------------------------------- PNG
     plot_ret = str(svg_path)
     try:
-        from PIL import Image, ImageDraw, ImageFont
-
-        def _f(sz):
-            for p in (
-                'C:/Windows/Fonts/msyh.ttc',
-                'C:/Windows/Fonts/arial.ttf',
-                '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-            ):
-                if Path(p).is_file():
-                    try:
-                        return ImageFont.truetype(p, sz)
-                    except OSError:
-                        pass
-            return ImageFont.load_default()
-
-        img = Image.new('RGB', (w, h), '#0f172a')
-        dr = ImageDraw.Draw(img, 'RGBA')
-        dr.rectangle([ml, mt, ml + pw, mt + ph], fill='#111e33', outline='#334155', width=2)
-        dr.rectangle([18, 14, w - 18, 48], fill='#7f1d1d', outline='#ef4444', width=2)
-        f_banner = _f(14)
-        f_title = _f(15)
-        f_sm = _f(11)
-        f_wm = _f(38)
-        dr.text(
-            (w / 2, 31),
-            f'离线解析估算非仿真 | ESTIMATED - NOT PSIM SIMULATION | 单相输入限幅 {i_in_max_a:g}A',
-            fill='#fecaca',
-            font=f_banner,
-            anchor='mm',
-        )
-        dr.text(
-            (w / 2, 66),
-            '7kW SiC PFC + CLLC 效率曲线估算（含固定损耗、EMI/工频臂/ESR 与副边 SiC 同步整流）',
-            fill='#e2e8f0',
-            font=f_title,
-            anchor='mm',
-        )
-        for xv in range(0, int(x_max) + 1, 1000):
-            px = sx(xv)
-            dr.line([(px, mt), (px, mt + ph)], fill='#24344d', width=1)
-            dr.text((px, mt + ph + 16), str(xv), fill='#94a3b8', font=f_sm, anchor='mm')
-        yv = y_min
-        while yv <= y_max + 0.01:
-            py = sy(yv)
-            dr.line([(ml, py), (ml + pw, py)], fill='#24344d', width=1)
-            dr.text((ml - 10, py), f'{yv:.0f}%', fill='#94a3b8', font=f_sm, anchor='rm')
-            yv += step_y
-        dr.text((ml + pw / 2, mt + ph / 2), 'ESTIMATED / 估算非仿真', fill=(239, 68, 68, 36), font=f_wm, anchor='mm')
-        for vac in sorted({float(r['vac_rms']) for r in results}):
-            grp = [r for r in results if float(r['vac_rms']) == vac and float(r['vout_v']) == 500.0]
-            if not grp:
-                grp = [r for r in results if float(r['vac_rms']) == vac]
-            grp.sort(key=lambda r: (float(r['p_out_w']), float(r['load_pct'])))
-            col = colors.get(vac, '#e2e8f0')
-            if len(grp) >= 2:
-                dr.line([(sx(r['p_out_w']), sy(r['eff_est_pct'])) for r in grp], fill=col, width=3)
-            for r in grp:
-                px, py = sx(r['p_out_w']), sy(r['eff_est_pct'])
-                mark = '#ffd54f' if r.get('input_derated') else col
-                dr.ellipse([px - 5, py - 5, px + 5, py + 5], fill=mark, outline='#0f172a', width=1)
-                dy_txt = 15 if (vac == 176.0 or (vac == 220.0 and float(r['load_pct']) == 20.0)) else -14
-                dr.text((px, py + dy_txt), f'{r["eff_est_pct"]:.1f}%', fill='#e2e8f0', font=f_sm, anchor='mm')
-        for idx, vac in enumerate(sorted({float(r['vac_rms']) for r in results})):
-            col = colors.get(vac, '#e2e8f0')
-            ly = mt + 24 + idx * 22
-            dr.line([(lx, ly), (lx + 26, ly)], fill=col, width=3)
-            dr.text((lx + 34, ly), f'Vac = {vac:g} Vrms', fill='#e2e8f0', font=f_sm, anchor='lm')
-        dr.ellipse([lx + 8, mt + 24 + 3 * 22 - 5, lx + 18, mt + 24 + 3 * 22 + 5], fill='#ffd54f', outline='#0f172a')
-        dr.text((lx + 34, mt + 24 + 3 * 22), '黄点 = 触发输入限幅降额', fill='#ffd54f', font=f_sm, anchor='lm')
-        dr.text((ml + pw / 2, h - 22), '实际输出功率 Pout (W)', fill='#cbd5e1', font=f_title, anchor='mm')
-        dr.text((22, mt + ph / 2), 'η (%)', fill='#cbd5e1', font=f_title, anchor='mm')
-        img.save(png_path)
-        plot_ret = str(png_path)
+        from PIL import Image, ImageDraw
     except ImportError:
-        pass
-    return plot_ret
+        return plot_ret
+
+    img = Image.new('RGB', (w, h), '#FFFFFF')
+    dr = ImageDraw.Draw(img)
+
+    def font(size, text=''):
+        return pil_font(max(6, round(size)), 'sans', text)
+
+    dr.rounded_rectangle([24, 14, w - 24, 48], radius=4, fill='#FEF2F2', outline='#DC2626', width=2)
+    dr.text((w / 2, 31), banner_text, fill='#991B1B', font=font(14, banner_text), anchor='mm')
+    dr.text((w / 2, 76), title_text, fill=INK, font=font(17, title_text), anchor='mm')
+    dr.rectangle([ml, mt, ml + pw, mt + ph], fill='#FFFFFF', outline='#9CA3AF', width=1)
+
+    xv = x_min
+    while xv <= x_max + 0.01:
+        px = sx(xv)
+        major = abs(xv % 1000.0) < 1e-6
+        dr.line([(px, mt), (px, mt + ph)], fill=GRID if major else GRID_MINOR, width=1)
+        if major:
+            dr.line([(px, mt + ph), (px, mt + ph + 5)], fill=AXIS, width=1)
+            dr.text((px, mt + ph + 20), f'{xv:.0f}', fill=TICK, font=font(11), anchor='mm')
+        xv += 500.0
+    yv = y_min
+    while yv <= y_max + 0.01:
+        py = sy(yv)
+        major = abs((yv - y_min) % step_y) < 1e-6 or abs((yv - y_min) % step_y - step_y) < 1e-6
+        dr.line([(ml, py), (ml + pw, py)], fill=GRID if major else GRID_MINOR, width=1)
+        if major:
+            dr.line([(ml - 5, py), (ml, py)], fill=AXIS, width=1)
+            dr.text((ml - 9, py), f'{yv:g}%', fill=TICK, font=font(11), anchor='rm')
+        yv += 1.0
+    dr.text((ml + pw / 2, mt + ph + 52), xlabel, fill=AXIS, font=font(13, xlabel), anchor='mm')
+
+    def rotated_text(center, text, size, fill, angle=90, alpha=None):
+        f = font(size, text)
+        tw = int(_text_width(text, size)) + 12
+        th = int(size * 1.5) + 10
+        layer = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
+        ImageDraw.Draw(layer).text((tw / 2, th / 2), text, fill=fill, font=f, anchor='mm')
+        turned = layer.rotate(angle, expand=True, resample=Image.BICUBIC)
+        if alpha is not None:
+            r, g, b, a = turned.split()
+            turned = Image.merge('RGBA', (r, g, b, a.point(lambda v: int(v * alpha))))
+        base = img.convert('RGBA')
+        base.alpha_composite(turned, (int(center[0] - turned.width / 2), int(center[1] - turned.height / 2)))
+        img.paste(base.convert('RGB'))
+
+    rotated_text((24, mt + ph / 2), ylabel, 13, AXIS, angle=90)
+    rotated_text(
+        (ml + pw / 2, mt + ph / 2),
+        'ESTIMATED — NOT SIMULATION',
+        52,
+        (148, 163, 184, 255),
+        angle=16,
+        alpha=0.10,
+    )
+    dr = ImageDraw.Draw(img)
+
+    for vac, grp in series:
+        col = vac_colors[vac]
+        pts = [(sx(float(r['p_out_w'])), sy(float(r['eff_est_pct']))) for r in grp]
+        if len(pts) >= 2:
+            dr.line(pts, fill=col, width=3, joint='curve')
+        for (px, py), r in zip(pts, grp):
+            if r.get('input_derated'):
+                dr.ellipse([px - 5.5, py - 5.5, px + 5.5, py + 5.5], fill=DERATED, outline=DERATED_EDGE, width=2)
+            else:
+                dr.ellipse([px - 5, py - 5, px + 5, py + 5], fill='#FFFFFF', outline=col, width=3)
+    for cx, cy, txt, _col in labels:
+        dr.text(
+            (cx, cy),
+            txt,
+            fill=INK,
+            font=font(fs, txt),
+            anchor='mm',
+            stroke_width=2,
+            stroke_fill='#FFFFFF',
+        )
+    item_x = leg_x
+    for col, txt in legend_items:
+        if txt == '限幅降额点':
+            dr.ellipse(
+                [item_x + leg_sw / 2 - 5.2, leg_y - 5.2, item_x + leg_sw / 2 + 5.2, leg_y + 5.2],
+                fill=col,
+                outline=DERATED_EDGE,
+                width=2,
+            )
+        else:
+            dr.line([(item_x, leg_y), (item_x + leg_sw, leg_y)], fill=col, width=3)
+            dr.ellipse(
+                [item_x + leg_sw / 2 - 3.6, leg_y - 3.6, item_x + leg_sw / 2 + 3.6, leg_y + 3.6],
+                fill='#FFFFFF',
+                outline=col,
+                width=2,
+            )
+        dr.text((item_x + leg_sw + leg_gap, leg_y), txt, fill=INK, font=font(leg_fs, txt), anchor='lm')
+        item_x += leg_sw + leg_gap + _text_width(txt, leg_fs) + leg_space
+    img.save(png_path)
+    return str(png_path)
 
 
 def run_sweep_matrix(

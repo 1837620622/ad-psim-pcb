@@ -1,5 +1,37 @@
 # 更新记录 / Changelog
 
+## [2.3.0] - 2026-12-29
+
+### 第三轮审计修复 + 工程图级渲染升级 / Round-3 Audit Fixes & Engineering-Grade Rendering
+
+- **PCB 安规几何引擎加固（`pcb_review.py` / `pcb_calc.py`）**：
+  - `_seg_dist` 增加精确线段相交判定（交叉走线不再被当成远离而漏检）；
+  - `_slot_separates` 要求隔离槽真正横跨隔离带：走向近似垂直、与最短隔离连线相交、沿槽方向覆盖两条走线（含线宽）并留有余量，小圆点槽/平行槽/短槽不再把爬电降格为间隙；
+  - `default_isolation_spacings` 新增 `AC_IN__SEC_HV` 与 `SEC_HV__PE`（750 V 加强绝缘），并同步 `.kicad_dru` 导出；过孔（按焊盘直径）也参与跨域隔离间距/爬电检查；`_zone_of_net` 将 `AC_*` 归入 `AC_IN`；
+  - `_seg_intersects_rect` 改为 Liang–Barsky 精确裁剪（长走线穿过隔离器件 Keepout 不再漏检）；`_parse_ohms` 支持 `4k7` / `2M2` / `10R5` / `1e6` / `4.7e3`；
+  - `via_current_count` 校验 `drill_mm` / `plating_um` / `delta_t_c` 为正，零电流返回 0 颗、负电流报 `ValueError`。
+- **PCB 数据读取加固（`pcb_ingest.py`）**：
+  - PnP CSV 支持 `Ref/RefDes/位号`、`LocX/LocY/中心X/中心Y`、`Package/封装`、`Rot/旋转` 等表头，`;`/Tab/`,` 分隔与小数逗号、UTF-16/UTF-8-SIG/GBK 编码、`mil/in/mm` 单位换算；表头无法识别或 `N/A`/畸形坐标不再静默归零，显式报错或写入 `warnings`；
+  - `pcb-plan.json` 支持 GBK 编码（`_decode_text`）。
+- **工程图级 PCB 预览重构（`pcb_render.py`，GB/T 6988.1-2024 / IEC 61082-1 / IPC-2614 风格）**：
+  - 白底图纸 + 外框/内框 + 分区参考坐标（A–D / 1–6）+ 右下角标准标题栏（Title / Board Size / Layers & Copper / Units: mm / Status: Portable Review Preview）；
+  - 板框尺寸线（`280 mm` / `160 mm`）、毫米刻度；组件 `rotation` 渲染（90°/270° 交换宽高，任意角多边形）；
+  - Keepout 警示带改为器件之上的 22% 半透明填充 + 斜纹 + 虚线边框，不再被不透明器件框盖住；SVG/PNG 共用同一场景，阈值与徽章避让一致；
+  - 丝印位号最高 z 序 + 白色描边光晕，自动避让走线/过孔/其他位号与图框，放不下时宁可隐藏也不压字；图例自适应换行，小板（100×80 mm）不再越界或重叠；修复 ≤250 mm 板 SVG 缺 `<text>` 开标签的非法 XML。
+- **字体回退与效率曲线升级（`canvas.py` / `pcb_render.py` / `sweep.py`）**：
+  - CJK 字族新增 Windows `msyh/simhei/simsun`、macOS `PingFang/Hiragino/Songti`、Linux `wqy-zenhei/wqy-microhei/NotoSansCJK/NotoSerifCJK`；SVG 字族链带 CJK 回退，西文与 `— · η Ω μ ≤ ≥ ±` 符号无豆腐块；
+  - `sweep_efficiency_est.png/.svg` 重设计为白底工程数据手册风格：细灰网格、单位轴标题（`P_out (W)` / `η (%)`）、清晰状态横幅 `ESTIMATED — NOT PSIM SIMULATION`、自动避让数据标签（不压数据点/曲线/其他标签）。
+- **原理图与 PSIM 逻辑修复**：
+  - `kicad_ingest.py` + `review_engine.py`：`.kicad_sch` 含导线/标号/结点却 `net_count == 0` 时输出必改 `KICAD_CONNECTIVITY_NOT_EXTRACTED`，阻断静默假通过（`charger-7kw-sample.kicad_sch` 不受影响）；
+  - `psim_review.py`：`fsw_detected` 从 0 起算，仅无 GATING 时回退 `max_fsw_hz`；零死区边界（如 0~180°/180~360°）判为重叠；互补配对按 `_H/_L`、`_HIGH/_LOW`、`G1/G2` 规则（`PWM_HV/PWM_LV` 不再误配）；缺 `elements` 键时安全返回；
+  - `render.py`：`render_file` 支持 `{"sheets": [...]}` 多页计划（默认渲染首页并回报 `sheet`/`sheet_count`）；
+  - `check_layout.py` `check_hierarchy` 校验 `sheets[].name` 满足 `^[\w-]+$`（拦截 `../escaped` 路径穿越）；
+  - `params_sync.py`：计算值按 6 位有效数字存 JSON，报告小值用工程单位（如 `Cr1 = 238.6nF`，不再显示 `0.0 F`）；
+  - `plan_tools.py`：`import` 识别 RECORD 44/45 封装模型为 `footprint`（缺 MODELNAME 时仍报 unsupported）；
+  - `review_report.py`：全局 `sheet=''` 问题只批注在首页副本，每页上限超出时记录 `notes_skipped` / `truncated` / `findings_matched`。
+- **测试与工具链**：新增 `tests/test_audit_fixes_v230.py` 18 项回归测试，全仓 **228 tests OK (skipped=9)**；`ruff format --check` 111 文件已格式化、`ruff check` 全部通过。
+- **CI 备注**：本次未改动 `.github/workflows/*.yml`（权限限制）；`macos-checks.yml` 的 `node -e` 在生成的 `$PY` 里追加了字面 `\n`（双引号 shell 字符串未转义），需在用户侧把该行改为写入真正的换行（或在后续步骤直接用 `python`），这一行修正后 macOS job 才能正常执行。
+
 ## 2.2.0
 
 ### 零警告工业级图纸、批量原生导出与 CI 修复 / Zero-Warning AD26, Batch Export & CI Fix

@@ -434,6 +434,22 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
         for c in components
     )
 
+    # ================================================================ 0. 数据读取完整性
+    for warn in design_ir.get('ingest_warnings') or (meta.get('ingest_warnings') or []):
+        add(
+            warn.get('severity', '必改'),
+            '0.数据读取',
+            warn.get('sheet', ''),
+            warn.get('refs', []),
+            warn.get('nets', []),
+            warn.get('message', ''),
+            '连通性未提取时电压域传播、耐压降额、隔离与单脚网络等基于网络的规则全部不可信，禁止静默放行',
+            warn.get('suggestion', '在 KiCad 中导出 .net 网表后重新审图'),
+            '脚本判',
+            warn.get('code', 'INGEST_WARNING'),
+            None,
+        )
+
     # ================================================================ 1. 连接
     for comp in components:
         ref = comp['ref']
