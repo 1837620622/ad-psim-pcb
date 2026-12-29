@@ -244,8 +244,10 @@ class IntLibTests(unittest.TestCase):
 
 class NativePcbTests(unittest.TestCase):
     def test_export_script_escapes_single_quotes(self):
-        script = native_pcb.export_pcb_script(Path("/tmp/O'Brien/ad_pcb_job"))
-        self.assertIn("/tmp/O''Brien/ad_pcb_job/inputs.txt", script)
+        job = Path("/tmp/O'Brien/ad_pcb_job")
+        script = native_pcb.export_pcb_script(job)
+        expected = str(job / 'inputs.txt').replace("'", "''")
+        self.assertIn(expected, script)
         self.assertNotIn("O'Brien", script)
         self.assertNotIn('__INPUTS__', script)
 
