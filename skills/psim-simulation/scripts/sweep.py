@@ -110,9 +110,25 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
     DERATED_EDGE = '#92400E'
     SANS = SVG_FAMILIES['sans']
 
-    xs = [float(r['p_out_w']) for r in results] or [0.0, 7000.0]
-    ys = [float(r['eff_est_pct']) for r in results] or [85.0, 98.0]
-    x_min, x_max = 0.0, max(7200.0, max(xs) * 1.04)
+    avail_vouts = sorted({float(r['vout_v']) for r in results})
+    target_vout = 500.0 if 500.0 in avail_vouts else (avail_vouts[len(avail_vouts) // 2] if avail_vouts else 500.0)
+    vacs = sorted({float(r['vac_rms']) for r in results})
+    vac_colors = {vac: colors.get(vac, series_colors[i % len(series_colors)]) for i, vac in enumerate(vacs)}
+    series = []
+    for vac in vacs:
+        grp = [r for r in results if float(r['vac_rms']) == vac and float(r['vout_v']) == target_vout]
+        grp.sort(key=lambda r: (float(r['p_out_w']), float(r['load_pct'])))
+        if grp:
+            series.append((vac, grp))
+
+    # 坐标范围只按本图实际绘制的数据点（vout_v == target_vout）计算，避免被未画出的工况拉宽
+    plotted = [r for _, grp in series for r in grp]
+    xs = [float(r['p_out_w']) for r in plotted] or [float(r['p_out_w']) for r in results] or [0.0, 7000.0]
+    ys = [float(r['eff_est_pct']) for r in plotted] or [float(r['eff_est_pct']) for r in results] or [85.0, 98.0]
+    x_lo, x_hi = min(xs), max(xs)
+    x_pad = max(250.0, (x_hi - x_lo) * 0.08)
+    x_min = max(0.0, math.floor((x_lo - x_pad) / 500.0) * 500.0)
+    x_max = max(x_min + 500.0, math.ceil((x_hi + x_pad) / 500.0) * 500.0)
     y_min = max(0.0, math.floor((min(ys) - 2.0) / 2.0) * 2.0)
     y_max = min(100.0, math.ceil((max(ys) + 1.5) / 1.0) * 1.0)
     if y_max <= y_min:
@@ -124,17 +140,6 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
 
     def sy(val):
         return mt + ph - (val - y_min) / (y_max - y_min) * ph
-
-    avail_vouts = sorted({float(r['vout_v']) for r in results})
-    target_vout = 500.0 if 500.0 in avail_vouts else (avail_vouts[len(avail_vouts) // 2] if avail_vouts else 500.0)
-    vacs = sorted({float(r['vac_rms']) for r in results})
-    vac_colors = {vac: colors.get(vac, series_colors[i % len(series_colors)]) for i, vac in enumerate(vacs)}
-    series = []
-    for vac in vacs:
-        grp = [r for r in results if float(r['vac_rms']) == vac and float(r['vout_v']) == target_vout]
-        grp.sort(key=lambda r: (float(r['p_out_w']), float(r['load_pct'])))
-        if grp:
-            series.append((vac, grp))
 
     segments = []
     markers = []  # (px, py, derated)
@@ -204,8 +209,12 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
 
     banner_text = f'ESTIMATED — NOT PSIM SIMULATION ｜ 离线解析估算 · 非 PSIM 仿真 ｜ 单相输入限幅 {i_in_max_a:g} A'
     title_text = (
-        f'7kW SiC PFC + CLLC 效率曲线估算（V_out = {target_vout:g} V，{len(results)} 工况；η 为估算值非仿真结果）'
+        f'7kW SiC PFC + CLLC 效率曲线估算（V_out = {target_vout:g} V，'
+        f'本图 {len(plotted)} 点 / 共 {len(results)} 工况；η 为估算值非仿真结果）'
     )
+    title_fs = 17.0
+    while title_fs > 11.0 and _text_width(title_text, title_fs) > w - 48.0:
+        title_fs -= 1.0
     xlabel = 'P_out (W) — 实际输出功率'
     ylabel = 'η (%) — 估算效率'
 
@@ -223,7 +232,7 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
         f'<rect x="24" y="14" width="{w - 48}" height="34" rx="4" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.4"/>',
         f'<text x="{w / 2:.1f}" y="36.5" fill="#991B1B" font-family="{SANS}" font-size="14" font-weight="bold" '
         f'text-anchor="middle">{_xml_escape(banner_text)}</text>',
-        f'<text x="{w / 2:.1f}" y="84" fill="{INK}" font-family="{SANS}" font-size="17" font-weight="bold" '
+        f'<text x="{w / 2:.1f}" y="84" fill="{INK}" font-family="{SANS}" font-size="{title_fs:g}" font-weight="bold" '
         f'text-anchor="middle">{_xml_escape(title_text)}</text>',
         f'<rect x="{ml}" y="{mt}" width="{pw}" height="{ph}" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="1.2"/>',
     ]
@@ -338,7 +347,7 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
 
     dr.rounded_rectangle([24, 14, w - 24, 48], radius=4, fill='#FEF2F2', outline='#DC2626', width=2)
     dr.text((w / 2, 31), banner_text, fill='#991B1B', font=font(14, banner_text), anchor='mm')
-    dr.text((w / 2, 76), title_text, fill=INK, font=font(17, title_text), anchor='mm')
+    dr.text((w / 2, 76), title_text, fill=INK, font=font(title_fs, title_text), anchor='mm')
     dr.rectangle([ml, mt, ml + pw, mt + ph], fill='#FFFFFF', outline='#9CA3AF', width=1)
 
     xv = x_min

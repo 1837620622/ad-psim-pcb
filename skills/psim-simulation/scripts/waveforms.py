@@ -395,6 +395,9 @@ def _ticks(low, high, count=5):
     power = 10 ** math.floor(math.log10(raw))
     step = next(m * power for m in (1, 2, 2.5, 5, 10) if m * power >= raw)
     first, last = math.floor(low / step + 1e-9) * step, math.ceil(high / step - 1e-9) * step
+    # 全部样本 >= 0 时不让坐标轴越过 0 到负半轴，避免空出 17–20% 的无效负轴高度
+    if low >= 0:
+        first = max(0.0, first)
     ticks = [first + i * step for i in range(round((last - first) / step) + 1)]
     return first, last, [0.0 if abs(t) < step * 1e-9 else t for t in ticks], step
 
@@ -419,7 +422,9 @@ def _labels(ticks, step, suffix=True):
 def _value_axis(low, high):
     if high > low:
         pad = (high - low) * 0.05
-        low, high = low - pad, high + pad
+        # 样本全为非负值时下边只补到 0，不再向负半轴留白
+        low = max(0.0, low - pad) if low >= 0 else low - pad
+        high = high + pad
     low, high, ticks, step = _ticks(low, high)
     return low, high, ticks, _labels(ticks, step)[0]
 

@@ -1,4 +1,7 @@
-"""高压电源 PCB 工程计算器：IPC-2152 近似载流线宽、过孔载流、安规间距参考与 Net Class 规则生成。
+"""高压电源 PCB 工程计算器：保守 IPC-2221 近似载流线宽、过孔载流、安规间距参考与 Net Class 规则生成。
+
+说明：载流线宽函数名 ipc2152_trace_width_mm 为接口兼容保留，实际采用 IPC-2221 经验公式
+（A = (I / (k·ΔT^0.44))^(1/0.725)）近似，并非 IPC-2152 图表查表；结果偏保守，须结合实测温升核定。
 
 底线：安规电气间隙与爬电距离计算仅作参考，最终须由 PCB 工程师与安规工程师按适用标准
 （如 IEC 61851 / GB/T 18487 / IEC 60664-1 / UL）、实际污染等级、海拔与板材 CTI 组别核定。
@@ -12,7 +15,13 @@ from office_export import write_docx, write_xlsx
 
 
 def ipc2152_trace_width_mm(current_a, copper_oz=2.0, delta_t_c=20.0, internal=False):
-    """按 IPC-2221/IPC-2152 工程近似公式计算载流线宽（mm）。"""
+    """按保守的 IPC-2221 近似公式计算载流线宽（mm），非 IPC-2152 图表查表。
+
+    函数名 ipc2152_trace_width_mm 仅为兼容旧调用保留。实现使用 IPC-2221 经验公式
+    A = (I / (k·ΔT^0.44))^(1/0.725)（外层 k=0.048，内层 k=0.024），再乘 1.15 工艺余量
+    向上取整到 0.1 mm；未使用 IPC-2152 的内层图表修正。大电流/高铜厚结果偏保守，
+    最终须结合多层并联铜截面与实测温升核定。
+    """
     if current_a <= 0 or copper_oz <= 0 or delta_t_c <= 0:
         raise ValueError('电流、铜厚和允许温升须为正数')
     k = 0.024 if internal else 0.048
@@ -331,6 +340,29 @@ def generate_7kw_pcb_plan_and_rules(copper_oz=2.0, delta_t_c=20.0):
             'preferred_width_mm': 4.0,
         },
     ]
+
+    trace_by_cls = {tr['net_class']: tr for tr in traces}
+
+    def _width_rule_note(preferred_mm, trace_row=None):
+        if trace_row is None:
+            return (
+                '无单层载流线宽计算（保护地按安规与接地阻抗经验取值）；建议整面铺铜、多点连接机壳地并核对接地连续性。'
+            )
+        rec = float(trace_row['recommended_mm'])
+        base = (
+            f'单层 IPC-2221 保守近似（{trace_row["current_a"]:g}A / {trace_row["copper_oz"]:g}oz / '
+            f'ΔT {trace_row["delta_t_c"]:g}°C）建议线宽 {rec:g} mm。'
+        )
+        if float(preferred_mm) < rec:
+            return base + (
+                f'本类 preferred {preferred_mm:g} mm 小于单层建议值：该数值只能作为多层并联后的单层宽度，'
+                '必须采用多层并联走线 / 整面铺铜（必要时开窗堆锡），按总铜截面与实测温升核定，'
+                '不得用单层该宽度直接承载全部电流。'
+            )
+        return base + f'本类 preferred {preferred_mm:g} mm 不低于单层建议值。'
+
+    for nc in net_classes:
+        nc['rule_note'] = _width_rule_note(nc['preferred_width_mm'], trace_by_cls.get(nc['name']))
 
     stackup_advice = [
         '推荐 4 层板（2oz/1oz/1oz/2oz）或 6 层板（2oz 外层 + 1~2oz 内层），板厚 1.6mm~2.0mm，FR-4 Tg170。',

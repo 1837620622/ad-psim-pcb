@@ -111,7 +111,8 @@ DEFAULT_SYSTEM_LOSS_PARAMS = {
     'vf_body_v': 2.2,  # SiC MOSFET 死区体二极管压降
     'pf_est': 0.99,  # 满载目标功率因数
     'rds_sr_ohm': DEFAULT_SIC_DEVICE['rds_on_125c_ohm'],  # 副边 SiC 同步整流单管高温导通电阻
-    'l_m_h': 85e-6,  # CLLC 主变励磁电感（用于轻载励磁环流有效值计算）
+    # CLLC 主变励磁电感：与 params_sync.calculate_design 及 7kW 样例 T1（Lm=99.5uH）一致
+    'l_m_h': 99.5e-6,
 }
 
 
@@ -135,17 +136,20 @@ def summarize_charger_7kw_losses(
     p_fixed = sp['p_aux_psu_w'] + sp['p_fan_w'] + sp['p_drivers_12ch_w'] + sp['p_ctrl_sensing_w'] + sp['p_core_fixed_w']
 
     # 输入侧电流（含固定损耗估算迭代）与 CLLC 励磁环流有效值
-    i_in_rms = (p_out_w + p_fixed) / (0.965 * sp['pf_est'] * v_ac_rms)
+    # 效率估算 0.9604 = η_PFC 0.985 × η_CLLC 0.975，与 params_sync.calculate_design 的总效率估算一致
+    i_in_rms = (p_out_w + p_fixed) / (0.9604 * sp['pf_est'] * v_ac_rms)
     # FHA 基波系数 2*sqrt(2)/pi ≈ 0.9003，无冗余 sqrt(1.15)
     i_load_pri_rms = (p_out_w / 0.98) / (v_bus * (2.0 * math.sqrt(2.0) / math.pi))
-    l_m_h = max(float(sp.get('l_m_h', 85e-6)), 1e-6)
+    l_m_h = max(float(sp.get('l_m_h', 99.5e-6)), 1e-6)
     i_m_pk = v_bus / (4.0 * max(float(fsw_cllc), 1.0) * l_m_h)
     i_m_rms = i_m_pk / math.sqrt(3.0)
     i_cllc_pri_rms = math.hypot(i_load_pri_rms, i_m_rms)
     i_out = p_out_w / v_out
     i_sec_rms = i_out * math.pi / (2.0 * math.sqrt(2.0))
 
-    # 图腾柱 CCM PFC 高频臂单管半周正弦等效平均硬开关电流 = sqrt(2)/pi * I_in,rms
+    # 图腾柱 CCM PFC 高频臂：正、负半周各由 1 只管高频斩波，每管只在半个工频周期导通。
+    # i_sw_a = sqrt(2)/pi * I_in,rms 已是“单管按整个工频周期平均”的半周正弦等效开关电流
+    # （等效于把半周抬升的电流再 ×0.5），直接用即可，不要再乘 2 或除以 0.5，否则重复翻倍。
     pfc_q = estimate_switch_loss(
         i_rms_a=i_in_rms / math.sqrt(2),
         v_sw_v=v_bus,

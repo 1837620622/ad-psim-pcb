@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 AD = ROOT / 'skills' / 'ad-schematic' / 'scripts'
@@ -667,6 +668,225 @@ class SiUnitsAndRoundedBoardAuditV240Tests(unittest.TestCase):
             board = kpi.ingest_kicad_pcb(_write_kicad_pcb(td, edges))
         self.assertAlmostEqual(board['board']['width_mm'], 38.66, places=2)
         self.assertAlmostEqual(board['board']['height_mm'], 25.0, places=2)
+
+
+class AuditFixV241RegressionTests(unittest.TestCase):
+    """H3 / M4 / M5 / M6 / M1 / M7 / L1 / L2 / L5 定点修复回归测试。"""
+
+    GOOD_AD = ROOT / 'skills' / 'ad-schematic' / 'assets' / 'charger-7kw' / 'good-plan.json'
+    GOOD_PCB = ROOT / 'skills' / 'ad-pcb' / 'assets' / 'charger-7kw' / 'pcb-good.json'
+
+    def test_h3_auxpsu_single_vcc15_label_keeps_connectivity(self):
+        plan = json.loads(self.GOOD_AD.read_text(encoding='utf-8'))
+        sheet = next(s for s in plan['sheets'] if s.get('name') == '06_AuxPSU')
+        v15 = [lbl for lbl in sheet['labels'] if lbl['name'] == 'VCC_15V']
+        self.assertEqual(v15, [{'name': 'VCC_15V', 'at': [550, 310]}])
+        # C11 -> U21.IN 导线合并为一段，唯一标号锚在导线中段 [550, 310]
+        self.assertIn([[500, 310], [590, 310]], sheet['wires'])
+        self.assertIn([[590, 310], 'U21.1'], sheet['wires'])
+        na = _load(AD, 'native_ad')
+        cl = _load(AD, 'check_layout')
+        one = {
+            'name': 'aux',
+            'units': '10mil',
+            'grid': 10,
+            'canvas': sheet['canvas'],
+            'parts': sheet['parts'],
+            'ports': sheet['ports'],
+            'wires': sheet['wires'],
+            'labels': sheet['labels'],
+            'power_ports': sheet['power_ports'],
+        }
+        sys.path.insert(0, str(AD))
+        try:
+            res, _, _ = cl.check_records(na.build(one).records)
+        finally:
+            sys.path.remove(str(AD))
+        nets = {}
+        for item in res['predicted_netlist']:
+            net, ref, pin = item.split('|')
+            nets[f'{ref}.{pin}'] = net
+        self.assertEqual(nets['D2.2'], 'VCC_15V')
+        self.assertEqual(nets['C11.1'], 'VCC_15V')
+        self.assertEqual(nets['U21.1'], 'VCC_15V')
+        self.assertEqual(res['summary']['errors'], 0, res['findings'])
+
+    def test_m4_sweep_plot_axes_follow_plotted_series_and_title_counts(self):
+        sw = _load(PSIM, 'sweep')
+        with tempfile.TemporaryDirectory() as td:
+            out = sw.run_sweep_matrix(td)
+            svg = Path(out['efficiency_plot']).with_suffix('.svg')
+            root = ET.parse(svg).getroot()
+        ns = '{http://www.w3.org/2000/svg}'
+        texts = [(el.text or '').strip() for el in root.iter(ns + 'text')]
+        title = next(t for t in texts if '本图' in t)
+        self.assertIn('V_out = 500 V', title)
+        self.assertIn('本图 9 点 / 共 36 工况', title)
+        yt, xt = [], []
+        for el in root.iter(ns + 'text'):
+            if el.attrib.get('fill') != '#4B5563':
+                continue
+            body = (el.text or '').strip()
+            if body.endswith('%'):
+                yt.append(float(body[:-1]))
+            elif 550 < float(el.attrib['y']) < 570 and body.replace('.', '', 1).isdigit():
+                xt.append((float(body), float(el.attrib['x'])))
+        plotted = [float(r['eff_est_pct']) for r in out['results'] if float(r['vout_v']) == 500.0]
+        self.assertEqual(len(plotted), 9)
+        # Y 轴只按本图 9 个点收窄（全部 36 工况最低 90.23% 会把下界拉到 88%，本图最低 93.6% → 90%）
+        self.assertEqual(min(yt), 90.0)
+        self.assertEqual(max(yt), 98.0)
+        self.assertNotIn(88.0, yt)
+        # X 轴收紧到 500–7500 W（旧实现从 0 起画到 7200 W，左侧大片空白）
+        px_by_val = dict(xt)
+        self.assertNotIn(0.0, px_by_val)
+        self.assertIn(1000.0, px_by_val)
+        self.assertIn(7000.0, px_by_val)
+        pw = 1000.0 - 92.0 - 44.0
+        span = (7000.0 - 1000.0) / (px_by_val[7000.0] - px_by_val[1000.0]) * pw
+        xmin = 1000.0 - (px_by_val[1000.0] - 92.0) * span / pw
+        self.assertAlmostEqual(xmin, 500.0, delta=2.0)
+        self.assertAlmostEqual(xmin + span, 7500.0, delta=2.0)
+
+    def test_m5_slot_label_drawn_after_components_and_visible(self):
+        pr = _load(PCB, 'pcb_render')
+        good = json.loads(self.GOOD_PCB.read_text(encoding='utf-8'))
+        scale = 6.0
+        scene = pr._build_scene(good, None, scale)
+        slot_idx = [i for i, it in enumerate(scene['items']) if it[0] in ('text', 'rottext') and it[3] == 'SLOT 2.5mm']
+        self.assertEqual(len(slot_idx), 1)
+        comp_idx = [i for i, it in enumerate(scene['items']) if it[0] == 'rect' and it[5].get('comp')]
+        self.assertTrue(comp_idx)
+        self.assertGreater(slot_idx[0], max(comp_idx), 'SLOT 标签必须画在所有器件外框之后')
+        # T2 位于槽中点（x=184mm, y=63..81mm），标签必须沿槽滑到未被器件占用的位置
+        k = scale / 5.0
+        by0 = round(26 * k) + round(36 * k)
+        mid_y = by0 + (160.0 - 76.0) * scale
+        self.assertGreater(abs(scene['items'][slot_idx[0]][2] - mid_y), 8.0 * scale)
+        if importlib.util.find_spec('PIL') is None:
+            return
+        with tempfile.TemporaryDirectory() as td:
+            png = Path(td) / 'good.png'
+            pr.render_pcb_png(good, png, scale=5.0)
+            from PIL import Image
+
+            raw = Image.open(png).convert('RGB').tobytes()
+            yellow = sum(1 for i in range(0, len(raw), 3) if raw[i : i + 3] == b'\xfd\xe6\x8a')
+            self.assertGreater(yellow, 0, 'SLOT 2.5mm 标签纯色 #FDE68A 像素缺失（被器件盖住或旋转插值抹掉）')
+
+    def test_m6_top_left_ruler_label_clear_of_extension_line(self):
+        pr = _load(PCB, 'pcb_render')
+        good = json.loads(self.GOOD_PCB.read_text(encoding='utf-8'))
+        scale = 6.0
+        scene = pr._build_scene(good, None, scale)
+        k = scale / 5.0
+        by0 = round(26 * k) + round(36 * k)
+        labels = [
+            it
+            for it in scene['items']
+            if it[0] == 'text'
+            and it[3] == '160'
+            and it[4].get('anchor') == 'end'
+            and it[4].get('fill') == pr.RULER_TEXT
+        ]
+        self.assertEqual(len(labels), 1)
+        size = labels[0][4]['size']
+        self.assertGreater(labels[0][2] - size * 0.5, by0, '顶边 160 刻度数字必须完全位于 y=by0 尺寸界线下方')
+        # 水平尺寸界线仍在 y=by0
+        self.assertTrue(
+            any(it[0] == 'line' and abs(it[2] - by0) < 1e-6 and abs(it[4] - by0) < 1e-6 for it in scene['items'])
+        )
+
+    def test_m1_hidden_labels_metadata_and_footer_note(self):
+        pr = _load(PCB, 'pcb_render')
+        good = json.loads(self.GOOD_PCB.read_text(encoding='utf-8'))
+        scene = pr._build_scene(good, None, 5.0)
+        hidden = scene['hidden_labels']
+        self.assertGreater(len(hidden), 0)
+        refs = {c['ref'] for c in good['components']}
+        self.assertTrue(set(hidden) <= refs)
+        with tempfile.TemporaryDirectory() as td:
+            svg = Path(td) / 'good.svg'
+            pr.render_pcb_svg(good, svg, scale=5.0)
+            txt = svg.read_text(encoding='utf-8')
+        self.assertIn(f'{len(hidden)} designator(s) hidden to avoid overlap', txt)
+        clean = {
+            'board': {'name': 'Clean', 'width_mm': 100, 'height_mm': 80, 'layers': 2, 'copper_oz': 1},
+            'zones': [],
+            'slots': [],
+            'components': [],
+            'tracks': [],
+            'vias': [],
+        }
+        clean_scene = pr._build_scene(clean, None, 5.0)
+        self.assertEqual(clean_scene['hidden_labels'], [])
+        with tempfile.TemporaryDirectory() as td:
+            svg = Path(td) / 'clean.svg'
+            pr.render_pcb_svg(clean, svg, scale=5.0)
+            self.assertNotIn('designator(s) hidden', svg.read_text(encoding='utf-8'))
+
+    def test_m7_net_class_rule_notes_match_single_layer_width(self):
+        pc = _load(PCB, 'pcb_calc')
+        calc = pc.generate_7kw_pcb_plan_and_rules()
+        classes = {nc['name']: nc for nc in calc['net_classes']}
+        # 数值保持保守原值不动
+        self.assertEqual(classes['AC_IN']['preferred_width_mm'], 6.0)
+        self.assertEqual(classes['PRI_HV']['preferred_width_mm'], 5.0)
+        self.assertEqual(classes['SEC_HV']['preferred_width_mm'], 6.0)
+        for name in ('AC_IN', 'PRI_HV', 'SEC_HV'):
+            note = classes[name]['rule_note']
+            self.assertIn('单层 IPC-2221', note)
+            self.assertIn('小于单层建议值', note)
+            self.assertIn('多层并联', note)
+            self.assertIn('铺铜', note)
+        self.assertNotIn('必须采用多层并联', classes['DRV_ISO']['rule_note'])
+        self.assertNotIn('必须采用多层并联', classes['LV_CTRL']['rule_note'])
+        self.assertIn('无单层载流线宽计算', classes['PE']['rule_note'])
+        # L2: 模块头与函数文档明确为保守 IPC-2221 近似公式
+        self.assertIn('IPC-2221', pc.__doc__)
+        self.assertNotIn('IPC-2152 近似载流线宽', pc.__doc__)
+        doc = pc.ipc2152_trace_width_mm.__doc__
+        self.assertIn('IPC-2221', doc)
+        self.assertIn('兼容', doc)
+        self.assertIn('非 IPC-2152', doc)
+
+    def test_l1_thermal_loss_lm_and_efficiency_sync(self):
+        tl = _load(PSIM, 'thermal_loss')
+        ps = _load(PSIM, 'params_sync')
+        self.assertAlmostEqual(tl.DEFAULT_SYSTEM_LOSS_PARAMS['l_m_h'], 99.5e-6, places=12)
+        calc = ps.calculate_design()
+        self.assertAlmostEqual(tl.DEFAULT_SYSTEM_LOSS_PARAMS['l_m_h'], calc['params']['L_m'], delta=0.1e-6)
+        src = (PSIM / 'thermal_loss.py').read_text(encoding='utf-8')
+        self.assertIn('0.9604', src)
+        self.assertNotIn('85e-6', src)
+        self.assertNotIn('0.965', src)
+        self.assertIn('不要再乘 2', src)
+        res = tl.summarize_charger_7kw_losses(p_out_w=7000.0, v_ac_rms=220.0, v_bus=450.0, v_out=500.0)
+        sp = tl.DEFAULT_SYSTEM_LOSS_PARAMS
+        p_fixed = sum(
+            sp[k] for k in ('p_aux_psu_w', 'p_fan_w', 'p_drivers_12ch_w', 'p_ctrl_sensing_w', 'p_core_fixed_w')
+        )
+        i_in = (7000.0 + p_fixed) / (0.9604 * sp['pf_est'] * 220.0)
+        i_sw = i_in * math.sqrt(2.0) / math.pi  # 单管半周开关电流，不得再翻倍
+        e_sw = (320.0 + 180.0) * 1e-6 * (450.0 / 800.0) * (i_sw / 20.0)
+        self.assertAlmostEqual(res['pfc_hf_mosfet_each']['p_sw_w_each'], round(e_sw * 90000.0, 3), places=2)
+
+    def test_l5_non_negative_waveform_axis_clamped_at_zero(self):
+        wf = _load(PSIM, 'waveforms')
+        low, high, ticks, _labels = wf._value_axis(0.0, 10.0)
+        self.assertEqual(low, 0.0)
+        self.assertEqual(min(ticks), 0.0)
+        self.assertTrue(all(t >= 0.0 for t in ticks))
+        low2, high2, ticks2, _ = wf._value_axis(0.2, 10.0)
+        self.assertEqual(low2, 0.0)
+        self.assertEqual(min(ticks2), 0.0)
+        self.assertTrue(all(t >= 0.0 for t in ticks2))
+        # 含负样本时仍保留负半轴
+        low3, _high3, ticks3, _ = wf._value_axis(-5.0, 5.0)
+        self.assertLess(low3, 0.0)
+        self.assertLess(min(ticks3), 0.0)
+        first, _last, _t, _step = wf._ticks(0.0, 1e-24)
+        self.assertGreaterEqual(first, 0.0)
 
 
 if __name__ == '__main__':

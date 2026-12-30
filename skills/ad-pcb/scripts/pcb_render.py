@@ -176,6 +176,28 @@ def _place_badge(fx, fy, bw_px, bh_px, placed, avoid_circles=(), min_x=10, min_y
     return rect
 
 
+def _slot_label_box(offset, mid_x, mid_y, ux, uy, half_len, half_thk):
+    """沿槽方向偏移 offset 像素后的标签包围盒 (cx, cy, (x1, y1, x2, y2))。"""
+    cx = mid_x + ux * offset
+    cy = mid_y + uy * offset
+    ex = abs(ux) * half_len + abs(uy) * half_thk
+    ey = abs(uy) * half_len + abs(ux) * half_thk
+    return cx, cy, (cx - ex, cy - ey, cx + ex, cy + ey)
+
+
+def _box_covered_by_comps(box, comp_boxes, margin):
+    """标签框是否落入任一器件外框（含 margin 余量）。"""
+    for _c, cbox, _cx, _cy in comp_boxes:
+        if not (
+            box[2] + margin < cbox[0]
+            or box[0] - margin > cbox[2]
+            or box[3] + margin < cbox[1]
+            or box[1] - margin > cbox[3]
+        ):
+            return True
+    return False
+
+
 def _stats(pcb_ir, review_report):
     comps = pcb_ir.get('components') or []
     tracks = pcb_ir.get('tracks') or []
@@ -339,11 +361,15 @@ def _build_scene(pcb_ir, review_report, scale):
         major = abs(gy % 20.0) < 1e-6
         items.append(('line', bx0 - (5.5 if major else 3.0) * k, py, bx0, py, {'stroke': RULER_TEXT, 'sw': 0.9 * k}))
         if major and gy > 0.01:
+            label_y = py
+            if abs(gy - bh) < 1e-6:
+                # 顶边（如 160）下移，避开 y = by0 的水平尺寸界线横穿数字
+                label_y = py + 8 * k
             items.append(
                 (
                     'text',
                     bx0 - 8 * k,
-                    py,
+                    label_y,
                     f'{origin_y + gy:.0f}',
                     {'size': 9 * k, 'fill': RULER_TEXT, 'anchor': 'end', 'vcenter': True},
                 )
@@ -469,7 +495,8 @@ def _build_scene(pcb_ir, review_report, scale):
         keepout_polys.append(poly)
 
     # ---------------- 隔离挖槽（支持垂直、水平与斜向/微倾槽） ----------------
-    slot_labels = []
+    # 槽标签几何先记下来，等器件外框算完后统一放置并避让（避免被 T2 等器件盖住）
+    slot_label_specs = []
     for slot in slots:
         x1, y1 = pt(slot['x1_mm'], slot['y1_mm'])
         x2, y2 = pt(slot['x2_mm'], slot['y2_mm'])
@@ -494,36 +521,16 @@ def _build_scene(pcb_ir, review_report, scale):
             hb = (x1 + ux_s * p_end + nx_s * 0.85, y1 + uy_s * p_end + ny_s * 0.85)
             items.append(('line', ha[0], ha[1], hb[0], hb[1], {'stroke': '#F59E0B', 'sw': 1.4 * k}))
             pos += step
-        label = f'SLOT {sw_mm:g}mm'
-        mcx, mcy = (x1 + x2) / 2, (y1 + y2) / 2
-        if abs(sdx) < abs(sdy) * 0.25:
-            slot_labels.append(
-                (
-                    'rottext',
-                    mcx,
-                    mcy,
-                    label,
-                    {'size': 9.5 * k, 'fill': '#FDE68A', 'bold': True, 'angle': -90, 'halo_dark': True},
-                )
-            )
-        else:
-            slot_labels.append(
-                (
-                    'text',
-                    mcx,
-                    mcy,
-                    label,
-                    {
-                        'size': 9.5 * k,
-                        'fill': '#FDE68A',
-                        'anchor': 'middle',
-                        'bold': True,
-                        'vcenter': True,
-                        'halo_dark': True,
-                    },
-                )
-            )
-    items.extend(slot_labels)
+        slot_label_specs.append(
+            {
+                'label': f'SLOT {sw_mm:g}mm',
+                'x1': x1,
+                'y1': y1,
+                'x2': x2,
+                'y2': y2,
+                'vertical': abs(sdx) < abs(sdy) * 0.25,
+            }
+        )
 
     # ---------------- 走线（先底层后顶层） ----------------
     ordered_tracks = sorted(
@@ -660,8 +667,66 @@ def _build_scene(pcb_ir, review_report, scale):
         else:
             items.append(('poly', poly, {'fill': KEEPOUT_FILL, 'opacity': 0.22, 'stroke': KEEPOUT_EDGE, 'sw': 1.1 * k}))
 
+    # ---------------- 隔离挖槽标签（置于器件框 / Keepout 之上；中点被器件占用时沿槽滑到最近空位） ----------------
+    slot_fs = max(9.5 * k, 12.0)
+    for spec in slot_label_specs:
+        x1, y1, x2, y2 = spec['x1'], spec['y1'], spec['x2'], spec['y2']
+        sdx, sdy = x2 - x1, y2 - y1
+        slen = math.hypot(sdx, sdy)
+        if slen < 1e-6:
+            continue
+        ux_s, uy_s = sdx / slen, sdy / slen
+        label = spec['label']
+        tw = _text_w(label, slot_fs)
+        half_len = tw / 2 + 2 * k
+        half_thk = slot_fs * 0.75 + 2 * k
+        mid_x, mid_y = (x1 + x2) / 2, (y1 + y2) / 2
+
+        max_off = max(0.0, slen / 2 - half_len - 1.0)
+        step_off = max(2.0 * k, 3.0)
+        offsets = [0.0]
+        i = 1
+        while i * step_off <= max_off + 1e-6:
+            offsets.extend([i * step_off, -i * step_off])
+            i += 1
+        chosen = _slot_label_box(0.0, mid_x, mid_y, ux_s, uy_s, half_len, half_thk)
+        for off in offsets:
+            cand = _slot_label_box(off, mid_x, mid_y, ux_s, uy_s, half_len, half_thk)
+            if not _box_covered_by_comps(cand[2], comp_boxes, 2 * k):
+                chosen = cand
+                break
+        cx, cy = chosen[0], chosen[1]
+        if spec['vertical']:
+            items.append(
+                (
+                    'rottext',
+                    cx,
+                    cy,
+                    label,
+                    {'size': slot_fs, 'fill': '#FDE68A', 'bold': True, 'angle': -90, 'halo_dark': True},
+                )
+            )
+        else:
+            items.append(
+                (
+                    'text',
+                    cx,
+                    cy,
+                    label,
+                    {
+                        'size': slot_fs,
+                        'fill': '#FDE68A',
+                        'anchor': 'middle',
+                        'bold': True,
+                        'vcenter': True,
+                        'halo_dark': True,
+                    },
+                )
+            )
+
     # ---------------- 丝印位号（白色光晕、自动避让、最高 z 序，放宽至内图框保留出框器件位号） ----------------
     label_boxes = []
+    hidden_labels = []
     limit = (fin + 4 * k, fin + 4 * k, page_w - fin - 4 * k, band_top - 4 * k)
     for c, box, ccx, ccy in sorted(comp_boxes, key=lambda t: -(t[1][2] - t[1][0]) * (t[1][3] - t[1][1])):
         ref = str(c.get('ref', ''))
@@ -720,6 +785,7 @@ def _build_scene(pcb_ir, review_report, scale):
                 break
         if best is None or best_cost > 0.0:
             # 无法无碰撞安放的位号（密集小阻容等）宁可隐藏，也绝不压字/压铜线
+            hidden_labels.append(ref)
             continue
         label_boxes.append(best[3])
         items.append(
@@ -833,24 +899,22 @@ def _build_scene(pcb_ir, review_report, scale):
         )
         lx += iw + item_space
     note_y = band_top + 16 * k + max(1, rows_used) * 20 * k + 4 * k
-    items.append(
-        (
-            'text',
-            fin + 8 * k,
-            note_y,
-            'Portable PCB review preview — not a native Altium PcbDoc export.',
-            {'size': 8 * k, 'fill': '#475569', 'anchor': 'start', 'vcenter': True},
+    foot_lines = [
+        'Portable PCB review preview — not a native Altium PcbDoc export.',
+        'DRC/review pass != ready for PCB fabrication or safety certification.',
+    ]
+    if hidden_labels:
+        foot_lines.append(f'{len(hidden_labels)} designator(s) hidden to avoid overlap (see hidden_labels metadata).')
+    for i, line in enumerate(foot_lines):
+        items.append(
+            (
+                'text',
+                fin + 8 * k,
+                note_y + i * 12 * k,
+                line,
+                {'size': 8 * k, 'fill': '#475569', 'anchor': 'start', 'vcenter': True},
+            )
         )
-    )
-    items.append(
-        (
-            'text',
-            fin + 8 * k,
-            note_y + 12 * k,
-            'DRC/review pass != ready for PCB fabrication or safety certification.',
-            {'size': 8 * k, 'fill': '#475569', 'anchor': 'start', 'vcenter': True},
-        )
-    )
 
     # ---------------- 右下角标准化标题栏 ----------------
     tb_x2, tb_y2 = page_w - fin, page_h - fin
@@ -908,6 +972,7 @@ def _build_scene(pcb_ir, review_report, scale):
         'items': items,
         'unit': k,
         'scale': S,
+        'hidden_labels': hidden_labels,
     }
 
 
@@ -1145,7 +1210,18 @@ def _render_scene_png(scene, target):
             ld.text((tw / 2, th / 2), str(text), fill=st.get('fill', INK), font=fnt, anchor='mm', **kwargs)
             if st.get('bold'):
                 ld.text((tw / 2 + 0.5, th / 2), str(text), fill=st.get('fill', INK), font=fnt, anchor='mm', **kwargs)
-            turned = layer.rotate(-st.get('angle', -90), expand=True, resample=Image.BICUBIC)
+            angle = float(st.get('angle', -90))
+            transpose = getattr(Image, 'Transpose', Image)  # 兼容 Pillow < 9.1
+            if abs(angle + 90.0) < 1e-6:
+                turned = layer.transpose(transpose.ROTATE_90)  # 无损 90°，保住文字纯色像素
+            elif abs(angle - 90.0) < 1e-6:
+                turned = layer.transpose(transpose.ROTATE_270)
+            elif abs(abs(angle) - 180.0) < 1e-6:
+                turned = layer.transpose(transpose.ROTATE_180)
+            elif abs(angle) < 1e-6:
+                turned = layer
+            else:
+                turned = layer.rotate(-angle, expand=True, resample=Image.BICUBIC)
             base = img.convert('RGBA')
             base.alpha_composite(turned, (int(cx - turned.width / 2), int(cy - turned.height / 2)))
             img.paste(base.convert('RGB'))
