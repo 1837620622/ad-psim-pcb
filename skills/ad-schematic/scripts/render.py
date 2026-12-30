@@ -220,7 +220,64 @@ def _auto_junctions(records):
     return {p for p in anchors if p not in stored and any(inside(p, s) for s in wires)}
 
 
-def render_records(records, target, scale=None, zones=True, **canvas_options):
+def _title_block_size(width, height):
+    """标题栏外形尺寸（图纸单位）：右下角内贴图框，随图幅略缩。"""
+    tb_w = max(190.0, min(240.0, round(width * 0.2)))
+    tb_h = 46.0 if height >= 460 else 42.0
+    return tb_w, tb_h
+
+
+def _fit_em(value, base, max_w):
+    size = base
+    while size > 3.5:
+        total = 0.0
+        for ch in str(value):
+            total += 1.0 if ord(ch) > 0x2E80 else (0.62 if ch.isupper() or ch.isdigit() else 0.5)
+        if total * size <= max_w:
+            break
+        size -= 0.25
+    return size
+
+
+def _title_block(canvas, sheet, width, height, info):
+    """右下角缩进图框内的工程图签：图名 / 页码 / 设计名 / 版本。不含任何电路内容。"""
+    margin = float(sheet.get('CUSTOMMARGINWIDTH', 20))
+    ink = color(sheet.get('BORDERCOLOR', 0))
+    tb_w, tb_h = _title_block_size(width, height)
+    x2, y1 = width - margin, margin
+    x1, y2 = x2 - tb_w, y1 + tb_h
+    top_h = 26.0 if tb_h >= 46 else 24.0
+    page_w = 58.0 if tb_w >= 210 else 52.0
+    split_y = y2 - top_h
+    canvas.rect(x1, y1, x2, y2, ink, 0.9, '#ffffff')
+    canvas.lines([(x1, split_y), (x2, split_y)], ink, 0.5)
+    canvas.lines([(x2 - page_w, split_y), (x2 - page_w, y2)], ink, 0.5)
+    canvas.lines([(x2 - page_w, y1), (x2 - page_w, split_y)], ink, 0.5)
+    title = str(info.get('title') or 'Schematic')
+    design = str(info.get('design') or '')
+    page = str(info.get('page') or '1 / 1')
+    rev = str(info.get('rev') or 'A')
+    label_em = 4.2
+    pad = 4.0
+    # 上排：图名（左，占大部分）+ 页码（右）
+    canvas.text(x1 + pad, y2 - 4.4, 'SHEET TITLE', label_em, ink, 'sans')
+    title_em = _fit_em(title, 8.0, tb_w - page_w - 2 * pad)
+    canvas.text(x1 + pad, split_y + 6.4, title, title_em, ink, 'sans', bold=True)
+    canvas.text(x2 - page_w / 2, y2 - 4.4, 'PAGE', label_em, ink, 'sans', anchor='middle')
+    page_em = _fit_em(page, 8.0, page_w - 2 * pad)
+    canvas.text(x2 - page_w / 2, split_y + 6.4, page, page_em, ink, 'sans', anchor='middle', bold=True)
+    # 下排：设计名（左）+ 版本（右）
+    low_top = split_y - 4.0
+    low_base = y1 + 4.0
+    canvas.text(x1 + pad, low_top, 'DESIGN', label_em, ink, 'sans')
+    design_em = _fit_em(design, 6.6, tb_w - page_w - 2 * pad)
+    canvas.text(x1 + pad, low_base, design, design_em, ink, 'sans')
+    canvas.text(x2 - page_w / 2, low_top, 'REV', label_em, ink, 'sans', anchor='middle')
+    rev_em = _fit_em(rev, 7.2, page_w - 2 * pad)
+    canvas.text(x2 - page_w / 2, low_base, rev, rev_em, ink, 'sans', anchor='middle', bold=True)
+
+
+def render_records(records, target, scale=None, zones=True, title_block=False, title_info=None, **canvas_options):
     """渲染为 .svg 或 .png；PNG 默认仿原生（gdi，需要 Pillow），否则用 resvg-py 或 Pillow。"""
     from plan_tools import sheet_size
 
@@ -397,6 +454,8 @@ def render_records(records, target, scale=None, zones=True, **canvas_options):
             int(record.get('ORIENTATION', 0)),
             int(record.get('JUSTIFICATION', 0)),
         )
+    if title_block:
+        _title_block(canvas, sheet, width, height, title_info or {})
     canvas.save(target, background)
     return {
         'render': str(target.resolve()),
@@ -418,6 +477,8 @@ def render_file(source, target, scale=None, **canvas_options):
 
     source = Path(source)
     sheet_name = None
+    sheet_count = 0
+    page_info = {'page': '1 / 1', 'rev': 'A'}
     if source.suffix.lower() == '.json':
         plan = json.loads(source.read_text(encoding='utf-8-sig'))
         if plan.get('sheets'):
@@ -432,14 +493,21 @@ def render_file(source, target, scale=None, **canvas_options):
                 libraries=first.get('libraries', plan.get('libraries', [])),
             )
             sheet_name = str(first.get('name', 'Sheet1'))
+            sheet_count = len(sheets)
             records = build(one).records
+            page_info.update(page=f'1 / {sheet_count}')
         else:
             records = build(plan).records
+            sheet_name = str(plan.get('name', 'Sheet1'))
+        page_info.update(design=str(plan.get('name', '')), rev=str(plan.get('revision', 'A')))
     else:
         records = read(source)
-    result = render_records(records, target, scale, **canvas_options)
-    if sheet_name:
+        sheet_name = source.stem
+        page_info.update(design=source.stem)
+    page_info.setdefault('title', sheet_name)
+    result = render_records(records, target, scale, title_block=True, title_info=page_info, **canvas_options)
+    if sheet_count:
         result['sheet'] = sheet_name
-        result['sheet_count'] = len(plan.get('sheets') or [])
+        result['sheet_count'] = sheet_count
         result['note'] = f'便携渲染，不是 AD 原生导出（多页计划默认渲染首页 {sheet_name}）'
     return result

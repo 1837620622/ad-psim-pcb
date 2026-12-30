@@ -669,6 +669,7 @@ def _build_scene(pcb_ir, review_report, scale):
 
     # ---------------- 隔离挖槽标签（置于器件框 / Keepout 之上；中点被器件占用时沿槽滑到最近空位） ----------------
     slot_fs = max(9.5 * k, 12.0)
+    slot_boxes = []
     for spec in slot_label_specs:
         x1, y1, x2, y2 = spec['x1'], spec['y1'], spec['x2'], spec['y2']
         sdx, sdy = x2 - x1, y2 - y1
@@ -696,6 +697,7 @@ def _build_scene(pcb_ir, review_report, scale):
                 chosen = cand
                 break
         cx, cy = chosen[0], chosen[1]
+        slot_boxes.append(chosen[2])
         if spec['vertical']:
             items.append(
                 (
@@ -740,51 +742,78 @@ def _build_scene(pcb_ir, review_report, scale):
         th = fs + 2.5 * k
         gap = 3.0 * k
         cands = []
+        # 逐圈向外扩展候选位（上/下/右/左/四角 → 更远的外圈），保证小器件位号不会被迫塞进
+        # 包围它的大器件框里；候选按离本器件由近到远排序，第一个完全无碰撞的候选即采用。
+        for ring in range(1, 5):
+            extra = (ring - 1) * (th + 2.0 * k)
+            if ring == 1:
+                cands += [
+                    ('out', ccx, top - gap - th / 2),
+                    ('out', ccx, bot + gap + th / 2),
+                    ('out', right + gap + tw / 2, ccy),
+                    ('out', left - gap - tw / 2, ccy),
+                    ('out', right + gap + tw / 2, top - gap - th / 2),
+                    ('out', left - gap - tw / 2, top - gap - th / 2),
+                    ('out', right + gap + tw / 2, bot + gap + th / 2),
+                    ('out', left - gap - tw / 2, bot + gap + th / 2),
+                ]
+            else:
+                cands += [
+                    ('out', ccx, top - gap - th / 2 - extra),
+                    ('out', ccx, bot + gap + th / 2 + extra),
+                    ('out', right + gap + tw / 2 + extra, ccy),
+                    ('out', left - gap - tw / 2 - extra, ccy),
+                    ('out', right + gap + tw / 2 + extra, top - gap - th / 2 - extra),
+                    ('out', left - gap - tw / 2 - extra, top - gap - th / 2 - extra),
+                    ('out', right + gap + tw / 2 + extra, bot + gap + th / 2 + extra),
+                    ('out', left - gap - tw / 2 - extra, bot + gap + th / 2 + extra),
+                    ('out', left + tw / 2 + 1.2 * k, top - gap - th / 2 - extra),
+                    ('out', right - tw / 2 - 1.2 * k, top - gap - th / 2 - extra),
+                    ('out', left + tw / 2 + 1.2 * k, bot + gap + th / 2 + extra),
+                    ('out', right - tw / 2 - 1.2 * k, bot + gap + th / 2 + extra),
+                    ('out', left - gap - tw / 2 - extra, top - th / 2),
+                    ('out', left - gap - tw / 2 - extra, bot + th / 2),
+                    ('out', right + gap + tw / 2 + extra, top - th / 2),
+                    ('out', right + gap + tw / 2 + extra, bot + th / 2),
+                ]
         if dw_px >= tw + 6 * k and dh_px >= th + 4 * k:
+            # 自己框内中心是最后备选：只有外侧都找不到干净位置时才用（仍须避开其他器件框）。
             cands.append(('in', ccx, ccy))
-        cands += [
-            ('out', ccx, top - gap - th / 2),
-            ('out', ccx, bot + gap + th / 2),
-            ('out', right + gap + tw / 2, ccy),
-            ('out', left - gap - tw / 2, ccy),
-            ('out', right + gap + tw / 2, top - gap - th / 2),
-            ('out', left - gap - tw / 2, top - gap - th / 2),
-            ('out', right + gap + tw / 2, bot + gap + th / 2),
-            ('out', left - gap - tw / 2, bot + gap + th / 2),
-            ('out', ccx, top - gap - th * 1.6),
-            ('out', ccx, bot + gap + th * 1.6),
-        ]
+        occupied = label_boxes + slot_boxes
         best = None
-        best_cost = None
         for kind, tx, ty in cands:
             lbox = (tx - tw / 2 - 1.2 * k, ty - th / 2 - 1.2 * k, tx + tw / 2 + 1.2 * k, ty + th / 2 + 1.2 * k)
             if lbox[0] < limit[0] or lbox[2] > limit[2] or lbox[1] < limit[1] or lbox[3] > limit[3]:
                 continue
-            cost = 0.0
-            for b2 in label_boxes:
-                if not (
+            # 硬约束：绝不压其他位号/挖槽标签、不压走线/过孔、不压非本器件的器件框。
+            if any(
+                not (
                     lbox[2] + 2 * k < b2[0]
                     or lbox[0] - 2 * k > b2[2]
                     or lbox[3] + 2 * k < b2[1]
                     or lbox[1] - 2 * k > b2[3]
-                ):
-                    cost += 50.0
-            if kind == 'out':
-                for p1, p2 in track_segs:
-                    if _seg_hits_rect(p1, p2, lbox):
-                        cost += 3.0
-                for vx, vy, vr in via_pts:
-                    if (
-                        lbox[0] - vr - 1 * k <= vx <= lbox[2] + vr + 1 * k
-                        and lbox[1] - vr - 1 * k <= vy <= lbox[3] + vr + 1 * k
-                    ):
-                        cost += 4.0
-            if best is None or cost < best_cost:
-                best_cost, best = cost, (kind, tx, ty, lbox)
-            if cost == 0.0:
-                break
-        if best is None or best_cost > 0.0:
-            # 无法无碰撞安放的位号（密集小阻容等）宁可隐藏，也绝不压字/压铜线
+                )
+                for b2 in occupied
+            ):
+                continue
+            if any(_seg_hits_rect(p1, p2, lbox) for p1, p2 in track_segs):
+                continue
+            if any(
+                lbox[0] - vr - 1 * k <= vx <= lbox[2] + vr + 1 * k
+                and lbox[1] - vr - 1 * k <= vy <= lbox[3] + vr + 1 * k
+                for vx, vy, vr in via_pts
+            ):
+                continue
+            if any(
+                not (lbox[2] < cbox[0] or lbox[0] > cbox[2] or lbox[3] < cbox[1] or lbox[1] > cbox[3])
+                for other, cbox, _cx, _cy in comp_boxes
+                if not (kind == 'in' and other is c)
+            ):
+                continue
+            best = (kind, tx, ty, lbox)
+            break
+        if best is None:
+            # 无法无碰撞安放的位号（密集小阻容等）宁可隐藏，也绝不压字/压器件/压铜线
             hidden_labels.append(ref)
             continue
         label_boxes.append(best[3])
@@ -1259,7 +1288,12 @@ def render_pcb_svg(pcb_ir, target, review_report=None, scale=5.0):
     scene = _build_scene(pcb_ir, review_report, scale)
     target.parent.mkdir(parents=True, exist_ok=True)
     _render_scene_svg(scene, target)
-    return {'render': str(target.resolve()), 'source': 'portable_pcb_svg', 'native_verified': False}
+    return {
+        'render': str(target.resolve()),
+        'source': 'portable_pcb_svg',
+        'native_verified': False,
+        'hidden_labels': scene['hidden_labels'],
+    }
 
 
 def render_pcb_png(pcb_ir, target, review_report=None, scale=6.0):
@@ -1271,4 +1305,9 @@ def render_pcb_png(pcb_ir, target, review_report=None, scale=6.0):
     scene = _build_scene(pcb_ir, review_report, scale)
     target.parent.mkdir(parents=True, exist_ok=True)
     _render_scene_png(scene, target)
-    return {'render': str(target.resolve()), 'source': 'portable_pcb_png', 'native_verified': False}
+    return {
+        'render': str(target.resolve()),
+        'source': 'portable_pcb_png',
+        'native_verified': False,
+        'hidden_labels': scene['hidden_labels'],
+    }

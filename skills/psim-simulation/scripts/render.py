@@ -211,13 +211,61 @@ def _symbol(canvas, element, shift):
         circle(5, -6, 0.8)
 
 
-def render_plan(plan, target, scale=None, margin=20, **canvas_options):
+def _fit_em(value, base, max_w):
+    size = base
+    while size > 3.0:
+        total = 0.0
+        for ch in str(value):
+            total += 1.0 if ord(ch) > 0x2E80 else (0.62 if ch.isupper() or ch.isdigit() else 0.5)
+        if total * size <= max_w:
+            break
+        size -= 0.25
+    return size
+
+
+def _title_block(canvas, width, height, margin, info, band):
+    """底部预留带内的右下角紧凑图签，完全不与电路内容重叠。"""
+    ink = '#000000'
+    tb_w = min(180.0, max(120.0, round(width * 0.28)))
+    tb_h = 22.0
+    x2 = width - margin
+    y2 = height - margin - 3.0
+    y1 = y2 - tb_h
+    x1 = x2 - tb_w
+    split = y1 + tb_h * 0.5
+    page_w = 34.0
+    canvas.rect(x1, y1, x2, y2, ink, 0.6, '#ffffff')
+    canvas.lines([(x1, split), (x2, split)], ink, 0.35)
+    canvas.lines([(x2 - page_w, split), (x2 - page_w, y2)], ink, 0.35)
+    canvas.lines([(x2 - page_w, y1), (x2 - page_w, split)], ink, 0.35)
+    title = str(info.get('title') or 'Schematic')
+    design = str(info.get('design') or title)
+    page = str(info.get('page') or '1 / 1')
+    rev = str(info.get('rev') or 'A')
+    pad = 3.0
+    title_em = _fit_em(title, 6.4, tb_w - page_w - 2 * pad)
+    canvas.text(x1 + pad, y2 - 3.2, title, title_em, ink, 'sans', bold=True)
+    canvas.text(x2 - page_w / 2, y2 - 3.2, page, _fit_em(page, 6.0, page_w - 2 * pad), ink, 'sans', anchor='middle')
+    canvas.text(x1 + pad, y1 + 3.4, design, _fit_em(design, 5.4, tb_w - page_w - 2 * pad), ink, 'sans')
+    canvas.text(
+        x2 - page_w / 2,
+        y1 + 3.4,
+        f'REV {rev}',
+        _fit_em(f'REV {rev}', 5.6, page_w - 2 * pad),
+        ink,
+        'sans',
+        anchor='middle',
+    )
+
+
+def render_plan(plan, target, scale=None, margin=20, title_block=False, title_info=None, **canvas_options):
     """渲染为 .svg 或 .png；PNG 默认仿原生（gdi，需要 Pillow），否则用 resvg-py 或 Pillow。"""
     scale, canvas_options = pick_renderer(target, scale, canvas_options, NATIVE_LOOK)
     x1, y1, x2, y2 = _bounds(plan)
     # 平移量取整到像素：计划坐标到像素的小数部分与取景无关，栅格对齐只取决于坐标本身（和原生一致）。
     shift = tuple(math.floor((v - margin) * scale) / scale for v in (x1, y1))
-    width, height = x2 + margin - shift[0], y2 + margin - shift[1]
+    band = 30 if title_block else 0
+    width, height = x2 + margin - shift[0], y2 + margin + band - shift[1]
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     canvas = open_canvas(target, width, height, scale, '#ffffff', y_up=False, **canvas_options)
@@ -249,6 +297,8 @@ def render_plan(plan, target, scale=None, margin=20, **canvas_options):
             x, baseline, em = text_origin(label)
             value = display_text(element, label['FieldName'])
             canvas.text(x - shift[0] + nudge, baseline - shift[1], value, em, TEXT, 'sans')
+    if title_block:
+        _title_block(canvas, width, height, margin, title_info or {}, band)
     if canvas.renderer == 'gdi':
         # PSIM 原生导出以墨迹范围为准，四周各留 30 像素。
         canvas.crop_to_ink(NATIVE_MARGIN_PX)
@@ -268,4 +318,7 @@ def render_file(source, target, scale=None, **canvas_options):
     source = Path(source)
     if source.suffix.lower() != '.json':
         raise ValueError('便携渲染读取建模计划 JSON；psimsch 是 PSIM 私有二进制格式，需在 Windows 上原生导出')
-    return render_plan(json.loads(source.read_text(encoding='utf-8-sig')), target, scale, **canvas_options)
+    plan = json.loads(source.read_text(encoding='utf-8-sig'))
+    title = str(plan.get('name') or source.stem)
+    info = {'title': title, 'design': str(plan.get('name') or source.stem), 'page': '1 / 1', 'rev': 'A'}
+    return render_plan(plan, target, scale, title_block=True, title_info=info, **canvas_options)

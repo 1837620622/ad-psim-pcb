@@ -680,10 +680,10 @@ class AuditFixV241RegressionTests(unittest.TestCase):
         plan = json.loads(self.GOOD_AD.read_text(encoding='utf-8'))
         sheet = next(s for s in plan['sheets'] if s.get('name') == '06_AuxPSU')
         v15 = [lbl for lbl in sheet['labels'] if lbl['name'] == 'VCC_15V']
-        self.assertEqual(v15, [{'name': 'VCC_15V', 'at': [550, 310]}])
-        # C11 -> U21.IN 导线合并为一段，唯一标号锚在导线中段 [550, 310]
-        self.assertIn([[500, 310], [590, 310]], sheet['wires'])
-        self.assertIn([[590, 310], 'U21.1'], sheet['wires'])
+        self.assertEqual(v15, [{'name': 'VCC_15V', 'at': [570, 340]}])
+        # C11 -> U21.IN 导线合并为一段，唯一标号锚在导线中段 [570, 340]
+        self.assertIn([[520, 340], [610, 340]], sheet['wires'])
+        self.assertIn([[610, 340], 'U21.1'], sheet['wires'])
         na = _load(AD, 'native_ad')
         cl = _load(AD, 'check_layout')
         one = {
@@ -887,6 +887,166 @@ class AuditFixV241RegressionTests(unittest.TestCase):
         self.assertLess(min(ticks3), 0.0)
         first, _last, _t, _step = wf._ticks(0.0, 1e-24)
         self.assertGreaterEqual(first, 0.0)
+
+
+class AuditFixV242RegressionTests(unittest.TestCase):
+    """H1（PCB 位号避让器件体）/ H2（图签）/ M2（图幅留白平衡）回归测试。"""
+
+    GOOD_AD = ROOT / 'skills' / 'ad-schematic' / 'assets' / 'charger-7kw' / 'good-plan.json'
+    GOOD_PCB = ROOT / 'skills' / 'ad-pcb' / 'assets' / 'charger-7kw' / 'pcb-good.json'
+
+    def test_h1_pcb_labels_avoid_all_other_component_bodies(self):
+        pr = _load(PCB, 'pcb_render')
+        good = json.loads(self.GOOD_PCB.read_text(encoding='utf-8'))
+        scale = 5.0
+        k = scale / 5.0
+        scene = pr._build_scene(good, None, scale)
+        items = scene['items']
+        comp_rects = [it for it in items if it[0] == 'rect' and it[5].get('comp')]
+        comp_boxes = {c['ref']: (r[1], r[2], r[3], r[4]) for c, r in zip(good['components'], comp_rects)}
+        self.assertEqual(len(comp_boxes), len(good['components']))
+        labels = []
+        for it in items:
+            if it[0] == 'text' and it[4].get('halo'):
+                tw = pr._text_w(it[3], it[4]['size'])
+                th = it[4]['size'] + 2.5 * k
+                cx, cy = it[1], it[2]
+                labels.append(
+                    (
+                        it[3],
+                        (cx - tw / 2 - 1.2 * k, cy - th / 2 - 1.2 * k, cx + tw / 2 + 1.2 * k, cy + th / 2 + 1.2 * k),
+                    )
+                )
+        self.assertGreaterEqual(len(labels), 120)
+
+        def hit(a, b):
+            return not (a[2] < b[0] or a[0] > b[2] or a[3] < b[1] or a[1] > b[3])
+
+        non_self = [
+            (ref, other) for ref, box in labels for other, cbox in comp_boxes.items() if other != ref and hit(box, cbox)
+        ]
+        self.assertEqual(non_self, [], f'位号仍压进其他器件体：{non_self[:8]}')
+        self.assertEqual(
+            sum(1 for i in range(len(labels)) for j in range(i + 1, len(labels)) if hit(labels[i][1], labels[j][1])), 0
+        )
+        slot_boxes = []
+        for it in items:
+            if it[0] in ('text', 'rottext') and it[4].get('halo_dark'):
+                cx, cy, fs = it[1], it[2], it[4]['size']
+                hl, ht = pr._text_w(it[3], fs) / 2 + 2 * k, fs * 0.75 + 2 * k
+                slot_boxes.append(
+                    (cx - ht, cy - hl, cx + ht, cy + hl) if it[0] == 'rottext' else (cx - hl, cy - ht, cx + hl, cy + ht)
+                )
+        self.assertTrue(slot_boxes)
+        self.assertEqual([(ref, 'slot') for ref, box in labels if any(hit(box, sb) for sb in slot_boxes)], [])
+        track_lines = [
+            (it[1], it[2], it[3], it[4])
+            for it in items
+            if it[0] == 'line' and isinstance(it[5], dict) and it[5].get('stroke') in (pr.TOP_COLOR, pr.BOT_COLOR)
+        ]
+        vias = [
+            (it[1], it[2], it[3])
+            for it in items
+            if it[0] == 'circle' and isinstance(it[4], dict) and it[4].get('fill') == pr.VIA_RING
+        ]
+        for ref, box in labels:
+            self.assertFalse(any(pr._seg_hits_rect((x1, y1), (x2, y2), box) for x1, y1, x2, y2 in track_lines), ref)
+            self.assertFalse(any(hit(box, (vx - vr, vy - vr, vx + vr, vy + vr)) for vx, vy, vr in vias), ref)
+        hidden = scene['hidden_labels']
+        self.assertGreater(len(hidden), 0)
+        with tempfile.TemporaryDirectory() as td:
+            res = pr.render_pcb_svg(good, Path(td) / 'good.svg', scale=scale)
+            self.assertEqual(res['hidden_labels'], hidden)
+            self.assertIn(
+                f'{len(hidden)} designator(s) hidden to avoid overlap', Path(res['render']).read_text(encoding='utf-8')
+            )
+
+    def test_h2_title_block_clear_of_content_on_all_ad_sheets_and_psim_plans(self):
+        r = _load(AD, 'render')
+        na = _load(AD, 'native_ad')
+        cl = _load(AD, 'check_layout')
+        plan = json.loads(self.GOOD_AD.read_text(encoding='utf-8'))
+        n = len(plan['sheets'])
+        for idx, s in enumerate(plan['sheets'], 1):
+            one = dict(
+                s,
+                units=s.get('units', plan.get('units', '10mil')),
+                grid=s.get('grid', plan.get('grid', 10)),
+                libraries=s.get('libraries', plan.get('libraries', [])),
+            )
+            res, _, _ = cl.check_records(na.build(one).records, one.get('pin_map'), grid=one['grid'])
+            x1, y1, x2, y2 = res['metrics']['content_box']
+            w, h = s['canvas']
+            tb_w, tb_h = r._title_block_size(w, h)
+            tb = (w - 20 - tb_w, 20, w - 20, 20 + tb_h)
+            overlap = not (x2 < tb[0] or x1 > tb[2] or y2 < tb[1] or y1 > tb[3])
+            self.assertFalse(overlap, f'{s["name"]} 电路内容与图签重叠')
+            for note in s.get('notes', []):
+                nx1, ny1, nx2, ny2 = note['rect']
+                self.assertTrue(nx2 < tb[0] or nx1 > tb[2] or ny2 < tb[1] or ny1 > tb[3], s['name'])
+            if s['name'] == '01_PFC':
+                with tempfile.TemporaryDirectory() as td:
+                    svg = Path(td) / 'pfc.svg'
+                    r.render_records(
+                        na.build(one).records,
+                        svg,
+                        title_block=True,
+                        title_info={
+                            'title': s['name'],
+                            'design': plan['name'],
+                            'page': f'{idx} / {n}',
+                            'rev': 'A',
+                        },
+                    )
+                    text = svg.read_text(encoding='utf-8')
+                for token in ('SHEET TITLE', '01_PFC', 'Charger_7kW_Module', '2 / 11', 'REV'):
+                    self.assertIn(token, text)
+        pr = _load(PSIM, 'render')
+        for src in (
+            ROOT / 'skills/psim-simulation/assets/rc-filter-plan.json',
+            ROOT / 'skills/psim-simulation/assets/charger-7kw/charger-7kw-plan.json',
+        ):
+            p = json.loads(src.read_text(encoding='utf-8'))
+            x1, y1, x2, y2 = pr._bounds(p)
+            with tempfile.TemporaryDirectory() as td:
+                svg = Path(td) / 'p.svg'
+                res = pr.render_file(src, svg)
+                text = Path(res['render']).read_text(encoding='utf-8')
+            self.assertIn('REV A', text)
+            self.assertIn('1 / 1', text)
+            # 标题栏位于电路内容下方新增的预留带内，不与内容相碰
+            shift_y = math.floor((y1 - 20) * 4.0) / 4.0
+            height = y2 + 20 + 30 - shift_y
+            tb_y1 = height - 20 - 3.0 - 22.0
+            self.assertGreaterEqual(tb_y1, y2 - shift_y)
+
+    def test_m2_good_plan_balanced_margins_and_clean_checks(self):
+        na = _load(AD, 'native_ad')
+        cl = _load(AD, 'check_layout')
+        plan = json.loads(self.GOOD_AD.read_text(encoding='utf-8'))
+        self.assertEqual(len(plan['sheets']), 11)
+        for s in plan['sheets']:
+            one = dict(
+                s,
+                units=s.get('units', plan.get('units', '10mil')),
+                grid=s.get('grid', plan.get('grid', 10)),
+                libraries=s.get('libraries', plan.get('libraries', [])),
+            )
+            res, _, _ = cl.check_records(na.build(one).records, one.get('pin_map'), grid=one['grid'])
+            self.assertEqual(res['summary']['errors'], 0, s['name'])
+            self.assertEqual(res['summary']['warnings'], 0, s['name'])
+            margins = res['metrics']['margins_left_bottom_right_top']
+            self.assertGreaterEqual(min(margins), 30, f'{s["name"]} margins={margins}')
+            self.assertLessEqual(max(margins) - min(margins), 30, f'{s["name"]} margins={margins}')
+            self.assertGreaterEqual(margins[1], 50, f'{s["name"]} 底部留白不足以放图签：{margins}')
+            self.assertGreaterEqual(res['metrics']['fill_ratio'], 0.55, s['name'])
+        sys.path.insert(0, str(AD))
+        try:
+            result = cl.check_plan(plan)
+        finally:
+            sys.path.remove(str(AD))
+        self.assertEqual(result['summary']['errors'], 0)
+        self.assertEqual(result['summary']['warnings'], 0)
 
 
 if __name__ == '__main__':
