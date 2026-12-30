@@ -56,8 +56,11 @@ def _pin_hot_ends(records):
         elif rk == '18':
             px, py = _coord(row, 'LOCATION.X'), _coord(row, 'LOCATION.Y')
             w = _scaled(row.get('WIDTH', 60))
+            style = int(float(row.get('STYLE', 0) or 0))
+            # STYLE 4–7 为纵向端口（与 design_ingest 的 RECORD=18 端点规则一致）
+            end = (px, py + w) if style in (4, 5, 6, 7) else (px + w, py)
             pins[(px, py)].add('R')
-            pins[(px + w, py)].add('L')
+            pins[end].add('L')
         elif rk == '16' and 'OWNERINDEX' in row:
             oi = int(row['OWNERINDEX']) + 1
             if oi in sym_map:

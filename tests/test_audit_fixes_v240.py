@@ -266,6 +266,68 @@ class AdAuditV240Tests(unittest.TestCase):
         self.assertEqual(len(diags), 1)
         self.assertEqual(out[0]['WEIGHT'], str(len(out) - 1))
 
+    def test_m1_case_insensitive_label_and_hierarchy_port(self):
+        cl = _load(AD, 'check_layout')
+        na = _load(AD, 'native_ad')
+        plan = {
+            'name': 'CaseTest',
+            'units': '10mil',
+            'grid': 10,
+            'canvas': [420, 240],
+            'parts': [
+                {'kind': 'R', 'ref': 'R1', 'value': '10k', 'at': [180, 150]},
+                {'kind': 'R', 'ref': 'R2', 'value': '10k', 'at': [320, 150]},
+            ],
+            'wires': [[[140, 150], 'R1.1'], [[280, 150], 'R2.1']],
+            'labels': [{'name': 'VIN', 'at': [140, 150]}, {'name': 'vin', 'at': [280, 150]}],
+        }
+        sys.path.insert(0, str(AD))
+        try:
+            res, _, _ = cl.check_records(na.build(plan).records)
+        finally:
+            sys.path.remove(str(AD))
+        nets = {}
+        for item in res['predicted_netlist']:
+            net, ref, pin = item.split('|')
+            nets[f'{ref}.{pin}'] = net
+        self.assertEqual(nets['R1.1'], nets['R2.1'])
+        ok = {
+            'name': 'H',
+            'units': '10mil',
+            'grid': 10,
+            'sheets': [
+                {
+                    'name': 'Top',
+                    'sheet_symbols': [{'name': 'Child', 'filename': 'Child.SchDoc', 'entries': [{'name': 'VCC'}]}],
+                },
+                {'name': 'Child', 'ports': [{'name': 'vcc'}]},
+            ],
+        }
+        hier = cl.check_hierarchy(ok)
+        self.assertEqual((hier['errors'], hier['warnings']), (0, 0), hier['findings'])
+        ok['sheets'][1]['ports'] = [{'name': 'gnd'}]
+        bad = cl.check_hierarchy(ok)
+        self.assertEqual({f['code'] for f in bad['findings']}, {'SHEET_ENTRY_UNMATCHED', 'CHILD_PORT_UNUSED'})
+        self.assertIn('gnd', next(f['message'] for f in bad['findings'] if f['code'] == 'CHILD_PORT_UNUSED'))
+
+    def test_l2_tidy_wires_vertical_port_end(self):
+        tw = _load(AD, 'tidy_wires')
+        recs = [
+            {'RECORD': '0', 'WEIGHT': '3'},
+            {'RECORD': '18', 'LOCATION.X': '100', 'LOCATION.Y': '50', 'WIDTH': '60', 'STYLE': '5', 'NAME': 'VCC'},
+            {'RECORD': '27', 'LOCATIONCOUNT': '2', 'X1': '100', 'Y1': '60', 'X2': '100', 'Y2': '200'},
+            {'RECORD': '27', 'LOCATIONCOUNT': '2', 'X1': '100', 'Y1': '50', 'X2': '200', 'Y2': '50'},
+        ]
+        out = tw.tidy(recs)
+        wires = [r for r in out if r.get('RECORD') == '27']
+        vertical = sorted(
+            ((r['Y1'], r['Y2']) for r in wires if r['X1'] == r['X2'] == '100'), key=lambda pair: int(pair[0])
+        )
+        self.assertEqual(vertical, [('60', '110'), ('110', '200')])
+        horizontal = [(r['X1'], r['X2']) for r in wires if r['Y1'] == r['Y2'] == '50']
+        self.assertEqual(horizontal, [('100', '200')])
+        self.assertTrue(any(r.get('LOCATION.X') == '100' and r.get('LOCATION.Y') == '110' for r in out))
+
     def test_schdoc_utf8_fallback_and_pin_length_frac(self):
         sc = _load(AD, 'schdoc')
         blob = sc.encode({'RECORD': '4', 'TEXT': 'TI® TM™'})
@@ -379,6 +441,12 @@ class PcbAuditV240Tests(unittest.TestCase):
         codes = {f['code'] for f in rep['findings']}
         self.assertIn('PCB_TRACE_TOO_NARROW', codes)
         self.assertIn('PCB_COPPER_TO_EDGE', codes)
+
+    def test_l1_parse_ohms_bare_lowercase_milli(self):
+        pr = _load(PCB, 'pcb_review')
+        for text, want in {'4.7 m': 4.7e-3, '1.5 m': 1.5e-3, '100m': 0.1, '5 mΩ': 5e-3}.items():
+            self.assertAlmostEqual(pr._parse_ohms(text), want, places=9, msg=text)
+        self.assertAlmostEqual(pr._parse_ohms('1M'), 1e6)
 
     def test_pcb_ingest_pnp_preamble_and_kicad_copy_parity(self):
         pi = _load(PCB, 'pcb_ingest')
@@ -531,6 +599,17 @@ class SiUnitsAndRoundedBoardAuditV240Tests(unittest.TestCase):
             ps = _load(folder, 'params_sync')
             for text, want in cases.items():
                 self.assertAlmostEqual(ps.parse_si(text), want, places=12, msg=f'{folder.name}: {text!r}')
+        copies = [folder / 'params_sync.py' for folder in (AD, PCB, PSIM)]
+        self.assertEqual(len({p.read_bytes() for p in copies}), 1, '三份 params_sync.py 必须字节一致')
+
+    def test_l4_parse_si_kvdc_kvac_in_all_three_copies(self):
+        for folder in (AD, PCB, PSIM):
+            ps = _load(folder, 'params_sync')
+            self.assertAlmostEqual(ps.parse_si('100 kVDC'), 100000.0, msg=folder.name)
+            self.assertAlmostEqual(ps.parse_si('10 kVAC'), 10000.0, msg=folder.name)
+            self.assertAlmostEqual(ps.parse_si('4.7uF, 16V'), 4.7e-6, msg=folder.name)
+            self.assertAlmostEqual(ps.parse_si('2.2nF Y1'), 2.2e-9, msg=folder.name)
+            self.assertAlmostEqual(ps.parse_si('10k (5%)'), 10e3, msg=folder.name)
         copies = [folder / 'params_sync.py' for folder in (AD, PCB, PSIM)]
         self.assertEqual(len({p.read_bytes() for p in copies}), 1, '三份 params_sync.py 必须字节一致')
 

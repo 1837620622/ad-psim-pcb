@@ -240,6 +240,10 @@ def _parse_ohms(val):
     m_milli = _re.fullmatch(r'([-+]?(?:\d+\.?\d*|\.\d+))\s*m\s*(?:Ω|[Oo][Hh][Mm])', raw)
     if m_milli:
         return float(m_milli.group(1)) * 1e-3
+    # 裸小写 m（如 '4.7 m'、'100m'）同样表示毫欧，与 params_sync.parse_si 一致
+    m_bare = _re.fullmatch(r'([-+]?(?:\d+\.?\d*|\.\d+))\s*m', raw)
+    if m_bare:
+        return float(m_bare.group(1)) * 1e-3
     s = raw.upper().replace('Ω', '').replace('OHM', '').replace(' ', '')
     if not s:
         return None

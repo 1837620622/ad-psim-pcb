@@ -639,7 +639,8 @@ def check_records(records, pin_map=None, grid=10):
         for n, item in enumerate(items):
             key = (kind, n)
             finder.find(key)
-            names[item['name']].append(key)
+            # AD 同类网络标号/端口名大小写不敏感（与 design_ingest 一致）
+            names[item['name'].upper()].append(key)
             hits = segments_at(item['at'])
             for j in hits:
                 finder.union(key, ('w', j))
@@ -658,7 +659,7 @@ def check_records(records, pin_map=None, grid=10):
     for n, sp in enumerate(model.get('sch_ports', [])):
         key = ('schport', n)
         finder.find(key)
-        names[sp['name']].append(key)
+        names[sp['name'].upper()].append(key)
         for anc in (sp['at'], sp['end']):
             for j in segments_at(anc):
                 finder.union(key, ('w', j))
@@ -1093,7 +1094,7 @@ def check_hierarchy(plan):
     ports_by_file = {}
     for s in sheets:
         fname = f'{s.get("name", "")}.SchDoc'.lower()
-        ports_by_file[fname] = {p['name']: p for p in s.get('ports', [])}
+        ports_by_file[fname] = {str(p['name']).upper(): p for p in s.get('ports', [])}
 
     for s in sheets:
         sname = s.get('name', 'Sheet')
@@ -1114,8 +1115,9 @@ def check_hierarchy(plan):
             entry_names = set()
             for entry in sym.get('entries', []):
                 ename = entry['name']
-                entry_names.add(ename)
-                if ename not in target_ports:
+                ekey = str(ename).upper()
+                entry_names.add(ekey)
+                if ekey not in target_ports:
                     findings.append(
                         {
                             'severity': 'error',
@@ -1124,7 +1126,8 @@ def check_hierarchy(plan):
                             'hint': f'在子页 {target} 中补放同名 Port {ename}。',
                         }
                     )
-            for pname in sorted(set(target_ports) - entry_names):
+            for pkey in sorted(set(target_ports) - entry_names):
+                pname = target_ports[pkey].get('name', pkey)
                 findings.append(
                     {
                         'severity': 'warning',

@@ -115,6 +115,8 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 | PSIM 2026 7kW 谐振 CLLC 级 | PSIM 2026.0.0.7209，Windows | `check --strict` 0 error / 0 warning；`review` 正常版 `must_fix: 0`、埋错版 `must_fix: 6`；此前 5ms 稳态真机仿真（含副边续流复位二极管 `D2`）测得 `V_SW = -1.21~451.21V`、`V_OUT = 547.04~549.86V`（mean **548.47V**，纹波 **2.82V / 0.51%**） |
 | 波形分析与热损扫工况 | Python 3.12 | `analyze_waveform.py` 支持纯标准库 DFT 2–40 次谐波 `THDi`/`DPF`、纹波、逐开关 `ZVS`、单信号统计与多页 `.xlsx`；`sweep.py` 支持 36 工况矩阵并已实测生成 `sweep_summary.xlsx` |
 
+> 注：上表为 v2.0.0 当时记录；当前复核实测 `pcb-faulty.json` 审板为 `must_fix: 11, suggest: 1`（不带 `--sch-ir`；加 `--sch-ir` 时另含 2 条原理图核对必改，`must_fix: 13`）。
+
 ### 明确未在原生环境验证的项 / Explicitly Unverified Items
 
 - **`ExportProject.pas`**：v2.0.0 阶段在 AD 26.4.1 实机运行曾超时无 `status.txt`；**已在 v2.1.0–v2.2.0 修复并在 AD 26.4.1 真机跑通**（见顶部最新验证表：11 页 / 172 器件 / 141 展平网 / 0 ERC）。
