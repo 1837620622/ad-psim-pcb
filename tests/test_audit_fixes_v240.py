@@ -487,5 +487,108 @@ class SharedCliMcpReleaseV240Tests(unittest.TestCase):
             self.assertEqual(re.search(r"'version': '([^']+)'", txt).group(1), '2.4.0')
 
 
+def _kicad_line(p1, p2):
+    return (
+        f'(gr_line (start {p1[0]} {p1[1]}) (end {p2[0]} {p2[1]}) '
+        '(stroke (width 0.15) (type solid)) (layer "Edge.Cuts"))'
+    )
+
+
+def _kicad_arc(p_start, p_mid, p_end):
+    return (
+        f'(gr_arc (start {p_start[0]} {p_start[1]}) (mid {p_mid[0]} {p_mid[1]}) '
+        f'(end {p_end[0]} {p_end[1]}) (stroke (width 0.15) (type solid)) (layer "Edge.Cuts"))'
+    )
+
+
+def _arc_pt(cx, cy, radius, deg):
+    rad = math.radians(deg)
+    return (round(cx + radius * math.cos(rad), 4), round(cy + radius * math.sin(rad), 4))
+
+
+def _write_kicad_pcb(folder, items):
+    pcb = Path(folder) / 'audit.kicad_pcb'
+    pcb.write_text('(kicad_pcb\n' + '\n'.join(items) + '\n)\n', encoding='utf-8')
+    return pcb
+
+
+class SiUnitsAndRoundedBoardAuditV240Tests(unittest.TestCase):
+    def test_parse_si_spaced_prefix_and_unit_in_all_three_copies(self):
+        cases = {
+            '4.7 kΩ': 4.7e3,
+            '10 kΩ': 10e3,
+            '100 nF': 100e-9,
+            '10 uH': 10e-6,
+            '1 MΩ': 1e6,
+            '470 μF': 470e-6,
+            '5 mΩ': 5e-3,
+            '4.7kΩ': 4.7e3,
+            '10k (5%)': 10e3,
+            '4.7uF, 16V': 4.7e-6,
+            '4k7': 4.7e3,
+        }
+        for folder in (AD, PCB, PSIM):
+            ps = _load(folder, 'params_sync')
+            for text, want in cases.items():
+                self.assertAlmostEqual(ps.parse_si(text), want, places=12, msg=f'{folder.name}: {text!r}')
+        copies = [folder / 'params_sync.py' for folder in (AD, PCB, PSIM)]
+        self.assertEqual(len({p.read_bytes() for p in copies}), 1, '三份 params_sync.py 必须字节一致')
+
+    def test_pcb_review_parse_ohms_spaced_and_milli_units(self):
+        pr = _load(PCB, 'pcb_review')
+        cases = {
+            '4.7 kΩ': 4700.0,
+            '10 kΩ': 10000.0,
+            '1 MΩ': 1e6,
+            '5 mΩ': 0.005,
+            '4.7kΩ': 4700.0,
+            '10k (5%)': 10000.0,
+            '4k7': 4700.0,
+        }
+        for text, want in cases.items():
+            self.assertAlmostEqual(pr._parse_ohms(text), want, places=9, msg=text)
+
+    def test_rounded_board_outline_with_inner_slot(self):
+        kpi = _load(PCB, 'kicad_pcb_ingest')
+        edges = [
+            _kicad_line((5, 0), (75, 0)),
+            _kicad_arc((75, 0), _arc_pt(75, 5, 5, -45), (80, 5)),
+            _kicad_line((80, 5), (80, 55)),
+            _kicad_arc((80, 55), _arc_pt(75, 55, 5, 45), (75, 60)),
+            _kicad_line((75, 60), (5, 60)),
+            _kicad_arc((5, 60), _arc_pt(5, 55, 5, 135), (0, 55)),
+            _kicad_line((0, 55), (0, 5)),
+            _kicad_arc((0, 5), _arc_pt(5, 5, 5, 225), (5, 0)),
+            '(gr_rect (start 39 20) (end 41 40) (stroke (width 0.15) (type solid)) (layer "Edge.Cuts"))',
+            '(footprint "Resistor_SMD:R_0805" (layer "F.Cu") (at 38 30 0) (property "Reference" "R1") '
+            '(property "Value" "10 kΩ") (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu")) '
+            '(pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu")))',
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            board = kpi.ingest_kicad_pcb(_write_kicad_pcb(td, edges))
+        self.assertAlmostEqual(board['board']['width_mm'], 80.0, places=2)
+        self.assertAlmostEqual(board['board']['height_mm'], 60.0, places=2)
+        self.assertEqual(len(board['slots']), 1)
+        self.assertAlmostEqual(board['slots'][0]['width_mm'], 2.0, places=2)
+        r1 = next(c for c in board['components'] if c['ref'] == 'R1')
+        self.assertAlmostEqual(r1['x_mm'], 38.0, places=3)
+        self.assertAlmostEqual(r1['y_mm'], 30.0, places=3)
+
+    def test_arc_extreme_not_on_start_mid_end(self):
+        kpi = _load(PCB, 'kicad_pcb_ingest')
+        # 圆心 (50,25)、半径 10，圆弧经 150°→110°→30°，最高点 (50,35) 不在 start/mid/end 三点上
+        edges = [
+            _kicad_line((41.34, 30), (20, 30)),
+            _kicad_line((20, 30), (20, 10)),
+            _kicad_line((20, 10), (58.66, 10)),
+            _kicad_line((58.66, 10), (58.66, 30)),
+            _kicad_arc(_arc_pt(50, 25, 10, 150), _arc_pt(50, 25, 10, 110), _arc_pt(50, 25, 10, 30)),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            board = kpi.ingest_kicad_pcb(_write_kicad_pcb(td, edges))
+        self.assertAlmostEqual(board['board']['width_mm'], 38.66, places=2)
+        self.assertAlmostEqual(board['board']['height_mm'], 25.0, places=2)
+
+
 if __name__ == '__main__':
     unittest.main()

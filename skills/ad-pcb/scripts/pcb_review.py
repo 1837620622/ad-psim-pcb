@@ -235,7 +235,12 @@ def _slot_separates(a, b, c, d, slots, width1=0.0, width2=0.0, min_creepage_mm=0
 def _parse_ohms(val):
     import re as _re
 
-    s = str(val or '').strip().upper().replace('Ω', '').replace('OHM', '').replace(' ', '')
+    raw = str(val or '').strip()
+    # 小写 m 紧邻 Ω/Ohm 时为毫欧（'5 mΩ' → 0.005），须在转大写前识别，否则会被当成兆欧
+    m_milli = _re.fullmatch(r'([-+]?(?:\d+\.?\d*|\.\d+))\s*m\s*(?:Ω|[Oo][Hh][Mm])', raw)
+    if m_milli:
+        return float(m_milli.group(1)) * 1e-3
+    s = raw.upper().replace('Ω', '').replace('OHM', '').replace(' ', '')
     if not s:
         return None
     # 科学计数法或带单位后缀：1e6 / 4.7e3 / 4.7k / 470R / 1M

@@ -114,6 +114,42 @@ def _fp_role(ref, fp_name, val=''):
     return ''
 
 
+def _circle_from_3pts(p1, p2, p3):
+    """由三点（KiCad arc 的 start/mid/end）求圆心，共线时返回 None。"""
+    (ax, ay), (bx, by), (cx, cy) = p1, p2, p3
+    d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-12:
+        return None
+    a2, b2, c2 = ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy
+    ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d
+    uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d
+    return ux, uy
+
+
+def _arc_extreme_points(center, radius, p_start, p_mid, p_end):
+    """返回圆弧（从 start 经 mid 扫到 end）实际覆盖的四向极值点，不只是三点本身。"""
+    import math
+
+    cx, cy = center
+    tau = 2.0 * math.pi
+    a0 = math.atan2(p_start[1] - cy, p_start[0] - cx)
+    am = math.atan2(p_mid[1] - cy, p_mid[0] - cx)
+    a1 = math.atan2(p_end[1] - cy, p_end[0] - cx)
+    ccw_span = (a1 - a0) % tau
+    ccw_mid = (am - a0) % tau
+    if ccw_mid <= ccw_span:
+        lo, hi = a0, a0 + ccw_span
+    else:
+        lo, hi = a0 - (tau - ccw_span), a0
+    pts = [p_start, p_end]
+    step = math.pi / 2.0
+    for k in range(math.floor(lo / step), math.ceil(hi / step) + 1):
+        a = k * step
+        if lo - 1e-9 <= a <= hi + 1e-9:
+            pts.append((cx + radius * math.cos(a), cy + radius * math.sin(a)))
+    return pts
+
+
 def _closed_line_loops(lines, tol=0.05):
     """将 Edge.Cuts 线段拼合为闭合环路，返回 [(minx, miny, maxx, maxy), ...]。"""
     unused = list(lines)
@@ -200,11 +236,21 @@ def ingest_kicad_pcb(path):
     for ga in _find_all(tree, 'gr_arc'):
         lay = _find_one(ga, 'layer')
         if lay and len(lay) >= 2 and lay[1] == 'Edge.Cuts':
+            pts = {}
             for tag in ('start', 'mid', 'end'):
                 pt = _find_one(ga, tag)
                 if pt and len(pt) >= 3:
-                    edge_xs.append(float(pt[1]))
-                    edge_ys.append(float(pt[2]))
+                    pts[tag] = (float(pt[1]), float(pt[2]))
+            for px, py in pts.values():
+                edge_xs.append(px)
+                edge_ys.append(py)
+            if len(pts) == 3:
+                center = _circle_from_3pts(pts['start'], pts['mid'], pts['end'])
+                if center is not None:
+                    r = math.hypot(pts['start'][0] - center[0], pts['start'][1] - center[1])
+                    for px, py in _arc_extreme_points(center, r, pts['start'], pts['mid'], pts['end']):
+                        edge_xs.append(px)
+                        edge_ys.append(py)
     for gc in _find_all(tree, 'gr_circle'):
         lay = _find_one(gc, 'layer')
         if lay and len(lay) >= 2 and lay[1] == 'Edge.Cuts':
@@ -218,8 +264,26 @@ def ingest_kicad_pcb(path):
 
     line_loops = _closed_line_loops(edge_lines)
     all_shapes = edge_rects + line_loops
+    # 全部 Edge.Cuts 图元（含圆弧/圆极值点）的整体外包络
+    env_box = (min(edge_xs), min(edge_ys), max(edge_xs), max(edge_ys)) if edge_xs and edge_ys else None
     # 最大包围矩形作为外板框，其余细长内环识别为机械隔离槽
     outer_box = max(all_shapes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])) if all_shapes else None
+    # 圆角板框由 gr_line + gr_arc 分段，直线拼不成闭合环路，内部矩形槽会被误当成外框；
+    # 当整体外包络明显大于最大闭合环路时，以整体外包络作为板框，内部闭合矩形保留为槽。
+    if env_box is not None:
+        if outer_box is None:
+            outer_box = env_box
+        else:
+            env_area = (env_box[2] - env_box[0]) * (env_box[3] - env_box[1])
+            box_area = (outer_box[2] - outer_box[0]) * (outer_box[3] - outer_box[1])
+            extends = (
+                env_box[0] < outer_box[0] - 0.01
+                or env_box[1] < outer_box[1] - 0.01
+                or env_box[2] > outer_box[2] + 0.01
+                or env_box[3] > outer_box[3] + 0.01
+            )
+            if extends and env_area > box_area * 1.1:
+                outer_box = env_box
     min_x = outer_box[0] if outer_box else (min(edge_xs) if edge_xs else 0.0)
     min_y = outer_box[1] if outer_box else (min(edge_ys) if edge_ys else 0.0)
     max_x = outer_box[2] if outer_box else (max(edge_xs) if edge_xs else 240.0)

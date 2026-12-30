@@ -115,6 +115,8 @@ def parse_si(text):
         return None
     # 去掉斜杠后的耐压描述及括号/空格后的精度、材质、安规后缀
     s = s.split('/', 1)[0].strip()
+    # 合并数值与 SI 词头/单位之间的空白（如 '4.7 kΩ'、'100 nF'、'470 μF'），避免在空白处误截断
+    s = re.sub(r'(?<=[0-9])\s+(?=[pnuµμmRrKkMG](?:Hz|HZ|hz|Ohm|OHM|ohm|[FHΩfhrRVA])?(?:$|[\s,(]))', '', s)
     s = re.split(r'[\s,(]', s, maxsplit=1)[0].strip()
     if not s:
         return None
