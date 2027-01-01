@@ -27,13 +27,13 @@ python scripts/native_ad.py calc calc_out/ --spec <params.json>
 python scripts/native_ad.py sync-params <params.json> --psim-out synced/params.txt --simulink-out synced/params.m
 ```
 
-通过 `npx` 同样可以无状态透传（示例固定到发布 tag `v2.6.0`，跟随 `main` 最新版可去掉 `#v2.6.0`）：
+通过 `npx` 同样可以无状态透传（示例固定到发布 tag `v2.6.1`，跟随 `main` 最新版可去掉 `#v2.6.1`）：
 
 ```bash
-npx -y github:1837620622/ad-psim-pcb#v2.6.0 ad review <plan.json|.kicad_sch> review_out/
+npx -y github:1837620622/ad-psim-pcb#v2.6.1 ad review <plan.json|.kicad_sch> review_out/
 ```
 
-如宿主偏好工具协议，也可按需启动 stdio MCP：`npx -y github:1837620622/ad-psim-pcb#v2.6.0 mcp --ad-only`（含 19 个 AD 工具；全套件 48 个）。
+如宿主偏好工具协议，也可按需启动 stdio MCP：`npx -y github:1837620622/ad-psim-pcb#v2.6.1 mcp --ad-only`（含 19 个 AD 工具；全套件 48 个）。
 
 ## 本地脚本已证明 vs 客户端/人工必须复核
 

@@ -62,7 +62,7 @@ The Windows native step comes after the offline pre-checks pass. When native res
 
 ## Real outputs
 
-### 7kW SiC DC charger (v2.6.0 · native AD 26.4.1 / PSIM 2026 exports)
+### 7kW SiC DC charger (v2.6.1 · native AD 26.4.1 / PSIM 2026 exports)
 
 Everything below is a native white-background export from **Altium Designer 26.4.1** or **PSIM 2026.0.0.7209**, not a Python-drawn stand-in:
 
@@ -227,7 +227,8 @@ ad-psim-pcb/
 
 ## Validation status and known limits
 
-- Current release **v2.6.0** (2027-01-02): the three skills share one bundled Source Han Sans SC Regular file (SIL OFL 1.1); on machines without Chinese fonts, Pillow previews, PCB review drawings, efficiency plots, waveform plots and the resvg backend use it first for Chinese text; three synced `font_support.py` copies add per-character missing-glyph checks and write `glyph_coverage` into the JSON outputs; both READMEs gain a Chinese-fonts section; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.6.0`. Details in [CHANGELOG.md](CHANGELOG.md).
+- Current release **v2.6.1** (2027-01-02): third-party notices completed: `THIRD_PARTY_NOTICES.md` and the three `skills/*/THIRD_PARTY_NOTICES.md` register the bundled Source Han Sans SC Regular (SIL OFL 1.1) and replace the outdated "no font files are distributed" statement; the `AGENTS.md` no-modify rule gains a narrow allowance for appending entries or correcting statements that contradict the repository; `npm pack` sizes are given as approximations with measurement scope; both READMEs state that the 1124 CJK characters count hanzi, CJK punctuation and fullwidth forms together (1249 distinct characters, 0 missing); the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.6.1`. Details in [CHANGELOG.md](CHANGELOG.md).
+- v2.6.0 (2027-01-02): the three skills share one bundled Source Han Sans SC Regular file (SIL OFL 1.1); on machines without Chinese fonts, Pillow previews, PCB review drawings, efficiency plots, waveform plots and the resvg backend use it first for Chinese text; three synced `font_support.py` copies add per-character missing-glyph checks and write `glyph_coverage` into the JSON outputs; both READMEs gain a Chinese-fonts section; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.6.0`. Details in [CHANGELOG.md](CHANGELOG.md).
 - v2.5.1 (2027-01-02): the SVG preview font fallback chain adds `Source Han Sans SC` (the `sans`/`cjk` chains in the three synced `canvas.py` copies); `waveforms.py`'s `SVG_FONTS` adds `Hiragino Sans GB`, `Noto Sans CJK KR`, `Source Han Sans SC`, `WenQuanYi Zen Hei` and `SimSun`, matching the canvas `sans` chain; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.5.1`. Full list in [CHANGELOG.md](CHANGELOG.md).
 - v2.5.0 (2027-01-01): offline PNG previews (schematic `preflight`, PCB `review`/`render`, PSIM `waveforms`/`sweep`) gain `--scale <factor>`, `--4k` (3840 px wide) and `--dpi <72–600>` (default 96, written into the PNG pHYs chunk), with default output sizes unchanged; `--version` prints the same version JSON as `package.json` in `bin/cli.mjs` and all three `native_*.py`; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.5.0`. Full list in [CHANGELOG.md](CHANGELOG.md).
 - v2.4.2 (2027-01-01): corrects the preview item in the "only the Python standard library" capability list from `SVG/PNG previews` to `SVG previews`; PNG previews still need the optional Pillow or resvg-py, as the Cross-OS bullet in this file and the `compatibility` field of all three `SKILL.md` files already state; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.4.2`.

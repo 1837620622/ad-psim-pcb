@@ -125,6 +125,14 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
 - **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
 
+## v2.6.1 第三方字体声明与文档口径（2027-01-02，Linux 本地门禁）
+
+- **改动**：`THIRD_PARTY_NOTICES.md`（根目录及 `skills/ad-pcb`、`skills/ad-schematic` 逐字节相同）更正「仓库不包含任何字体文件」的过时陈述并新增「内置字体 / Bundled fonts」一节登记 Source Han Sans SC Regular；`skills/psim-simulation/THIRD_PARTY_NOTICES.md` 按简明体例追加同一字体登记；`AGENTS.md` 的「严禁修改」规则补充窄范围说明；`docs/VALIDATION.md` 与 `skills/ad-schematic/assets/fonts/README.md` 的 `npm pack` 字节数改为约数并注明口径；中英文 README 写明 1124 个 CJK 字符的统计口径（汉字、中文标点（U+3000–303F）与全角字符（U+FF00–FFEF）合计；共 1249 个不同字符，缺字 0）。未改动任何代码文件、字体文件与 `LICENSE.txt`。
+- **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.17.8）**：`ruff format --check skills scripts tests`（122 文件）、`ruff check skills scripts tests`（0 告警）、`node --check bin/cli.mjs`、**`320` 项单元测试全部通过**（317 ok / 3 skipped：仅 3 项 Windows 批处理测试）、12 份共享脚本三目录 SHA-256 逐字节一致、`markdownlint-cli2` 34 个 Markdown 0 问题、`npm pack --dry-run` 150 文件且仅含一份字体。
+- **`--version` 实测**：`node bin/cli.mjs --version` 与三份 `native_*.py --version` 均输出 `{"name":"ad-psim-pcb","version":"2.6.1"}`，退出码 0。
+- **`npm pack` 实测（Node 22.11.0 / npm 10.9.0）**：tag v2.6.0 为 150 个成员、压缩后 14,960,571 字节、解压后 19,792,122 字节；tag v2.5.1 为 144 个成员、压缩后 1,153,605 字节、解压后 3,211,563 字节。
+- **仍明确未验证的边界**：本机（Linux）没有 Altium Designer / PSIM / KiCad GUI，Windows/macOS 结果以 CI 为准。
+
 ## v2.6.0 内置中文字体与逐字符缺字报警（2027-01-02，Linux 本地门禁）
 
 - **改动**：新增唯一一份内置字体 `skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf`（16,529,832 字节，SHA-256 `f1d86111…a5637256`）、`LICENSE.txt`（SIL OFL 1.1，4,463 字节）与 `README.md`；新增三份逐字节一致的 `font_support.py`（第 12 个共享脚本）；`canvas.py`、`waveforms.py`、`sweep.py`、`pcb_render.py`、三处 `render.py`/`check_layout.py` 与 `native_*.py` 接入内置字体、逐字符缺字检查与 `glyph_coverage` JSON 字段；`package.json` 的 `files` 加入 `skills/*/assets/fonts/*`，`.gitattributes` 标 `*.otf binary`。

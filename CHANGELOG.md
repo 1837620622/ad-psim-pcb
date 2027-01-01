@@ -1,5 +1,14 @@
 # 更新记录 / Changelog
 
+## [2.6.1] - 2027-01-02
+
+### 第三方字体声明与文档口径
+
+- **第三方声明**：`THIRD_PARTY_NOTICES.md`（根目录与 `skills/ad-pcb`、`skills/ad-schematic` 三份内容一致）把「仓库不包含任何字体文件 / no font files are distributed」的过时陈述改为 Liberation Serif 字体文件本身不随仓库分发，并新增「内置字体 / Bundled fonts」一节登记内置的 Source Han Sans SC Regular（版权声明与保留字体名照 `skills/ad-schematic/assets/fonts/LICENSE.txt` 原文，SIL OFL 1.1，来源 Adobe Source Han Sans 2.005R 发行包 `09_SourceHanSansSC.zip`，路径 `skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf`，SHA-256 `f1d8611151880c6c336aabeac4640ef434fa13cbfbf1ffe82d0a71b2a5637256`，许可全文见同目录 `LICENSE.txt`，未作修改）；`skills/psim-simulation/THIRD_PARTY_NOTICES.md` 按其简明体例追加同一字体的登记。既有条目与许可文本未改动。`AGENTS.md` 的「严禁修改」规则追加窄范围说明：内置第三方组件必须在两份声明中登记，只允许追加条目或更正与仓库实际内容相矛盾的陈述，不得删改既有许可文本。
+- **字节数口径**：`docs/VALIDATION.md` 与 `skills/ad-schematic/assets/fonts/README.md` 的 `npm pack` 体积改为约数：v2.6.0 起 150 个成员、压缩后约 14.96 MB、解压后约 19.79 MB（v2.5.1 为 144 个成员、约 1.15 MB / 约 3.21 MB；字节数随 npm 版本与打包时间略有浮动）。上面 2.6.0 小节里的精确数字是改动未定稿时量的，保留作已发布版本的历史记录；tag v2.6.0 实测为 150 个成员、压缩后 14,960,571 字节、解压后 19,792,122 字节（v2.5.1 的 144 / 1,153,605 / 3,211,563 与记录一致）。
+- **CJK 统计口径**：中英文 README「中文字体 / Chinese fonts」一节写明 1124 个 CJK 字符的统计范围：汉字、中文标点（U+3000–303F）与全角字符（U+FF00–FFEF）合计；三个技能内置文案共 1249 个不同字符，缺字 0。
+- **版本与文档**：`package.json`、`.claude-plugin/plugin.json`、三份 `skills/*/scripts/mcp_server.py` 版本号统一为 `2.6.1`，三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.1`，中英文 README 当前版本条目与 `docs/VALIDATION.md` 同步更新。
+
 ## [2.6.0] - 2027-01-02
 
 ### 内置中文字体与逐字符缺字报警
