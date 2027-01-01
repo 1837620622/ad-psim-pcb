@@ -27,13 +27,13 @@ python scripts/native_psim.py sync-params <params.json> --psim-out synced/params
 python scripts/analyze_waveform.py native.csv --signal V_OUT --signal V_SW --xlsx wave.xlsx
 ```
 
-通过 `npx` 同样可以无状态透传（示例固定到发布 tag `v2.4.1`，跟随 `main` 最新版可去掉 `#v2.4.1`）：
+通过 `npx` 同样可以无状态透传（示例固定到发布 tag `v2.4.2`，跟随 `main` 最新版可去掉 `#v2.4.2`）：
 
 ```bash
-npx -y github:1837620622/ad-psim-pcb#v2.4.1 psim review <plan.json> review_out/
+npx -y github:1837620622/ad-psim-pcb#v2.4.2 psim review <plan.json> review_out/
 ```
 
-如宿主偏好工具协议，也可按需启动 stdio MCP：`npx -y github:1837620622/ad-psim-pcb#v2.4.1 mcp --psim-only`（含 22 个 PSIM 工具；全套件 48 个）。
+如宿主偏好工具协议，也可按需启动 stdio MCP：`npx -y github:1837620622/ad-psim-pcb#v2.4.2 mcp --psim-only`（含 22 个 PSIM 工具；全套件 48 个）。
 
 ## 本地脚本已证明 vs PSIM 客户端与工程师必须复核
 

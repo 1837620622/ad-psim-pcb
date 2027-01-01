@@ -31,7 +31,7 @@
 这套技能把其中能算的部分交给脚本，把只有原生软件能做的部分交给 Windows 真机，中间每一步都可以复算：
 
 - 输入是结构化的 `plan.json`（也直接读 KiCad 6–9 工程、PCB dump、PnP CSV），不是随手一句提示词；
-- 布局预检、审图、12 项审板、IPC-2152 载流计算、`.SchDoc`/`.PrjPcb` 生成、`.kicad_dru` 导出、SVG/PNG 预览、离线线性预仿真、热损扫描、XLSX/DOCX 报告，在 Windows、macOS、Linux 上只用 Python 标准库就能跑；
+- 布局预检、审图、12 项审板、IPC-2152 载流计算、`.SchDoc`/`.PrjPcb` 生成、`.kicad_dru` 导出、SVG 预览、离线线性预仿真、热损扫描、XLSX/DOCX 报告，在 Windows、macOS、Linux 上只用 Python 标准库就能跑；
 - AD 编译出图、PSIM 建模求解要回到装了软件的 Windows 机器，用 `handoff` / `receive`（或 `package` / `build.bat`）交接，回来再逐引脚、逐文字、逐波形核对，最后 `deliver --clean` 只把工程模型、图纸、BOM 和仿真结果交给客户。
 
 动手之前先看边界：
@@ -62,7 +62,7 @@ flowchart TB
 
 ## 实机样张
 
-### 7kW SiC 直流充电模块（v2.4.1 · AD 26.4.1 / PSIM 2026 原生导出）
+### 7kW SiC 直流充电模块（v2.4.2 · AD 26.4.1 / PSIM 2026 原生导出）
 
 以下全是 **Altium Designer 26.4.1** 和 **PSIM 2026.0.0.7209** 原生导出的白底图，没有用 Python 画示意图：
 
@@ -211,7 +211,8 @@ ad-psim-pcb/
 
 ## 验证状态与已知限制
 
-- 当前版本 **v2.4.1**（2027-01-01）：修复 `npx … install` 未自动识别 `~/.zcode` 导致随后 `check` 失败的问题；三份 `SKILL.md` 示例统一为在技能目录下执行 `python scripts/native_*.py` 并补充 `Use when` 触发语，`npx` 示例固定到 tag `#v2.4.1`；npm 包补入 `.claude-plugin/plugin.json`（许可证写作 SPDX `LicenseRef-Proprietary`）。完整修复见 [CHANGELOG.md](CHANGELOG.md)。
+- 当前版本 **v2.4.2**（2027-01-01）：修正本文件中「只用 Python 标准库就能跑」清单的预览项，把「SVG/PNG 预览」改为「SVG 预览」；PNG 预览仍需可选的 Pillow 或 resvg-py（同文件「跨系统」一节与三份 `SKILL.md` 的 `compatibility` 原本即如此说明）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.4.2`。完整修复见 [CHANGELOG.md](CHANGELOG.md)。
+- v2.4.1（2027-01-01）：修复 `npx … install` 未自动识别 `~/.zcode` 导致随后 `check` 失败的问题；三份 `SKILL.md` 示例统一为在技能目录下执行 `python scripts/native_*.py` 并补充 `Use when` 触发语，`npx` 示例固定到 tag `#v2.4.1`；npm 包补入 `.claude-plugin/plugin.json`（许可证写作 SPDX `LicenseRef-Proprietary`）。
 - 已在 AD26.4.1 上实机跑通：`ExportProject.pas` 与整工程单次会话批量 `export`（RC 与 11 页 172 器件 7kW 工程），`0 Error + 0 Warning`、`579/579` 引脚 100% 一致、`11/11 text_review: passed`。
 - **尚未验证**：`ExportPcb.pas` / `ApplyPcbRules.pas` 在真实客户 `.PcbDoc` 上的运行；`DEVICE_MOSFET1` 原生热模块结温仿真；在没有 KiCad 宿主机的条件下联调 `kicad-cli`（只验证了零依赖离线解析与 `.kicad_dru` 导出）。逐项证据见 [docs/VALIDATION.md](docs/VALIDATION.md)。
 - 可移植测试：`python -m unittest discover -s tests -v`，不需要 AD 或 PSIM。

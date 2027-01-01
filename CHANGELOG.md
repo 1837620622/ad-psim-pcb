@@ -1,5 +1,12 @@
 # 更新记录 / Changelog
 
+## [2.4.2] - 2027-01-01
+
+### 文档修正
+
+- `README.md` 与 `README.en.md` 的「只用 Python 标准库就能跑」能力清单中，把「SVG/PNG 预览」更正为「SVG 预览」（英文版 `SVG/PNG previews` → `SVG previews`）。PNG 预览需要可选的 Pillow 或 resvg-py（`canvas.py` 的 SVG 后端用标准库，PNG 由 Pillow 或 resvg-py 生成），与同文件「跨系统」一节及三份 `SKILL.md` 的 `compatibility` 一致；清单其余功能与 PNG 说明不变。
+- `package.json`、`.claude-plugin/plugin.json`、三份 `skills/*/scripts/mcp_server.py` 版本号统一为 `2.4.2`；三份 `SKILL.md` 中 `npx` 示例固定到 tag `#v2.4.2`。
+
 ## [2.4.1] - 2027-01-01
 
 ### 发布前修复与规范化（v2.4.0 之后 5 个提交 + 本次收口）

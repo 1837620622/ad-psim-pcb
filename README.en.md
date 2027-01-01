@@ -31,7 +31,7 @@ A 7kW high-voltage supply drawing is built the slow way: place parts, wire nets 
 These skills hand the computable part to scripts and the native-only part to a Windows machine, and every step in between can be recomputed:
 
 - The input is a structured `plan.json` (KiCad 6–9 projects, PCB dumps and PnP CSVs are read directly too), not an off-the-cuff prompt;
-- Layout pre-checks, schematic review, the 12-dimension PCB review, IPC-2152 sizing, `.SchDoc`/`.PrjPcb` generation, `.kicad_dru` export, SVG/PNG previews, offline linear pre-simulation, the loss sweep and XLSX/DOCX reports run on Windows, macOS and Linux with only the Python standard library;
+- Layout pre-checks, schematic review, the 12-dimension PCB review, IPC-2152 sizing, `.SchDoc`/`.PrjPcb` generation, `.kicad_dru` export, SVG previews, offline linear pre-simulation, the loss sweep and XLSX/DOCX reports run on Windows, macOS and Linux with only the Python standard library;
 - AD compile/export and PSIM modeling/solving go back to the Windows machine that has the software, handled through `handoff` / `receive` (or `package` / `build.bat`), and the results are checked pin by pin, text by text and sample by sample. `deliver --clean` then hands the customer only project models, drawings, BOM and simulation results.
 
 Read this before starting:
@@ -62,7 +62,7 @@ The Windows native step comes after the offline pre-checks pass. When native res
 
 ## Real outputs
 
-### 7kW SiC DC charger (v2.4.1 · native AD 26.4.1 / PSIM 2026 exports)
+### 7kW SiC DC charger (v2.4.2 · native AD 26.4.1 / PSIM 2026 exports)
 
 Everything below is a native white-background export from **Altium Designer 26.4.1** or **PSIM 2026.0.0.7209**, not a Python-drawn stand-in:
 
@@ -211,7 +211,8 @@ ad-psim-pcb/
 
 ## Validation status and known limits
 
-- Current release **v2.4.1** (2027-01-01): fixes `npx … install` not auto-detecting `~/.zcode`, which made the following `check` fail; aligns all three `SKILL.md` examples to run `python scripts/native_*.py` from the skill directory, adds `Use when` triggers and pins the `npx` examples to tag `#v2.4.1`; ships `.claude-plugin/plugin.json` in the npm package with SPDX `LicenseRef-Proprietary`. Full list in [CHANGELOG.md](CHANGELOG.md).
+- Current release **v2.4.2** (2027-01-01): corrects the preview item in the "only the Python standard library" capability list from `SVG/PNG previews` to `SVG previews`; PNG previews still need the optional Pillow or resvg-py, as the Cross-OS bullet in this file and the `compatibility` field of all three `SKILL.md` files already state; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.4.2`. Full list in [CHANGELOG.md](CHANGELOG.md).
+- v2.4.1 (2027-01-01): fixes `npx … install` not auto-detecting `~/.zcode`, which made the following `check` fail; aligns all three `SKILL.md` examples to run `python scripts/native_*.py` from the skill directory, adds `Use when` triggers and pins the `npx` examples to tag `#v2.4.1`; ships `.claude-plugin/plugin.json` in the npm package with SPDX `LicenseRef-Proprietary`.
 - Verified live on AD 26.4.1: `ExportProject.pas` and whole-project single-session batch `export` (RC and the 11-sheet, 172-part 7kW project) — `0 Error + 0 Warning`, `579/579` pins match, `11/11 text_review: passed`.
 - **Not yet verified**: `ExportPcb.pas` / `ApplyPcbRules.pas` on real customer `.PcbDoc` files; the native `DEVICE_MOSFET1` thermal module; `kicad-cli` integration on a machine with KiCad installed (only the zero-dependency offline parser and `.kicad_dru` export were verified). Per-item evidence in [docs/VALIDATION.md](docs/VALIDATION.md).
 - Portable tests: `python -m unittest discover -s tests -v`; no AD or PSIM needed.
