@@ -1,5 +1,17 @@
 # 更新记录 / Changelog
 
+## [2.6.0] - 2027-01-02
+
+### 内置中文字体与逐字符缺字报警
+
+- **内置字体**：三个技能共用仓库里唯一一份 **Source Han Sans SC Regular**（思源黑体简体，SIL OFL 1.1）：`skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf`（16,529,832 字节，SHA-256 `f1d8611151880c6c336aabeac4640ef434fa13cbfbf1ffe82d0a71b2a5637256`，来自 Adobe 官方 Release `2.005R` 的 `09_SourceHanSansSC.zip`，官方 SHA-256 `ef7364f7ac2564be1ae9c1d74276de2653fe38b73449070398c4fc0b7e032ff1`），同目录放 `LICENSE.txt`（4,463 字节）与 `README.md`（来源、哈希、覆盖统计、运行时行为）。`package.json` 的 `files` 增加 `skills/*/assets/fonts/*`，`.gitattributes` 把 `*.otf` 标为二进制；`AGENTS.md` 与三份脚本的查找规则同步登记。
+- **共享字体模块**：新增三份逐字节一致的 `skills/*/scripts/font_support.py`（第 12 个共享脚本）：按「本技能 `assets/fonts/` → 同级 `ad-schematic`/`ad-pcb`/`psim-simulation` 的 `assets/fonts/`」查找内置字体，提供 Pillow `.notdef` 掩码逐字符缺字检查、stderr 报警（`字体缺少以下字形，这些字符无法渲染: …`，同一缺字每进程只报一次）与 `glyph_coverage` 诊断（`bundled_font`、`font_source`、`missing_chars`、`missing_count`，缺字时含 `warning`）。
+- **Pillow 与 resvg 路径**：`canvas.pil_font`、`canvas.Raster.font` 与仿原生 `Gdi` 的 `cjk` 字面（`_find_faces`）在文本含 CJK 字符时优先加载内置字体，失败才回退原有系统字体候选链；纯拉丁文本保持原有 Arial / Liberation / Times / DejaVu 顺序，英文输出不变。`Resvg` 默认把内置字体加入 `font_files`（`skip_system_fonts=True` 仍须显式给字体，行为不变）。`waveforms.py` 的 `_fonts`/标题、`sweep.py` 的中文标题与图例、`pcb_render.py` 的中文标题栏都走内置字体。
+- **结构化输出**：`native_psim.py waveforms`/`sweep`/`preflight`、`native_pcb.py review`/`render`、`native_ad.py preflight`、三处 `render.py` 与 `check_layout.py` 的渲染结果新增 `glyph_coverage` 字段（SVG 输出为 `null`，SVG 文本依赖查看器字体、不做缺字检查）。
+- **回归测试**：新增 `tests/test_audit_fixes_v260.py` 11 项（字体与许可能仅存一份并固定 SHA-256、三份 `font_support.py` 逐字节一致、GB2312 6763/6763 与内置文案（1124 个不同 CJK 字符、1249 个不同字符）0 缺字、模拟无 CJK 系统字体时 `pil_font`/`Gdi`/`Raster`/波形/效率图/PCB 预览均用内置字体且无报警、罕见字 `𠀀` 逐字报警并写入 `glyph_coverage`、`npm pack` 包含唯一一份字体与许可）；`SharedModuleParityTests` 的共享清单加入 `font_support.py`。
+- **体积**：仓库工作区 +16,529,832 字节字体与约 8 KB 许可/说明；`npm pack` 成员 144 → 150 个，压缩后 1,153,605 → 14,958,869 字节（+13,805,264 字节），解压后 3,211,563 → 19,784,898 字节（+16,573,335 字节）。
+- **文档与版本**：中英文 README 增加「中文字体 / Chinese fonts」一节并写入实测覆盖数字；`docs/VALIDATION.md` 增加 v2.6.0 门禁记录；`package.json`、`.claude-plugin/plugin.json`、三份 `mcp_server.py` 版本号统一为 `2.6.0`，三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.0`。
+
 ## [2.5.1] - 2027-01-02
 
 ### 字体与文档修正

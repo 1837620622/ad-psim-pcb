@@ -125,6 +125,17 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
 - **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
 
+## v2.6.0 内置中文字体与逐字符缺字报警（2027-01-02，Linux 本地门禁）
+
+- **改动**：新增唯一一份内置字体 `skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf`（16,529,832 字节，SHA-256 `f1d86111…a5637256`）、`LICENSE.txt`（SIL OFL 1.1，4,463 字节）与 `README.md`；新增三份逐字节一致的 `font_support.py`（第 12 个共享脚本）；`canvas.py`、`waveforms.py`、`sweep.py`、`pcb_render.py`、三处 `render.py`/`check_layout.py` 与 `native_*.py` 接入内置字体、逐字符缺字检查与 `glyph_coverage` JSON 字段；`package.json` 的 `files` 加入 `skills/*/assets/fonts/*`，`.gitattributes` 标 `*.otf binary`。
+- **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.17.8）**：`ruff format --check skills scripts tests`（122 文件）、`ruff check skills scripts tests`（0 告警）、`node --check bin/cli.mjs`、**`320` 项单元测试全部通过**（317 ok / 3 skipped：仅 3 项 Windows 批处理测试）、12 份共享脚本三目录 SHA-256 逐字节一致、`markdownlint-cli2` 34 个 Markdown 0 问题、`npm pack --dry-run` 150 文件且仅含一份字体（`skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf`）。
+- **实测覆盖**：内置字体覆盖 GB2312 **6763 / 6763** 个汉字（一级 3755、二级 3008）、ASCII 95 / 95、常用符号全部；`skills/` 下全部内置文案（去重 1124 个 CJK 字符、1249 个不同字符）缺字 0（`tests/test_audit_fixes_v260.py` 断言）。
+- **无 CJK 系统字体模拟（字体候选表清空、不动系统字体目录）**：`pil_font(24,'sans','输入电压')` 返回内置字体路径，四个字掩码都不等于 `.notdef`；仿原生 `Gdi` 与 `Raster` 的 4K 级中文标题/标签、`waveforms --4k`（信号名 输入电压/输出电压/电感电流）、`sweep --count 4 --4k`（内置中文标题与图例）、`pcb review --4k`（中文板名 七千瓦充电模块PCB）、PSIM `render --scale 4`（中文图签 RC滤波电路）全部渲染成功、stderr 0 警告、`glyph_coverage.missing_chars: []`；修复前同一环境同一输入的中文全部是豆腐块且无任何警告。
+- **缺字报警演示**：CSV 信号名含 CJK 扩展 B 的 `𠀀` 时，stderr 输出 `波形图: 字体缺少以下字形，这些字符无法渲染: 𠀀；请检查文本，或安装覆盖这些字符的中文字体；内置 Source Han Sans SC Regular 覆盖 GB2312 全部 6763 个汉字`，JSON 中 `glyph_coverage.missing_chars: ["𠀀"]`、`missing_count: 1` 并带 `warning`。
+- **体积**：仓库工作区 +16,529,832 字节字体与约 8 KB 许可/说明；`npm pack` 成员 144 → 150 个，压缩后 1,153,605 → 14,958,869 字节（+13,805,264 字节），解压后 3,211,563 → 19,784,898 字节（+16,573,335 字节）；实际 `ad-psim-pcb-2.6.0.tgz` 解包后字体、许可证、README 存在且字体 SHA-256 与仓库一致，包内只有这一份字体。
+- **`--version` 实测**：`node bin/cli.mjs --version` 与三份 `native_*.py --version` 均输出 `{"name":"ad-psim-pcb","version":"2.6.0"}`，退出码 0。
+- **仍明确未验证的边界**：本机（Linux）没有 Altium Designer / PSIM / KiCad GUI 与真实 Windows GDI 字体渲染，Windows/macOS 结果以 CI 为准；SVG 文本不内嵌字体、由查看器加载，未做缺字检查；`--no-system-fonts`/`skip_system_fonts=True` 的 resvg 路径仍要求显式提供字体文件，行为与 v2.5.1 相同。
+
 ## v2.5.1 SVG 字族回退链补齐（2027-01-02，Linux 本地门禁）
 
 - **改动**：三份同步的 `canvas.py` 在 `SVG_FAMILIES` 的 `sans`/`cjk` 链加入 `'Source Han Sans SC'`；`waveforms.py` 的 `SVG_FONTS` 补齐 `Hiragino Sans GB`、`Noto Sans CJK KR`、`Source Han Sans SC`、`WenQuanYi Zen Hei`、`SimSun`，与 `canvas.py` 的 `sans` 链一致。只影响 SVG 的 `font-family` 属性，PNG 与 SVG 尺寸、默认输出不受影响。实测导出的 SVG `font-family` 同时包含 `Microsoft YaHei`、`PingFang SC`、`Noto Sans CJK SC`、`Source Han Sans SC`、`WenQuanYi Zen Hei`。
