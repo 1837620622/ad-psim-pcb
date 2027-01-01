@@ -1,5 +1,12 @@
 # 更新记录 / Changelog
 
+## [Unreleased]
+
+### 字体与文档修正
+
+- SVG 预览字族回退链补齐 `Source Han Sans SC`：三份同步的 `canvas.py` 在 `SVG_FAMILIES` 的 `sans` 与 `cjk` 链中加入；`waveforms.py` 的 `SVG_FONTS` 补齐 `Hiragino Sans GB`、`Noto Sans CJK KR`、`Source Han Sans SC`、`WenQuanYi Zen Hei`、`SimSun`，与 `canvas.py` 的 `sans` 链一致。
+- `docs/VALIDATION.md` 的 v2.5.0 本地门禁记录写明 ruff 命令范围 `skills scripts tests`（117 文件，与 CI 一致；对全仓 `.` 运行含 33 份 Markdown 为 126 文件）。
+
 ## [2.5.0] - 2027-01-01
 
 ### CLI 修复

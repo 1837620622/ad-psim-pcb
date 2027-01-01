@@ -38,7 +38,10 @@ CJK_FONTS = (
     '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
     '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
 )
-SVG_FONTS = "Arial, 'Liberation Sans', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif"
+SVG_FONTS = (
+    "Arial, 'Liberation Sans', 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', "
+    "'Noto Sans CJK KR', 'Source Han Sans SC', 'WenQuanYi Zen Hei', SimSun, sans-serif"
+)
 PREFIXES = ((1e9, 'G'), (1e6, 'M'), (1e3, 'k'), (1, ''), (1e-3, 'm'), (1e-6, 'µ'), (1e-9, 'n'), (1e-12, 'p'))
 
 

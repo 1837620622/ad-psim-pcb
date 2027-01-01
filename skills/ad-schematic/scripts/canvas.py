@@ -70,10 +70,10 @@ SVG_FAMILIES = {
     ),
     'sans': (
         "Arial, 'Liberation Sans', Helvetica, 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB', "
-        "'Noto Sans CJK SC', 'Noto Sans CJK KR', 'WenQuanYi Zen Hei', SimSun, sans-serif"
+        "'Noto Sans CJK SC', 'Noto Sans CJK KR', 'Source Han Sans SC', 'WenQuanYi Zen Hei', SimSun, sans-serif"
     ),
     'cjk': (
-        "'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', 'Noto Sans CJK KR', "
+        "'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', 'Noto Sans CJK KR', 'Source Han Sans SC', "
         "'WenQuanYi Zen Hei', SimSun, sans-serif"
     ),
     'mono': "Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono CJK KR', monospace",
