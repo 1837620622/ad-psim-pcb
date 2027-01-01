@@ -51,6 +51,7 @@ const HELP = `用法 / Usage:
   ${NPX} check       检查已安装的技能是否为最新
   ${NPX} doctor      检查 Python、Pillow、AD 与 PSIM（JSON 输出）
   ${NPX} mcp         可选按需 stdio MCP 服务器（AD、PCB 与 PSIM 工具）[--ad-only | --pcb-only | --psim-only]
+  ${NPX} --version   输出版本 JSON（与 package.json 一致）
 
 一条命令安装的选项：--agent、--all、--project 同 install；--no-pillow 不自动安装 Pillow；--json 输出 JSON。
 CLI-First 推荐：ad / pcb / psim 命令执行即退出、无后台常驻进程、不占用额外上下文；需要时再启用 mcp。
@@ -478,10 +479,17 @@ function setup(options) {
   return report.passed ? 0 : 1;
 }
 
+function version() {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  console.log(JSON.stringify({ name: pkg.name, version: pkg.version }));
+  return 0;
+}
+
 function main() {
   const argv = process.argv.slice(2);
-  const command = argv[0] && !argv[0].startsWith('-') ? argv.shift() : 'setup';
   try {
+    if (argv.length && (argv[0] === '--version' || argv[0] === '-V')) return version();
+    const command = argv[0] && !argv[0].startsWith('-') ? argv.shift() : 'setup';
     if (command === 'ad' || command === 'pcb' || command === 'psim') {
       runNative(command, argv);
       return null;

@@ -129,8 +129,18 @@ def export_pcb_native(ad_exe, pcb_path, folder, timeout=180.0):
         shutil.rmtree(job, ignore_errors=True)
 
 
+def version_info():
+    """命令行版本 JSON：读同目录 mcp_server.py 的 SERVER，三份脚本与 package.json 保持一致。"""
+    from mcp_server import SERVER
+
+    return {'name': SERVER['name'], 'version': SERVER['version']}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        '--version', action='version', version=json.dumps(version_info(), ensure_ascii=False, separators=(',', ':'))
+    )
     parser.add_argument('--ad-exe', type=Path)
     parser.add_argument('--timeout', type=float, default=180.0)
     sub = parser.add_subparsers(dest='command', required=True)

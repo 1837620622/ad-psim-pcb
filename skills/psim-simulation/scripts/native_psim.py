@@ -817,8 +817,18 @@ def environment(psim_dir=None):
 REFERENCE_HELP = '原始 .psimsch 或 .csv：求解后与它逐点对照（零容差），不一致时退出码为 1'
 
 
+def version_info():
+    """命令行版本 JSON：读同目录 mcp_server.py 的 SERVER，三份脚本与 package.json 保持一致。"""
+    from mcp_server import SERVER
+
+    return {'name': SERVER['name'], 'version': SERVER['version']}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument(
+        '--version', action='version', version=json.dumps(version_info(), ensure_ascii=False, separators=(',', ':'))
+    )
     parser.add_argument('--psim-dir', type=Path, help='PSIM 安装目录；默认读 PSIM_DIR 或自动查找')
     parser.add_argument('--report', type=Path, help='把结果 JSON 另存到文件')
     sub = parser.add_subparsers(dest='command', required=True)

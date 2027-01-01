@@ -127,6 +127,7 @@ npx -y github:1837620622/ad-psim-pcb install --all       # install into all know
 npx -y github:1837620622/ad-psim-pcb check               # verify installed copies match this release
 npx -y github:1837620622/ad-psim-pcb doctor              # inspect Python, Pillow, AD, PSIM, kicad-cli
 npx -y github:1837620622/ad-psim-pcb uninstall           # remove directories created by this installer
+npx -y github:1837620622/ad-psim-pcb --version           # print the version JSON (same as package.json)
 python scripts/install_skills.py --all --link            # symlink install from a local clone
 ```
 

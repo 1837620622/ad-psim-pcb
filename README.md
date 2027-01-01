@@ -127,6 +127,7 @@ npx -y github:1837620622/ad-psim-pcb install --all       # 装到全部已知 Ag
 npx -y github:1837620622/ad-psim-pcb check               # 检查已装技能是否为最新
 npx -y github:1837620622/ad-psim-pcb doctor              # 检查 Python、Pillow、AD、PSIM、kicad-cli
 npx -y github:1837620622/ad-psim-pcb uninstall           # 卸载由本安装器创建的目录
+npx -y github:1837620622/ad-psim-pcb --version           # 输出版本 JSON（与 package.json 一致）
 python scripts/install_skills.py --all --link            # 克隆后以软链接方式安装
 ```
 

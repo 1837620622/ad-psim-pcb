@@ -1,5 +1,11 @@
 # 更新记录 / Changelog
 
+## [2.5.0] - 2027-01-01
+
+### CLI 修复
+
+- `--version` 统一输出与 `package.json` 一致的版本 JSON `{"name":"ad-psim-pcb","version":"2.5.0"}`：`node bin/cli.mjs --version`（或 `-V`、`ad --version`）此前落到 `setup` 并报「命令 setup 存在未知参数：--version」；三份 `native_ad.py` / `native_pcb.py` / `native_psim.py` 补上 `--version`，版本号读同目录 `mcp_server.py` 的 `SERVER`（发版检查的同一处）。
+
 ## [2.4.2] - 2027-01-01
 
 ### 文档修正

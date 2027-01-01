@@ -893,8 +893,18 @@ def environment(ad_exe=None):
 # ---------------------------------------------------------------- 命令行 ----
 
 
+def version_info():
+    """命令行版本 JSON：读同目录 mcp_server.py 的 SERVER，三份脚本与 package.json 保持一致。"""
+    from mcp_server import SERVER
+
+    return {'name': SERVER['name'], 'version': SERVER['version']}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument(
+        '--version', action='version', version=json.dumps(version_info(), ensure_ascii=False, separators=(',', ':'))
+    )
     parser.add_argument('--ad-exe', type=Path, help='X2.EXE 路径；默认读 AD_EXE 或自动查找')
     parser.add_argument('--report', type=Path, help='把结果 JSON 另存到文件')
     parser.add_argument('--timeout', type=float, default=180, help='等待 AD 的秒数')
