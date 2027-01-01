@@ -1,6 +1,6 @@
 ---
 name: ad-schematic
-description: Create, edit, lay out and electrically review editable Altium Designer schematics (SchDoc/PrjPcb) and KiCad 6-9 schematics (.kicad_sch/.kicad_pro/.net) for power electronics such as 7kW SiC totem-pole PFC + CLLC DC chargers. Supports native libraries, 10 power-electronics symbols, multi-sheet hierarchy, BOM export, parameter sync, HV isolation & SiC gate-driver review, annotated SchDoc copies, XLSX/DOCX reports and Windows native compile/export. CLI-first with zero idle memory; optional MCP tools available.
+description: Create, edit, lay out and electrically review editable Altium Designer schematics (SchDoc/PrjPcb) and KiCad 6-9 schematics (.kicad_sch/.kicad_pro/.net) for power electronics such as 7kW SiC totem-pole PFC + CLLC DC chargers. Supports native libraries, 10 power-electronics symbols, multi-sheet hierarchy, BOM export, parameter sync, HV isolation & SiC gate-driver review, annotated SchDoc copies, XLSX/DOCX reports and Windows native compile/export. CLI-first with zero idle memory; optional MCP tools available. Use when the task involves creating, editing, layout-checking or reviewing Altium Designer or KiCad schematics, merging/exporting a BOM, or syncing schematic parameters to PSIM or Simulink.
 license: Proprietary commercial authorization required. See LICENSE.
 compatibility: Python 3.10+ (standard library) for planning, creation, editing, KiCad ingestion, electrical review, BOM export, SVG rendering and XLSX/DOCX reports on any OS. PNG rendering uses Pillow or resvg-py. Native AD compile/export requires Windows with Altium Designer.
 ---
@@ -13,27 +13,27 @@ compatibility: Python 3.10+ (standard library) for planning, creation, editing, 
 
 ## 推荐调用方式：CLI-First（零常驻内存）
 
-优先直接调用命令行，执行即退出、无后台常驻进程、不占用额外上下文 token：
+优先直接调用命令行，执行即退出、无后台常驻进程、不占用额外上下文 token。以下命令在技能目录（本 `SKILL.md` 所在目录，例如安装后的 `~/.claude/skills/ad-schematic/`）下执行：
 
 ```bash
-python skills/ad-schematic/scripts/native_ad.py env
-python skills/ad-schematic/scripts/native_ad.py check <plan.json> --preview draft.png
-python skills/ad-schematic/scripts/native_ad.py preflight <plan.json> preflight/ --require-bom
-python skills/ad-schematic/scripts/native_ad.py create <plan.json> out/
-python skills/ad-schematic/scripts/native_ad.py export <project.PrjPcb|sheet.SchDoc> sheets_out/ --dpi 35
-python skills/ad-schematic/scripts/native_ad.py review <plan.json|SchDoc|net|.kicad_sch> review_out/ --params <params.json> --annotate-dir annotated/
-python skills/ad-schematic/scripts/native_ad.py bom <plan.json|SchDoc> bom.xlsx
-python skills/ad-schematic/scripts/native_ad.py calc calc_out/ --spec <params.json>
-python skills/ad-schematic/scripts/native_ad.py sync-params <params.json> --psim-out synced/params.txt --simulink-out synced/params.m
+python scripts/native_ad.py env
+python scripts/native_ad.py check <plan.json> --preview draft.png
+python scripts/native_ad.py preflight <plan.json> preflight/ --require-bom
+python scripts/native_ad.py create <plan.json> out/
+python scripts/native_ad.py export <project.PrjPcb|sheet.SchDoc> sheets_out/ --dpi 35
+python scripts/native_ad.py review <plan.json|SchDoc|net|.kicad_sch> review_out/ --params <params.json> --annotate-dir annotated/
+python scripts/native_ad.py bom <plan.json|SchDoc> bom.xlsx
+python scripts/native_ad.py calc calc_out/ --spec <params.json>
+python scripts/native_ad.py sync-params <params.json> --psim-out synced/params.txt --simulink-out synced/params.m
 ```
 
-通过 `npx` 同样可以无状态透传：
+通过 `npx` 同样可以无状态透传（示例固定到发布 tag `v2.4.1`，跟随 `main` 最新版可去掉 `#v2.4.1`）：
 
 ```bash
-npx -y github:1837620622/ad-psim-pcb ad review <plan.json|.kicad_sch> review_out/
+npx -y github:1837620622/ad-psim-pcb#v2.4.1 ad review <plan.json|.kicad_sch> review_out/
 ```
 
-如宿主偏好工具协议，也可按需启动 stdio MCP：`npx -y github:1837620622/ad-psim-pcb mcp --ad-only`（含 19 个 AD 工具；全套件 48 个）。
+如宿主偏好工具协议，也可按需启动 stdio MCP：`npx -y github:1837620622/ad-psim-pcb#v2.4.1 mcp --ad-only`（含 19 个 AD 工具；全套件 48 个）。
 
 ## 本地脚本已证明 vs 客户端/人工必须复核
 

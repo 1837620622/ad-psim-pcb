@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `env` | 报告系统、Python、Pillow，以及是否找到 AD | 任何 |
 | `check PLAN [--preview FILE] [--strict]` | 排版预检；`--strict` 时 warning 也算失败；草图 `.svg` 只需标准库，`.png` 需要 resvg-py 或 Pillow | 任何 |
-| `create PLAN DIR` | 写出 `名称.SchDoc`、`名称.PrjPcb`、`expected.json`、`layout-check.json` | 任何 |
+| `create PLAN DIR [--allow-layout-errors]` | 写出 `名称.SchDoc`、`名称.PrjPcb`、`expected.json`、`layout-check.json`；`--allow-layout-errors` 仅调试用，预检有 error 仍写出 | 任何 |
 | `import SCHDOC PLAN [--allow-partial]` | 现有 SchDoc 转计划；有无法表示的图元时默认不写出 | 任何 |
 | `edit PLAN OPS PLAN_OUT` | 按操作清单修改计划并预检 | 任何 |
 | `preflight PLAN DIR` | 离线预测：排版预检、预测网表、预计的编译 warning（缺封装）、仿原生预览；`ready_for_windows` 为 false 时返回 1 | 任何 |
@@ -18,7 +18,7 @@
 | `verify PRJPCB DIR [--expected JSON]` | 在副本上原生编译，导出逐引脚网表并比较 | Windows + AD |
 | `export SCHDOC/PRJPCB DIR [--dpi N]` | 原生导出单页 `.SchDoc` 或单次 AD 会话批量导出 `.PrjPcb` 全部图纸 EMF 与 PNG，附逐页文字审查 `text_review`（批量模式下写出 `batch-export-report.json`） | Windows + AD |
 | `export-project PRJPCB DIR` | 调用 `ExportProject.pas` 导出原生工程 JSON（已在 AD26.4.1 真机跑通 `RC_Filter` 及 11 页 172 器件 7kW 工程，`0 ERC`；无 AD 时用离线 `.SchDoc`/`.PrjPcb` 或网表） | Windows + AD |
-| `review INPUT DIR [--params JSON] [--config JSON] [--bom FILE] [--annotate-dir DIR]` | 工业级审图：支持计划 JSON、`.SchDoc`、Protel 网表、KiCad `.kicad_sch`/`.kicad_pro`/`.net`；导出 JSON/XLSX/DOCX 报告，可选在副本写入 `RECORD=209` Note 批注 | 任何 |
+| `review INPUT DIR [--params JSON] [--config JSON] [--bom FILE] [--pdf FILE] [--dump native-dump.txt] [--annotate-dir DIR]` | 工业级审图：支持计划 JSON、`.SchDoc`、Protel 网表、KiCad `.kicad_sch`/`.kicad_pro`/`.net`；`--dump` 优先读取 `ExportProject.pas` 导出的 `native-dump.txt` 作为工程数据源，`--pdf` 给 Protel 网表审图附上关联的原理图 PDF 路径；导出 JSON/XLSX/DOCX 报告，可选在副本写入 `RECORD=209` Note 批注 | 任何 |
 | `bom INPUT OUT.xlsx` | 导出带 Footprint/MPN/厂家/耐压/电流功率的 Excel BOM | 任何 |
 | `calc OUT_DIR [--spec FILE]` | 输出 7kW PFC 电感、母线电容、CLLC 谐振参数、驱动功率与采样分压计算书 | 任何 |
 | `sync-params PARAMS [--ad-in P] [--ad-out P] [--psim-out P] [--simulink-out P]` | 单一参数源同步生成 AD 器件值、PSIM 参数与 Simulink `.m` | 任何 |

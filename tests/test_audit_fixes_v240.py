@@ -544,16 +544,16 @@ class SharedCliMcpReleaseV240Tests(unittest.TestCase):
         )
         self.assertNotEqual(r2.returncode, 0)
 
-    def test_release_workflow_has_test_gate_and_version_240(self):
+    def test_release_workflow_has_test_gate_and_version_parity(self):
         rel = (ROOT / '.github' / 'workflows' / 'release.yml').read_text(encoding='utf-8')
         self.assertIn('python -m unittest discover -s tests -v', rel)
-        self.assertEqual(json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version'], '2.4.0')
+        expected = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
         self.assertEqual(
-            json.loads((ROOT / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8'))['version'], '2.4.0'
+            json.loads((ROOT / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8'))['version'], expected
         )
         for skill in ('ad-schematic', 'ad-pcb', 'psim-simulation'):
             txt = (ROOT / 'skills' / skill / 'scripts' / 'mcp_server.py').read_text(encoding='utf-8')
-            self.assertEqual(re.search(r"'version': '([^']+)'", txt).group(1), '2.4.0')
+            self.assertEqual(re.search(r"'version': '([^']+)'", txt).group(1), expected)
 
 
 def _kicad_line(p1, p2):

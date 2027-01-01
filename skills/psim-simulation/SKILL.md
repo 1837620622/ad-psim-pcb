@@ -1,6 +1,6 @@
 ---
 name: psim-simulation
-description: Build, lay out, electrically review and simulate editable PSIM circuits from natural language (including 7kW SiC PFC + CLLC DC chargers). Includes 24 elements calibrated against PSIM 2026.0.0.7209, XFLIP/LABEL net checks, automated pre-save model & waveform review, analytical SiC thermal loss estimation, 36-point operating-matrix sweep to Excel, DFT/THDi/DPF/ripple/ZVS waveform analysis, Windows build kits and native solver execution. CLI-first with zero idle memory; optional MCP tools available.
+description: Build, lay out, electrically review and simulate editable PSIM circuits from natural language (including 7kW SiC PFC + CLLC DC chargers). Includes 24 elements calibrated against PSIM 2026.0.0.7209, XFLIP/LABEL net checks, automated pre-save model & waveform review, analytical SiC thermal loss estimation, 36-point operating-matrix sweep to Excel, DFT/THDi/DPF/ripple/ZVS waveform analysis, Windows build kits and native solver execution. CLI-first with zero idle memory; optional MCP tools available. Use when the task involves PSIM schematic plans, layout checks, model or waveform review, thermal loss or efficiency sweeps, THDi/ZVS waveform measurement, or building and running PSIM models on Windows.
 license: Proprietary commercial authorization required. See LICENSE.
 compatibility: Python 3.10+ (standard library) for planning, layout check, model/waveform review, thermal loss, sweep planning, offline linear pre-simulation, SVG rendering and XLSX/DOCX reports on any OS. PNG rendering uses Pillow or resvg-py. Native .psimsch creation and solving require Windows with PSIM and its Python API.
 ---
@@ -13,27 +13,27 @@ compatibility: Python 3.10+ (standard library) for planning, layout check, model
 
 ## 推荐调用方式：CLI-First（零常驻内存）
 
-优先直接调用命令行，执行即退出、无后台常驻进程、不占用额外上下文 token：
+优先直接调用命令行，执行即退出、无后台常驻进程、不占用额外上下文 token。以下命令在技能目录（本 `SKILL.md` 所在目录，例如安装后的 `~/.claude/skills/psim-simulation/`）下执行：
 
 ```bash
-python skills/psim-simulation/scripts/native_psim.py env
-python skills/psim-simulation/scripts/native_psim.py check <plan.json> --strict
-python skills/psim-simulation/scripts/native_psim.py review <plan.json> review_out/ [--waveforms native.csv]
-python skills/psim-simulation/scripts/native_psim.py preflight <plan.json> preflight/
-python skills/psim-simulation/scripts/native_psim.py render <plan.json> preview.png
-python skills/psim-simulation/scripts/native_psim.py sweep sweep_out/ --count 36
-python skills/psim-simulation/scripts/native_psim.py calc calc_out/ --spec <params.json>
-python skills/psim-simulation/scripts/native_psim.py sync-params <params.json> --psim-out synced/params.txt --simulink-out synced/params.m
-python skills/psim-simulation/scripts/analyze_waveform.py native.csv --signal V_OUT --signal V_SW --xlsx wave.xlsx
+python scripts/native_psim.py env
+python scripts/native_psim.py check <plan.json> --strict
+python scripts/native_psim.py review <plan.json> review_out/ [--waveforms native.csv]
+python scripts/native_psim.py preflight <plan.json> preflight/
+python scripts/native_psim.py render <plan.json> preview.png
+python scripts/native_psim.py sweep sweep_out/ --count 36
+python scripts/native_psim.py calc calc_out/ --spec <params.json>
+python scripts/native_psim.py sync-params <params.json> --psim-out synced/params.txt --simulink-out synced/params.m
+python scripts/analyze_waveform.py native.csv --signal V_OUT --signal V_SW --xlsx wave.xlsx
 ```
 
-通过 `npx` 同样可以无状态透传：
+通过 `npx` 同样可以无状态透传（示例固定到发布 tag `v2.4.1`，跟随 `main` 最新版可去掉 `#v2.4.1`）：
 
 ```bash
-npx -y github:1837620622/ad-psim-pcb psim review <plan.json> review_out/
+npx -y github:1837620622/ad-psim-pcb#v2.4.1 psim review <plan.json> review_out/
 ```
 
-如宿主偏好工具协议，也可按需启动 stdio MCP：`npx -y github:1837620622/ad-psim-pcb mcp --psim-only`（含 22 个 PSIM 工具；全套件 48 个）。
+如宿主偏好工具协议，也可按需启动 stdio MCP：`npx -y github:1837620622/ad-psim-pcb#v2.4.1 mcp --psim-only`（含 22 个 PSIM 工具；全套件 48 个）。
 
 ## 本地脚本已证明 vs PSIM 客户端与工程师必须复核
 

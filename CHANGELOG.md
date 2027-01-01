@@ -1,5 +1,27 @@
 # 更新记录 / Changelog
 
+## [2.4.1] - 2027-01-01
+
+### 发布前修复与规范化（v2.4.0 之后 5 个提交 + 本次收口）
+
+- **原理图 / PCB（`ad-schematic` / `ad-pcb`）**：
+  - 7kW 顶层图签、图框边距均衡与器件位号避让（`good-plan.json` 重新排版）；
+  - `params_sync.parse_si` 支持带空格的 SI 单位（`4.7 kΩ`、`100 nF`、`470 μF`），`pcb_review._parse_ohms` 将小写 `mΩ` 按毫欧解析；
+  - `kicad_pcb_ingest` 按圆弧/圆极值点计算 `Edge.Cuts` 外轮廓，圆角板框不再偏移，内层 `gr_rect` 仍按铣槽处理；
+  - AD 网名匹配改为大小写不敏感，竖向 Port 端点、裸 `mΩ`、`kVDC` 单位与 PCB 埋错样例说明对齐；
+  - `deliver` 允许交付只含正式审图/审板报告包的目录；
+  - `pcb_render` 隔离槽标号避让被覆盖器件、图尺标号移到延长线下方、密集位号隐藏并在页脚注明（`hidden_labels`）。
+- **PSIM（`psim-simulation`）**：
+  - 辅助电源 `06_AuxPSU` 合并重复 `VCC_15V` 标号；效率扫描图坐标轴仅由已绘工况点推导并标出已绘/总工况数；
+  - 热损模型励磁电感 `L_m=99.5uH` 与总效率 0.9604 与 `params_sync.calculate_design` 对齐，修正 PFC 半周电流注释；
+  - 波形分析非负值坐标轴在 0 处截断。
+- **发布与文档（本次）**：
+  - `bin/cli.mjs` `runSkills`：`install` 与 `check`/`uninstall` 一致调用 `setupAgents(options)`，存在 `~/.zcode` 时 `install → check` 不再失败；新增 `tests/test_audit_fixes_v241.py` 回归测试；
+  - 三份 `SKILL.md` 命令示例统一为在技能目录（`SKILL.md` 所在目录）下执行 `python scripts/native_*.py …`，`description` 补充 `Use when …` 触发语，`npx` 示例固定 tag `#v2.4.1`；补全 `references/commands.md` 中 `rules` 输出参数、`review --pdf/--dump/--fsw-hz`、`create --allow-layout-errors`、`sweep` 参数说明；
+  - `package.json` 的 `files` 加入 `.claude-plugin/plugin.json`；`.claude-plugin/plugin.json` 的 `license` 改为 SPDX `LicenseRef-Proprietary`（description 保留专有商业授权说明）；
+  - 统一 5 处版本号为 **`2.4.1`**；`tests/test_audit_fixes_v240.py` 版本断言改为读取 `package.json['version']`；
+  - 仓库文件与提交历史检索旧 QQ 邮箱地址均为 0 处，无需替换邮箱；`CLAUDE.md` 保留；`docs/VALIDATION.md` 更新单测计数与验证边界。
+
 ## [2.4.0] - 2026-12-30
 
 ### 第五轮全仓红队深度审计与工业级修复

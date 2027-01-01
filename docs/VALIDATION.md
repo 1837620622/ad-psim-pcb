@@ -125,6 +125,14 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
 - **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
 
+## v2.4.1 发布前修复复核（2027-01-01，Linux 本地门禁）
+
+- **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.17.8）**：`ruff format --check`（116 文件）、`ruff check`（0 告警）、`node --check bin/cli.mjs`、**`301` 项单元测试全部通过**（`296 ok / 5 skipped`：2 项因未装可选 `resvg-py`、3 项只在 Windows 上运行 `build.bat`/`run.bat`），11 份共享脚本三目录 SHA-256 逐字节一致、`kicad_ingest.py` 两处副本一致、`npm pack --dry-run` 144 文件（含 `.claude-plugin/plugin.json`）且无私有参考/字节码、`markdownlint-cli2` 33 个文件 0 问题。
+- **安装器实测**：在带模拟 `~/.zcode` 的临时主目录下，`node bin/cli.mjs install --home …` 装出 `.agents/skills`、`.claude/skills`、`.zcode/skills` 3 个目录且 `passed: true`，随后 `check` 返回 0，`uninstall` 后技能目录已移除；修复前 `install` 不识别 `~/.zcode`，随后 `check` 会报 `未安装`。
+- **样例与计算复核**：`good-plan.json` 预检 `ready_for_windows: true`，审图 `0 必改 / 0 建议`（172 器件 / 141 网 / 11 页），加 `--params params-7kw.json` 审 `faulty-plan.json` 得 `15 必改`；`pcb-good.json` 审板 `0 必改 / 0 建议`，`pcb-faulty.json` `11 必改 / 1 建议`；`charger-7kw-plan.json` `check_layout --strict` `0 error / 0 warning`、审模型 `0 必改`、`sweep --count 36` 输出 36 工况；计算书数值（`P_in,max=7289 W`、`L_pfc=70.4uH`、`C_bus=7×470uF`、`Lr1=16.6uH`、`Cr1=239nF`、`P_drv=0.18W`）经手工复核一致；合成方波/正弦波 DFT 校验 THDi 与基波 RMS 与解析值一致。
+- **文档与截图复核**：AD/PSIM/PCB 便携渲染与审板预览图已逐张目视检查（文字无重叠、标题栏与图框完整、坐标轴与图例清晰）；三份 `SKILL.md` 命令示例统一为技能目录下 `python scripts/native_*.py`，`npx` 示例固定 `#v2.4.1`。
+- **仍明确未在真机复验的边界**：本次全部验证在 Linux 完成，**Windows 桌面软件（Altium Designer 26.4.1 / PSIM 2026 / KiCad GUI）没有重新实机运行**；`ExportPcb.pas`/`ApplyPcbRules.pas`、`DEVICE_MOSFET1` 原生热模块、`kicad-cli` 原生 ERC/DRC 仍未实测；所有预检/审图/审板通过均不构成可投板或安规认证结论。
+
 ## v2.4.0 第五轮全仓深度审计与 AD26.4.1 真机复验
 
 - **本地门禁全绿**：`ruff format --check`（115 文件）、`ruff check`（0 告警）、`node --check bin/cli.mjs`、**`278` 项单元测试全部通过**（`277 ok / 1 skipped`，含新增 `tests/test_audit_fixes_v240.py` 22 项回归测试）、11 份共享脚本三目录 SHA-256 逐字节一致、`skills/ad-pcb/scripts/kicad_ingest.py` 与 `ad-schematic` 版本一致、`npm pack --dry-run` 143 文件白名单校验通过、`markdownlint-cli2` 33 个文件 0 问题、5 条 CI 预检命令全部通过、`RC_Filter.SchDoc` SHA-256 严格保持 `bd8a32b1df5075a3ebedfcc4c89ce5359bd79a0842b54bbfa27505f85180cedc`。

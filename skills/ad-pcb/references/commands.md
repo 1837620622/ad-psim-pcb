@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `env` | 全平台 | 报告操作系统、Python 版本、Altium Designer 与可选 `kicad-cli` 可用性 |
 | `calc <output_dir> [--copper-oz 2.0] [--delta-t 20.0]` | 全平台 | 生成 IPC-2152 载流线宽、过孔数与安规参考间距计算书 |
-| `rules <rules.json> [--copper-oz 2.0] [--kicad-dru <file.kicad_dru>]` | 全平台 | 导出 7kW 高压电源 Net Class 规则 JSON 及可选 KiCad 9+ 高压 `.kicad_dru` |
+| `rules <rules_out.json> [--copper-oz 2.0] [--kicad-dru <file.kicad_dru>]` | 全平台 | 导出（写出）7kW 高压电源 Net Class 规则 JSON 及可选 KiCad 9+ 高压 `.kicad_dru` |
 | `ingest <input> <pcb-ir.json>` | 全平台 | 离线读取 PCB 计划 JSON、`pcb-dump.txt`、Pick&Place CSV 或 KiCad `.kicad_pcb` |
 | `review <input> <out_dir> [--fab <preset>] [--sch-ir <sch>] [--config <cfg.json>]` | 全平台 | 执行 12 维审板与原理图↔PCB 一致性核查（`--sch-ir` 支持 AD 计划 JSON、`.kicad_sch`、`.net`），导出 JSON/XLSX/DOCX/SVG/PNG |
 | `render <input> <out.png\|out.svg> [--review-json <report.json>]` | 全平台 | 生成高对比 PCB 布局预览（PNG 需 Pillow，缺省退回 SVG） |

@@ -205,8 +205,7 @@ function applySkills(action, options) {
 }
 
 function runSkills(action, options) {
-  const effective = action === 'check' || action === 'uninstall' ? setupAgents(options) : options;
-  const { passed, entries } = applySkills(action, effective);
+  const { passed, entries } = applySkills(action, setupAgents(options));
   console.log(JSON.stringify({ passed, entries, next: '重新打开 Agent 会话，或按宿主说明刷新技能列表' }, null, 2));
   return passed ? 0 : 1;
 }

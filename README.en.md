@@ -26,7 +26,7 @@ Three skills for power electronics engineers and AI coding agents: **Altium Desi
 
 The second row was produced on Linux without AD or PSIM. Compared pixel by pixel with the Windows native exports, dimensions match and 97.8% (AD) / 97.0% (PSIM) of non-background pixels line up within one pixel. See [docs/VALIDATION.md](docs/VALIDATION.md).
 
-## 7kW SiC DC Charger Examples (v2.4.0 · Native EDA Exports)
+## 7kW SiC DC Charger Examples (v2.4.1 · Native EDA Exports)
 
 The regression project has **12 × 1200V SiC MOSFETs** (4 totem-pole PFC + 4 CLLC primary + 4 secondary SR), an **11-sheet hierarchical schematic (172 parts, 141 nets, 579 pins)**, and a **PSIM 2026 resonant-stage model**. Every figure below is a native white-background export from **Altium Designer 26.4.1** or **PSIM 2026.0.0.7209**, not a Python-drawn stand-in:
 
@@ -128,6 +128,8 @@ ad-psim-pcb/
 ```
 
 ## Validation & License
+
+- Current release **v2.4.1** (2027-01-01): fixes `npx … install` not auto-detecting `~/.zcode`, which made the following `check` fail; aligns all three `SKILL.md` examples to run `python scripts/native_*.py` from the skill directory, adds `Use when` triggers and pins the `npx` examples to `#v2.4.1`; ships `.claude-plugin/plugin.json` in the npm package with SPDX `LicenseRef-Proprietary`. Full list in [CHANGELOG.md](CHANGELOG.md).
 
 See [docs/VALIDATION.md](docs/VALIDATION.md) for verified native evidence (`ExportProject.pas` and single-session batch `export` verified live on AD 26.4.1 against both `RC_Filter` and the 11-sheet 172-part 7kW project: `0 Error + 0 Warning`, `579/579` pins match, `11/11 text_review: passed`) and the items not yet verified (`ExportPcb.pas`/`ApplyPcbRules.pas` not yet tested on customer `.PcbDoc` files, native `DEVICE_MOSFET1` thermal module not yet run, `kicad-cli` not present on the validation host). Run `python -m unittest discover -s tests -v` for portable verification.
 

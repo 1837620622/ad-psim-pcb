@@ -26,7 +26,7 @@
 
 第二行由本包在没装 AD、PSIM 的 Linux 上生成。和第一行的 Windows 原生导出逐像素比较：图像尺寸相同；只看线条和文字（不算白底），AD 有 97.8%、PSIM 有 97.0% 的像素在 1 像素内对齐。比较方法见 [docs/VALIDATION.md](docs/VALIDATION.md)。
 
-## 7kW SiC 直流充电模块示例图（v2.4.0 · 软件原生导出）
+## 7kW SiC 直流充电模块示例图（v2.4.1 · 软件原生导出）
 
 回归测试工程包含 **12 颗 1200V SiC MOSFET**（图腾柱 PFC 4 管 + 全桥 CLLC 原边 4 管 + 副边同步整流 4 管）、**11 页层次原理图（172 器件、141 网、579 引脚）** 与 **PSIM 2026 谐振级模型**。以下图片均为 **Altium Designer 26.4.1** 与 **PSIM 2026.0.0.7209** 原生导出的白底图，没有用 Python 绘制的示意图：
 
@@ -103,7 +103,7 @@ python skills/ad-schematic/scripts/native_ad.py calc work/calc --spec skills/ad-
 python skills/ad-schematic/scripts/native_ad.py sync-params skills/ad-schematic/assets/charger-7kw/params-7kw.json --psim-out work/synced/params.txt --simulink-out work/synced/params.m
 python skills/ad-schematic/scripts/native_ad.py export proj/Charger_7kW_Module.PrjPcb out/sheets --dpi 35  # Windows + AD 单次会话批量导出全部页
 
-# AD / KiCad PCB：PCB 检查、板厂预设与 KiCad 9+ .kicad_dru 导出
+# AD / KiCad PCB：载流与安规计算、规则 JSON（rules 的参数是输出路径）与 KiCad 9+ .kicad_dru 导出、审板
 python skills/ad-pcb/scripts/native_pcb.py rules work/rules.json --copper-oz 2.0 --kicad-dru work/hv.kicad_dru
 python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7kw/pcb-good.json work/pcb-rev --fab jlcpcb-4l-2oz --sch-ir skills/ad-schematic/assets/charger-7kw/good-plan.json
 python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7kw/charger-7kw-sample.kicad_pcb work/kpcb-rev --sch-ir skills/ad-schematic/assets/charger-7kw/charger-7kw-sample.kicad_sch
@@ -156,6 +156,7 @@ ad-psim-pcb/
 
 ## 验证状态
 
+- 当前版本 **v2.4.1**（2027-01-01）：修复 `npx … install` 未自动识别 `~/.zcode` 导致随后 `check` 失败的问题；三份 `SKILL.md` 示例统一为在技能目录下执行 `python scripts/native_*.py` 并补充 `Use when` 触发语，`npx` 示例固定到 tag `#v2.4.1`；npm 包补入 `.claude-plugin/plugin.json`（许可证写作 SPDX `LicenseRef-Proprietary`）。完整修复见 [CHANGELOG.md](CHANGELOG.md)。
 - 完整验证证据与**未验证项**（`ExportProject.pas` 与整工程单次会话批量 `export` 已在 AD26.4.1 上对 RC 及 11 页 172 器件 7kW 工程实机跑通：`0 Error + 0 Warning`、`579/579` 引脚 100% 一致、`11/11 text_review: passed`；仍未验证：`ExportPcb.pas`/`ApplyPcbRules.pas` 在真实客户 `.PcbDoc` 上运行、`DEVICE_MOSFET1` 原生热模块、无 KiCad 宿主机的 `kicad-cli`）见 [docs/VALIDATION.md](docs/VALIDATION.md)。
 - 可移植测试命令：`python -m unittest discover -s tests -v`。
 

@@ -1,10 +1,10 @@
 {
   "name": "ad-psim-pcb",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "Altium Designer schematic, PCB and PSIM simulation skills: native modeling, electrical/PCB/simulation review, thermal loss analysis, single-source parameter sync, clean delivery and an MCP server. Proprietary commercial authorization required.",
   "author": {
     "name": "传康Kk（万能程序员）"
   },
   "repository": "https://github.com/1837620622/ad-psim-pcb",
-  "license": "SEE LICENSE IN LICENSE"
+  "license": "LicenseRef-Proprietary"
 }

@@ -27,8 +27,8 @@
 | `edit PSIMSCH CHANGES OUT [--overwrite]` | 改参数并另存，不覆盖输入 | Windows + PSIM |
 | `simulate PSIMSCH DIR [--parameters JSON] [--reference FILE]` | 原生求解，写出 `result.smv`、`native.csv`，以及波形曲线 `waveforms.png` 和与 CSV 逐格相同的 `waveforms.xlsx`（结果里 `waveforms.status` 为 `written`；画图失败不影响求解结果）。`--reference` 给原始 psimsch 时用同样参数另行求解再对照，给 CSV 时直接对照；零容差，结果在 `reference`，不一致时返回 1 | Windows + PSIM |
 | `export PSIMSCH OUT.emf [--dpi N]` | 原生出图：EMF、完整 PNG、去白边 PNG 和 `text_review` | Windows + PSIM |
-| `review PLAN OUT_DIR [--waveforms CSV]` | 自动执行 `modeling.md` 保存前电气审阅（死区重叠、参数数量级、悬空短接、步长）及可选波形审阅，输出 JSON/XLSX/DOCX | 任何 |
-| `sweep OUT_DIR [--params JSON] [--count N] [--limit N] [--i-in-max A]` | 批量扫描 7kW 36 工况矩阵（176/220/264V × 200/350/500/750V × 20/50/100%）；离线估算模式标记 `sim_ok: "estimated"`，含固定损耗、EMI/工频臂/ESR、副边 SiC 同步整流 `Rds_on` 及单相 32A 输入限幅降额，输出带「估算非仿真」标注的 `sweep_summary.xlsx` 与 `sweep_efficiency_est.png/svg` | 任何 |
+| `review PLAN OUT_DIR [--waveforms CSV] [--fsw-hz HZ]` | 自动执行 `modeling.md` 保存前电气审阅（死区重叠、参数数量级、悬空短接、步长）及可选波形审阅，输出 JSON/XLSX/DOCX；`--fsw-hz` 为未检测到 GATING 开关频率时的回退基准频率（默认 120000） | 任何 |
+| `sweep OUT_DIR [--params JSON] [--vac LIST] [--vout LIST] [--load LIST] [--count N] [--limit N] [--i-in-max A] [--schematic PSIMSCH]` | 批量扫描 7kW 36 工况矩阵（176/220/264V × 200/350/500/750V × 20/50/100%，可用 `--vac`/`--vout`/`--load` 改列表）；离线估算模式标记 `sim_ok: "estimated"`，含固定损耗、EMI/工频臂/ESR、副边 SiC 同步整流 `Rds_on` 及单相 32A 输入限幅降额，输出带「估算非仿真」标注的 `sweep_summary.xlsx` 与 `sweep_efficiency_est.png/svg`；`--schematic` 指定 Windows + PSIM 真机仿真目标 `.psimsch` | 任何 |
 | `calc OUT_DIR [--spec FILE]` | 输出 7kW PFC/CLLC 参数计算书 | 任何 |
 | `sync-params PARAMS [--ad-in P] [--ad-out P] [--psim-out P] [--simulink-out P]` | 从单一参数源同步生成 AD 器件值、PSIM 参数与 Simulink `.m` | 任何 |
 | `to-python PSIMSCH OUT.py` | 用本机 ConvertToPythonW 导出可重建脚本（只导出不执行） | Windows + PSIM |

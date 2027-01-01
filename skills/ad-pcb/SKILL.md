@@ -1,6 +1,6 @@
 ---
 name: ad-pcb
-description: Review and plan Altium Designer PCBs (.PcbDoc) and KiCad 6-9 PCBs (.kicad_pcb) for high-voltage power electronics (e.g. 7kW SiC PFC + CLLC DC chargers). Computes IPC-2152 trace widths and via arrays, exports Net Class JSON and KiCad 9+ .kicad_dru rules, supports 4 fab presets (hv-industrial-2oz, jlcpcb-4l-2oz, jlcpcb-2l, pcbway-2oz), compares schematic and PCB bidirectionally, runs 12-dimension HV isolation/Keepout/gate-loop/DFM checks, renders engineering-drawing-style SVG/PNG review previews (frame, zones, title block, board-size callouts, keepout bands and must-fix markers), and exports JSON/XLSX/DOCX reports. CLI-first with zero idle memory; optional MCP tools available.
+description: Review and plan Altium Designer PCBs (.PcbDoc) and KiCad 6-9 PCBs (.kicad_pcb) for high-voltage power electronics (e.g. 7kW SiC PFC + CLLC DC chargers). Computes IPC-2152 trace widths and via arrays, exports Net Class JSON and KiCad 9+ .kicad_dru rules, supports 4 fab presets (hv-industrial-2oz, jlcpcb-4l-2oz, jlcpcb-2l, pcbway-2oz), compares schematic and PCB bidirectionally, runs 12-dimension HV isolation/Keepout/gate-loop/DFM checks, renders engineering-drawing-style SVG/PNG review previews (frame, zones, title block, board-size callouts, keepout bands and must-fix markers), and exports JSON/XLSX/DOCX reports. CLI-first with zero idle memory; optional MCP tools available. Use when the task involves sizing PCB traces or vias, exporting net-class or KiCad .kicad_dru rules, ingesting a PCB, checking schematic-to-PCB consistency, or running a 12-dimension HV PCB review.
 license: Proprietary commercial authorization required. See LICENSE.
 compatibility: Python 3.10+ (standard library) for calculations, offline AD/KiCad ingestion, 12-dimension PCB review, SVG rendering, .kicad_dru export and XLSX/DOCX reports on any OS. PNG rendering uses Pillow. Native .PcbDoc export requires Windows with Altium Designer.
 ---
@@ -11,31 +11,31 @@ compatibility: Python 3.10+ (standard library) for calculations, offline AD/KiCa
 
 ## 推荐调用方式：CLI-First（零常驻内存）
 
-优先直接调用命令行，执行即退出、无后台常驻进程、不占用额外上下文 token：
+优先直接调用命令行，执行即退出、无后台常驻进程、不占用额外上下文 token。以下命令在技能目录（本 `SKILL.md` 所在目录，例如安装后的 `~/.claude/skills/ad-pcb/`）下执行：
 
 ```bash
-python skills/ad-pcb/scripts/native_pcb.py env
-python skills/ad-pcb/scripts/native_pcb.py calc <output_dir> --copper-oz 2.0 --delta-t 20.0
-python skills/ad-pcb/scripts/native_pcb.py rules <net_classes.json> --copper-oz 2.0 --kicad-dru <project.kicad_dru>
-python skills/ad-pcb/scripts/native_pcb.py ingest <board.json|dump.txt|pnp.csv|.kicad_pcb> <pcb-ir.json>
-python skills/ad-pcb/scripts/native_pcb.py review <pcb.json|.kicad_pcb> <out_dir> --fab jlcpcb-4l-2oz --sch-ir <good-plan.json|.kicad_sch|.net>
-python skills/ad-pcb/scripts/native_pcb.py render <pcb.json|.kicad_pcb> <preview.png|preview.svg> --review-json <pcb_review_report.json>
-python skills/ad-pcb/scripts/native_pcb.py deliver <work_dir> <deliver_dir> --clean
+python scripts/native_pcb.py env
+python scripts/native_pcb.py calc <output_dir> --copper-oz 2.0 --delta-t 20.0
+python scripts/native_pcb.py rules <rules_out.json> --copper-oz 2.0 --kicad-dru <project.kicad_dru>
+python scripts/native_pcb.py ingest <board.json|dump.txt|pnp.csv|.kicad_pcb> <pcb-ir.json>
+python scripts/native_pcb.py review <pcb.json|.kicad_pcb> <out_dir> --fab jlcpcb-4l-2oz --sch-ir <good-plan.json|.kicad_sch|.net>
+python scripts/native_pcb.py render <pcb.json|.kicad_pcb> <preview.png|preview.svg> --review-json <pcb_review_report.json>
+python scripts/native_pcb.py deliver <work_dir> <deliver_dir> --clean
 ```
 
 在 Windows 且已安装 Altium Designer 时，可原生导出 `.PcbDoc`：
 
 ```bash
-python skills/ad-pcb/scripts/native_pcb.py export-pcb <board.PcbDoc> <out_dir>
+python scripts/native_pcb.py export-pcb <board.PcbDoc> <out_dir>
 ```
 
-通过 `npx` 同样可以无状态透传调用：
+通过 `npx` 同样可以无状态透传调用（示例固定到发布 tag `v2.4.1`，跟随 `main` 最新版可去掉 `#v2.4.1`）：
 
 ```bash
-npx -y github:1837620622/ad-psim-pcb pcb review <pcb.json|.kicad_pcb> <out_dir> --fab jlcpcb-4l-2oz --sch-ir <plan.json>
+npx -y github:1837620622/ad-psim-pcb#v2.4.1 pcb review <pcb.json|.kicad_pcb> <out_dir> --fab jlcpcb-4l-2oz --sch-ir <plan.json>
 ```
 
-如宿主偏好工具调用，也可按需启动 stdio MCP：`npx -y github:1837620622/ad-psim-pcb mcp --pcb-only`（含 7 个 PCB 工具；全套件 48 个）。
+如宿主偏好工具调用，也可按需启动 stdio MCP：`npx -y github:1837620622/ad-psim-pcb#v2.4.1 mcp --pcb-only`（含 7 个 PCB 工具；全套件 48 个）。
 
 ## 本地脚本已证明 vs 客户端/板厂必须复核
 
