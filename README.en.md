@@ -2,8 +2,9 @@
 
 [简体中文](README.md) · **English**
 
-[Changelog](CHANGELOG.md) · [Releases](https://github.com/1837620622/ad-psim-pcb/releases) · [Validation](docs/VALIDATION.md)
+[Changelog](CHANGELOG.md) · [Releases](https://github.com/1837620622/ad-psim-pcb/releases) · [Validation](docs/VALIDATION.md) · [Compatibility](COMPATIBILITY.md)
 
+[![checks](https://github.com/1837620622/ad-psim-pcb/actions/workflows/checks.yml/badge.svg)](https://github.com/1837620622/ad-psim-pcb/actions/workflows/checks.yml)
 [![Release](https://img.shields.io/github/v/release/1837620622/ad-psim-pcb)](https://github.com/1837620622/ad-psim-pcb/releases/latest)
 [![License: Proprietary](https://img.shields.io/badge/license-proprietary-c0392b)](LICENSE)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab)
@@ -11,28 +12,63 @@
 ![Agent Skills](https://img.shields.io/badge/Agent%20Skills-3%20skills-6f42c1)
 ![CLI-First](https://img.shields.io/badge/mode-CLI--first%20%2B%2048%20optional%20MCP-0a7ea4)
 
-Three skills for power electronics engineers and AI coding agents: **Altium Designer / KiCad 6–9 schematic authoring and electrical review (`ad-schematic`)**, **high-voltage PCB planning and review (`ad-pcb`)**, and **PSIM modeling, automated review and thermal sweep simulation (`psim-simulation`)**. The regression project is a **7kW SiC DC charger** (AC220V±20% input, DC200–750V / 20A max output, totem-pole bridgeless PFC 60–120kHz + isolated CLLC 80kHz, 1200V SiC MOSFETs).
+One plugin for AI coding agents (Claude Code, Codex, Cursor and others) containing three power-electronics engineering skills:
 
-**CLI-First by default**: each command is a stateless Python subcommand that exits when done, with no daemon process and no extra context tokens. 48 optional stdio MCP tools are available on demand for clients that need them.
+- **`ad-schematic`**: Altium Designer / KiCad 6–9 schematic authoring, electrical review and BOM;
+- **`ad-pcb`**: high-voltage PCB current-capacity calculations, fab rule export, 12-dimension PCB review and review previews;
+- **`psim-simulation`**: PSIM modeling, automated model and waveform review, and a 36-point thermal-loss sweep.
 
-> **Proprietary commercial project, not open source.** Use, modification and integration require written authorization; see [LICENSE](LICENSE). Email: **<chuankangkk1@gmail.com>**.
->
-> **Engineering boundary**: 0 compile errors, 0 layout errors, `must_fix: 0` schematic/PCB review, or clean DRC **never** guarantees a board is ready to fabricate or safety-certified. Creepage/clearance, EMC, thermal tests and certification must be signed off by qualified engineers.
+The regression project is a **7kW SiC DC charger module**: AC220V±20% input, DC200–750V / 20A output, totem-pole bridgeless PFC at 60–120kHz plus isolated CLLC at 80kHz, 12 × 1200V SiC MOSFETs, and an 11-sheet hierarchical schematic with 172 parts and 579 pins.
 
-| | AD example | PSIM example |
-| --- | --- | --- |
-| Windows native export | ![AD native export](docs/images/ad-native-rc.png) | ![PSIM native export](docs/images/psim-native-rc.png) |
-| Mac/Linux render (no AD/PSIM) | ![AD render](docs/images/ad-rc-render.png) | ![PSIM render](docs/images/psim-rc-render.png) |
+**CLI-First by default**: every command is a stateless Python call that exits when done — no daemon, no extra context tokens. Clients that only speak MCP can start 48 stdio tools on demand, trimmed per skill.
 
-The second row was produced on Linux without AD or PSIM. Compared pixel by pixel with the Windows native exports, dimensions match and 97.8% (AD) / 97.0% (PSIM) of non-background pixels line up within one pixel. See [docs/VALIDATION.md](docs/VALIDATION.md).
+> **Proprietary commercial license, not open source.** Use, modification and integration require written authorization; see [LICENSE](LICENSE). Email: **<chuankangkk1@gmail.com>**.
 
-## 7kW SiC DC Charger Examples (v2.4.1 · Native EDA Exports)
+## Why this exists
 
-The regression project has **12 × 1200V SiC MOSFETs** (4 totem-pole PFC + 4 CLLC primary + 4 secondary SR), an **11-sheet hierarchical schematic (172 parts, 141 nets, 579 pins)**, and a **PSIM 2026 resonant-stage model**. Every figure below is a native white-background export from **Altium Designer 26.4.1** or **PSIM 2026.0.0.7209**, not a Python-drawn stand-in:
+A 7kW high-voltage supply drawing is built the slow way: place parts, wire nets and fix designators sheet by sheet in AD, eyeball dangling pins and cross-isolation shorts; size PCB traces and vias against IPC-2152 by hand; change one parameter in PSIM and re-run, re-read the waveforms, then copy numbers into Excel. Eleven sheets and 579 pins mean one wrong edit restarts the whole check.
 
-- AD 26.4.1 live compile: **`0 Error + 0 Warning`**, **`579/579` pins 100% identical**, **`0 ERC`**;
-- Offline `design_ingest.py` vs AD 26 `verify/nets.txt` and `export-project`: **`579/579` pins 100% match**;
-- Single-session batch export: `native_ad.py export Charger_7kW_Module.PrjPcb out/sheets --dpi 35` → **`11/11 text_review: passed`** (0 overlaps, 0 outside, 0 text-line conflicts).
+These skills hand the computable part to scripts and the native-only part to a Windows machine, and every step in between can be recomputed:
+
+- The input is a structured `plan.json` (KiCad 6–9 projects, PCB dumps and PnP CSVs are read directly too), not an off-the-cuff prompt;
+- Layout pre-checks, schematic review, the 12-dimension PCB review, IPC-2152 sizing, `.SchDoc`/`.PrjPcb` generation, `.kicad_dru` export, SVG/PNG previews, offline linear pre-simulation, the loss sweep and XLSX/DOCX reports run on Windows, macOS and Linux with only the Python standard library;
+- AD compile/export and PSIM modeling/solving go back to the Windows machine that has the software, handled through `handoff` / `receive` (or `package` / `build.bat`), and the results are checked pin by pin, text by text and sample by sample. `deliver --clean` then hands the customer only project models, drawings, BOM and simulation results.
+
+Read this before starting:
+
+- 0 compile errors, 0 pre-check errors, `must_fix: 0` review or a clean PCB DRC **never** means a board is ready to fabricate or safety-certified. Creepage, clearance, EMC, thermal design and safety testing must be signed off by engineers against IEC 61851 / GB/T 18487 / IEC 60664 or the applicable standards.
+- The loss sweep and offline pre-simulation are analytical estimates (flagged `estimated` in the output), not native PSIM solves; delivered waveforms must come from the real PSIM solver.
+- What has and has not run on real software is listed under "Validation status and known limits" below.
+
+## Workflow
+
+```mermaid
+flowchart TB
+    U["A request or a plan.json<br/>e.g. build the 11-sheet 7kW hierarchical schematic and review it"] --> S["Agent reads SKILL.md<br/>ad-schematic · ad-pcb · psim-simulation"]
+    S --> E["Stateless CLI (recommended)<br/>npx … ad / pcb / psim subcommands<br/>or 48 optional stdio MCP tools"]
+    E --> A["ad-schematic<br/>plan.json → .SchDoc / .PrjPcb<br/>KiCad 6–9 ingestion · electrical review · BOM"]
+    E --> B["ad-pcb<br/>IPC-2152 sizing · rule JSON / .kicad_dru<br/>12-dimension HV PCB review · previews"]
+    E --> C["psim-simulation<br/>plan.json checks · model and waveform review<br/>36-point loss sweep · DFT / ZVS"]
+    A --> V["Offline read-back checks<br/>check_layout · design_ingest · preflight · review"]
+    B --> V
+    C --> V
+    V -->|No native software needed| R["deliver --clean<br/>project models, drawings, BOM and results only"]
+    V -->|AD 26 / PSIM 2026 native run required, Windows host| N["handoff → run.bat → receive<br/>package → build.bat → receive"]
+    N --> W["verify pin-by-pin · text_review on drawing text<br/>compare sample-by-sample on waveforms"]
+    W --> R
+```
+
+The Windows native step comes after the offline pre-checks pass. When native results come back inconsistent (pins, drawing text or waveforms), `verify` / `text_review` / `compare` report the differences instead of passing them.
+
+## Real outputs
+
+### 7kW SiC DC charger (v2.4.1 · native AD 26.4.1 / PSIM 2026 exports)
+
+Everything below is a native white-background export from **Altium Designer 26.4.1** or **PSIM 2026.0.0.7209**, not a Python-drawn stand-in:
+
+- AD 26.4.1 live compile: `0 Error + 0 Warning`, `579/579` pins 100% identical (0 missing / 0 extra / 0 different), `0 ERC`;
+- Offline `design_ingest.py` against AD 26 `verify/nets.txt` and `export-project`: `579/579` pins 100% match;
+- Single-session batch export `native_ad.py export Charger_7kW_Module.PrjPcb out/sheets --dpi 35`: `11/11 text_review: passed` (0 overlaps / 0 out of bounds / 0 text-line conflicts).
 
 | AD26 native export · 11-sheet top overview (`text_review: passed`) | AD26 native export · 4-switch totem-pole PFC (`text_review: passed`) |
 | --- | --- |
@@ -48,20 +84,29 @@ The regression project has **12 × 1200V SiC MOSFETs** (4 totem-pole PFC + 4 CLL
 
 | PSIM 2026 native export · CLLC resonant tank (`text_review: passed`) | Delivery boundary |
 | --- | --- |
-| ![PSIM 2026 7kW CLLC tank](docs/images/psim-7kw-cllc.png) | `charger-7kw-plan.json` is a simplified resonant-stage reference model (half-bridge SiC + secondary freewheeling diode rectifier for calibration and regression, not a full 12-SiC thermal simulation). PCB reviews and 36-point sweeps emit structured JSON / XLSX / DOCX reports that can be imported into the native tools for verification. |
+| ![PSIM 2026 7kW CLLC tank](docs/images/psim-7kw-cllc.png) | `charger-7kw-plan.json` is a simplified resonant-stage reference model (half-bridge SiC + secondary freewheeling diode rectifier) used for calibration and regression, not a full 12-SiC thermal simulation. PCB reviews and 36-point sweeps emit structured JSON / XLSX / DOCX reports that can be imported into the native tools for verification. |
 
-## Three-Skill Overview
+### Offline rendering without AD / PSIM
 
-| Area | `ad-schematic` (AD / KiCad Schematics) | `ad-pcb` (AD / KiCad PCB) | `psim-simulation` (PSIM Simulation) |
+| | AD example | PSIM example |
+| --- | --- | --- |
+| Windows native export | ![AD native export](docs/images/ad-native-rc.png) | ![PSIM native export](docs/images/psim-native-rc.png) |
+| Mac/Linux render (no AD/PSIM) | ![AD render](docs/images/ad-rc-render.png) | ![PSIM render](docs/images/psim-rc-render.png) |
+
+The second row was produced by this package on Linux without AD or PSIM. Compared pixel by pixel with the Windows native exports, image dimensions match, and counting only lines and text (not white background) 97.8% (AD) and 97.0% (PSIM) of pixels align within one pixel. Method in [docs/VALIDATION.md](docs/VALIDATION.md).
+
+## Three-skill overview
+
+| Area | `ad-schematic` (AD / KiCad schematics) | `ad-pcb` (AD / KiCad PCB) | `psim-simulation` (PSIM simulation) |
 | --- | --- | --- | --- |
-| Modeling & Compat | Multi-sheet `.SchDoc`/`.PrjPcb` (byte-identical across OSes); 10 power-electronics symbols & 6 subcircuit templates; native library priority; zero-dep **KiCad 6–9** `.kicad_sch`/`.kicad_pro`/`.net` | Offline JSON / dump / PnP CSV & zero-dep **KiCad 6–9** `.kicad_pcb` (with `Edge.Cuts` slots); IPC-2152 trace width & via sizing | 24 elements calibrated on **PSIM 2026** (`XFLIP` & `LABEL` connectivity); Windows build kits & native API simulation |
-| Rules & Review | Electrical review (dangling/single-pin/decoupling/typo nets, voltage derating, cross-isolation shorts, Y-cap totals, SiC negative turn-off / Miller clamp / Kelvin source, protection chain, MCU/CAN, BOM, params sync) | 12 PCB checks (sch↔PCB diff, isolation slots/clearance, keepout under isolators, IPC-2152/vias, gate loop, HV divider void, thermal vias, collisions, board-edge, DFM, acute angles, manual sign-off) | Automated pre-save model review (switch polarity, deadtime overlap, parameter magnitude, timestep, dangling/short) & waveform review; DFT 2–40th `THDi`/`DPF`, ripple, per-switch `ZVS` |
-| Fab & Rules | HV net & net class summary (creepage set by PCB engineer per standards) | 4 fab presets (`hv-industrial-2oz` / `jlcpcb-4l-2oz` / `jlcpcb-2l` / `pcbway-2oz`) & KiCad 9+ HV `.kicad_dru` export | 36-point matrix sweep (176/220/264V × 200/350/500/750V × 20/50/100%) with analytical SiC loss estimation |
-| Reports & Delivery | JSON / XLSX / DOCX review reports, `.xlsx` BOM, `RECORD=209` Note-annotated `.SchDoc` copies, clean delivery | JSON / XLSX / DOCX review reports, engineering-drawing-style SVG/PNG review previews, clean delivery | Multi-sheet waveform/harmonics/ZVS Excel, 36-point `sweep_summary.xlsx`, curves PNG, clean delivery |
+| Modeling & compatibility | Multi-sheet `.SchDoc`/`.PrjPcb` (byte-identical across OSes); 10 power-electronics symbols and 6 subcircuit templates; native library priority; zero-dependency **KiCad 6–9** `.kicad_sch`/`.kicad_pro`/`.net` | Reads JSON / dump / PnP CSV and zero-dependency **KiCad 6–9** `.kicad_pcb` (including `Edge.Cuts` slots); IPC-2152 trace width and via sizing | 24 elements calibrated on **PSIM 2026** (`XFLIP` & `LABEL` connectivity); Windows build kits and native API modeling/solving |
+| Rules & review | Electrical review (dangling/single-pin/decoupling/similar net names, voltage-derating, cross-isolation shorts, Y-cap totals, SiC negative turn-off / Miller clamp / Kelvin source, protection chain, MCU/CAN, BOM, parameter consistency) | 12 PCB checks (sch↔PCB consistency, isolation slots/clearance, keepout under isolators, current-carrying vias, SiC gate loop, no copper under HV dividers, thermal vias, collisions/out-of-board, board edge, DFM, acute angles, manual sign-off) | Automated model review (switch polarity, dead-time overlap, parameter magnitude, timestep, dangling/short) and waveform review; DFT 2–40th `THDi`/`DPF`, ripple, per-switch `ZVS` |
+| Fab & rules | HV net and net-class list (creepage set by the PCB engineer against standards) | 4 fab presets (`hv-industrial-2oz` / `jlcpcb-4l-2oz` / `jlcpcb-2l` / `pcbway-2oz`) and KiCad 9+ HV `.kicad_dru` export | 36-point matrix sweep (176/220/264V × 200/350/500/750V × 20/50/100%) with analytical SiC loss estimation |
+| Reports & delivery | JSON / XLSX / DOCX review reports, `.xlsx` BOM, `RECORD=209` Note-annotated `.SchDoc` copies, clean delivery folder | JSON / XLSX / DOCX review reports, engineering-drawing-style white-background SVG/PNG review previews, clean delivery folder | Multi-sheet waveform/harmonics/ZVS Excel, 36-point `sweep_summary.xlsx`, curve PNGs, clean delivery folder |
 
-## Quick Start
+## Quick start
 
-### 1. Install (recommended)
+### 1. Install
 
 Requires [Node.js](https://nodejs.org/) 18+, [Git](https://git-scm.com/) and [Python](https://www.python.org/downloads/) 3.10+:
 
@@ -69,7 +114,13 @@ Requires [Node.js](https://nodejs.org/) 18+, [Git](https://git-scm.com/) and [Py
 npx -y github:1837620622/ad-psim-pcb
 ```
 
-It installs all three skills (`ad-schematic`, `ad-pcb`, `psim-simulation`) into `~/.agents/skills` and `~/.claude/skills` (plus `~/.zcode/skills` when present), checks Python/Pillow, and detects Altium Designer, PSIM and optional `kicad-cli`.
+The installer will:
+
+1. Install `ad-schematic`, `ad-pcb` and `psim-simulation` into `~/.agents/skills` and `~/.claude/skills` (plus `~/.zcode/skills` when present);
+2. Check Python and add the optional Pillow (Python 3.11+, used for high-resolution PNG previews and waveform curves; without it the renderer falls back to resvg-py or standard-library SVG);
+3. Detect the local Altium Designer, PSIM and optional `kicad-cli`.
+
+Other install commands:
 
 ```bash
 npx -y github:1837620622/ad-psim-pcb install --all       # install into all known agent directories
@@ -79,58 +130,96 @@ npx -y github:1837620622/ad-psim-pcb uninstall           # remove directories cr
 python scripts/install_skills.py --all --link            # symlink install from a local clone
 ```
 
-### 2. CLI-First stateless invocation (recommended)
+### 2. CLI-First invocation (recommended)
+
+Each command passes straight through to the matching skill; no background MCP process is started:
 
 ```bash
+# Through npx (or call python skills/<skill>/scripts/native_*.py directly)
 npx -y github:1837620622/ad-psim-pcb ad env
 npx -y github:1837620622/ad-psim-pcb pcb env
 npx -y github:1837620622/ad-psim-pcb psim env
 
+# AD / KiCad schematics: 7kW 11-sheet preflight, review, BOM, calc sheet, parameter sync and single-session batch export
 python skills/ad-schematic/scripts/native_ad.py preflight skills/ad-schematic/assets/charger-7kw/good-plan.json work/ad-pre --require-bom
 python skills/ad-schematic/scripts/native_ad.py review skills/ad-schematic/assets/charger-7kw/good-plan.json work/ad-rev --params skills/ad-schematic/assets/charger-7kw/params-7kw.json
 python skills/ad-schematic/scripts/native_ad.py review skills/ad-schematic/assets/charger-7kw/charger-7kw-sample.kicad_sch work/kicad-rev
 python skills/ad-schematic/scripts/native_ad.py calc work/calc --spec skills/ad-schematic/assets/charger-7kw/params-7kw.json
 python skills/ad-schematic/scripts/native_ad.py sync-params skills/ad-schematic/assets/charger-7kw/params-7kw.json --psim-out work/synced/params.txt --simulink-out work/synced/params.m
 python skills/ad-schematic/scripts/native_ad.py export proj/Charger_7kW_Module.PrjPcb out/sheets --dpi 35  # Windows + AD single-session batch export
+
+# AD / KiCad PCB: current-capacity and safety calculations, rule JSON (the positional argument is the output path) and KiCad 9+ .kicad_dru export, PCB review
 python skills/ad-pcb/scripts/native_pcb.py rules work/rules.json --copper-oz 2.0 --kicad-dru work/hv.kicad_dru
 python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7kw/pcb-good.json work/pcb-rev --fab jlcpcb-4l-2oz --sch-ir skills/ad-schematic/assets/charger-7kw/good-plan.json
 python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7kw/charger-7kw-sample.kicad_pcb work/kpcb-rev --sch-ir skills/ad-schematic/assets/charger-7kw/charger-7kw-sample.kicad_sch
+
+# PSIM: strict layout check, automated model review, 36-point sweep and waveform analysis
 python skills/psim-simulation/scripts/check_layout.py skills/psim-simulation/assets/charger-7kw/charger-7kw-plan.json --strict
 python skills/psim-simulation/scripts/native_psim.py review skills/psim-simulation/assets/charger-7kw/charger-7kw-plan.json work/psim-rev
 python skills/psim-simulation/scripts/native_psim.py sweep work/sweep --count 36
 python skills/psim-simulation/scripts/analyze_waveform.py result/native.csv --signal V_OUT --signal V_SW --xlsx result/waveforms.xlsx
 ```
 
-### 3. Optional stdio MCP mode (48 tools)
+Subcommands of the three `native_*.py` entry points:
+
+| Entry point | Subcommands |
+| --- | --- |
+| `ad-schematic` | `env` `check` `preflight` `create` `import` `edit` `open` `render` `screenshot` `export` `export-project` `review` `bom` `calc` `sync-params` `handoff` `receive` `verify` `compare` `deliver` `run-script` |
+| `ad-pcb` | `env` `calc` `rules` `ingest` `review` `render` `export-pcb` `deliver` |
+| `psim-simulation` | `env` `version` `check` `preflight` `create` `inspect` `edit` `plan-edit` `render` `screenshot` `simulate` `presim` `package` `handoff` `receive` `waveforms` `review` `sweep` `calc` `compare` `sync-params` `to-python` `export` `build` `open` `deliver` |
 
 ```bash
-claude mcp add ad-psim-pcb -- npx -y github:1837620622/ad-psim-pcb mcp
-claude mcp add ad-pcb -- npx -y github:1837620622/ad-psim-pcb mcp --pcb-only
+python skills/psim-simulation/scripts/native_psim.py --help
 ```
 
-## Cross-OS & Delivery
+### 3. Optional: on-demand stdio MCP mode (48 tools)
 
-- Planning, checks, schematic/PCB review, KiCad ingestion, `.SchDoc`/`.PrjPcb` creation, `.kicad_dru` export, SVG/PNG previews, offline linear pre-simulation, sweep matrices and XLSX/DOCX reports run on Windows, macOS and Linux using only the Python standard library (Pillow or resvg-py optional for PNG). Native AD/PSIM execution runs on Windows via `handoff`/`run.bat`/`receive` or `package`/`build.bat`.
-- `deliver --clean` copies only project models, native drawings, BOM `.xlsx` (if any), simulation results and waveform curves into the customer folder—never JSON, scripts, batch files, logs or archives.
+Enable this only when the client cannot read a skill directory and needs the MCP protocol (trim by skill to shrink the tool list):
 
-## Repository Layout
+```bash
+claude mcp add ad-psim-pcb -- npx -y github:1837620622/ad-psim-pcb mcp               # full suite, 48 tools
+claude mcp add ad-pcb -- npx -y github:1837620622/ad-psim-pcb mcp --pcb-only         # PCB only, 7 tools
+```
+
+<details>
+<summary>All 48 optional MCP tools</summary>
+
+| Skill | Tools | Names |
+| --- | --- | --- |
+| `ad-schematic` | 19 | `ad_env`, `ad_check`, `ad_preflight`, `ad_create`, `ad_import`, `ad_edit`, `ad_render`, `ad_screenshot`, `ad_verify`, `ad_export`, `ad_export_project`, `ad_review`, `ad_bom`, `ad_calc`, `ad_sync_params`, `ad_deliver`, `ad_handoff`, `ad_receive`, `ad_compare` |
+| `ad-pcb` | 7 | `pcb_env`, `pcb_calc`, `pcb_rules`, `pcb_review`, `pcb_render`, `pcb_export`, `pcb_deliver` |
+| `psim-simulation` | 22 | `psim_env`, `psim_check`, `psim_preflight`, `psim_presim`, `psim_plan_edit`, `psim_inspect`, `psim_edit`, `psim_create`, `psim_package`, `psim_render`, `psim_screenshot`, `psim_simulate`, `psim_measure`, `psim_waveforms`, `psim_review`, `psim_sweep`, `psim_calc`, `psim_export`, `psim_deliver`, `psim_handoff`, `psim_receive`, `psim_compare` |
+
+</details>
+
+## Repository layout
 
 ```text
 ad-psim-pcb/
 ├── skills/
 │   ├── ad-schematic/      # AD & KiCad schematics, hierarchy, BOM & electrical review
 │   ├── ad-pcb/            # AD & KiCad HV PCB planning, IPC-2152, PCB checks & previews
-│   └── psim-simulation/   # PSIM 2026-calibrated models, review, thermal sweep & sim
-├── bin/cli.mjs            # npx entry: setup + CLI-first passthrough (ad/pcb/psim) + optional mcp
+│   └── psim-simulation/   # PSIM 2026-calibrated models, review, thermal sweep & simulation
+├── bin/cli.mjs            # npx entry: installer + CLI-first passthrough (ad/pcb/psim) + optional mcp
 ├── scripts/               # Python installer (install_skills.py)
 ├── tests/                 # Portable automated tests (incl. 7kW & KiCad regressions)
 └── docs/                  # Validation records, preview benchmarks & sample images
 ```
 
-## Validation & License
+- **Cross-OS**: the offline capabilities above run on Windows, macOS and Linux with the Python standard library (Pillow or resvg-py optional for PNG). AD compile/export and PSIM `.psimsch` modeling/solving run on Windows through `handoff` / `run.bat` / `receive` or `package` / `build.bat`.
+- **Clean delivery**: `deliver --clean` puts only project models, final drawings, `.xlsx` BOM (if any), simulation results (`.smv`/`.csv`/`.xlsx`) and waveform curves into the customer folder. JSON, scripts, batch files, logs and archives are blocked; nothing is zipped.
 
-- Current release **v2.4.1** (2027-01-01): fixes `npx … install` not auto-detecting `~/.zcode`, which made the following `check` fail; aligns all three `SKILL.md` examples to run `python scripts/native_*.py` from the skill directory, adds `Use when` triggers and pins the `npx` examples to `#v2.4.1`; ships `.claude-plugin/plugin.json` in the npm package with SPDX `LicenseRef-Proprietary`. Full list in [CHANGELOG.md](CHANGELOG.md).
+## Validation status and known limits
 
-See [docs/VALIDATION.md](docs/VALIDATION.md) for verified native evidence (`ExportProject.pas` and single-session batch `export` verified live on AD 26.4.1 against both `RC_Filter` and the 11-sheet 172-part 7kW project: `0 Error + 0 Warning`, `579/579` pins match, `11/11 text_review: passed`) and the items not yet verified (`ExportPcb.pas`/`ApplyPcbRules.pas` not yet tested on customer `.PcbDoc` files, native `DEVICE_MOSFET1` thermal module not yet run, `kicad-cli` not present on the validation host). Run `python -m unittest discover -s tests -v` for portable verification.
+- Current release **v2.4.1** (2027-01-01): fixes `npx … install` not auto-detecting `~/.zcode`, which made the following `check` fail; aligns all three `SKILL.md` examples to run `python scripts/native_*.py` from the skill directory, adds `Use when` triggers and pins the `npx` examples to tag `#v2.4.1`; ships `.claude-plugin/plugin.json` in the npm package with SPDX `LicenseRef-Proprietary`. Full list in [CHANGELOG.md](CHANGELOG.md).
+- Verified live on AD 26.4.1: `ExportProject.pas` and whole-project single-session batch `export` (RC and the 11-sheet, 172-part 7kW project) — `0 Error + 0 Warning`, `579/579` pins match, `11/11 text_review: passed`.
+- **Not yet verified**: `ExportPcb.pas` / `ApplyPcbRules.pas` on real customer `.PcbDoc` files; the native `DEVICE_MOSFET1` thermal module; `kicad-cli` integration on a machine with KiCad installed (only the zero-dependency offline parser and `.kicad_dru` export were verified). Per-item evidence in [docs/VALIDATION.md](docs/VALIDATION.md).
+- Portable tests: `python -m unittest discover -s tests -v`; no AD or PSIM needed.
 
-Proprietary commercial license; see [LICENSE](LICENSE). Contact: **<chuankangkk1@gmail.com>**. Product names indicate compatibility targets only; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+## License and contact
+
+This project is public but **not open source**; there is no default free-use or trial license. Use, modification, integration and redistribution require written authorization; see [LICENSE](LICENSE).
+
+- Email: **<chuankangkk1@gmail.com>** for commercial licensing, cooperation and technical consulting only.
+- Feedback: [open an issue](https://github.com/1837620622/ad-psim-pcb/issues/new/choose). Do not upload account credentials or confidential customer projects.
+- Third-party product names indicate compatibility targets only and imply no affiliation or endorsement; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

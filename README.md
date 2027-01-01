@@ -2,8 +2,9 @@
 
 **简体中文** · [English](README.en.md)
 
-[更新记录](CHANGELOG.md) · [发布版本](https://github.com/1837620622/ad-psim-pcb/releases) · [实测记录](docs/VALIDATION.md)
+[更新记录](CHANGELOG.md) · [发布版本](https://github.com/1837620622/ad-psim-pcb/releases) · [实测记录](docs/VALIDATION.md) · [兼容说明](COMPATIBILITY.md)
 
+[![checks](https://github.com/1837620622/ad-psim-pcb/actions/workflows/checks.yml/badge.svg)](https://github.com/1837620622/ad-psim-pcb/actions/workflows/checks.yml)
 [![Release](https://img.shields.io/github/v/release/1837620622/ad-psim-pcb)](https://github.com/1837620622/ad-psim-pcb/releases/latest)
 [![License: Proprietary](https://img.shields.io/badge/license-proprietary-c0392b)](LICENSE)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab)
@@ -11,28 +12,63 @@
 ![Agent Skills](https://img.shields.io/badge/Agent%20Skills-3%20skills-6f42c1)
 ![CLI-First](https://img.shields.io/badge/mode-CLI--first%20%2B%2048%20optional%20MCP-0a7ea4)
 
-面向电力电子工程师与 AI 编程助手的三项技能：**Altium Designer / KiCad 6–9 原理图建模与审图（`ad-schematic`）**、**高压电源 PCB 规划与审板（`ad-pcb`）**、**PSIM 建模、自动审阅与热损扫频仿真（`psim-simulation`）**。回归测试工程为 **7kW SiC 直流充电模块**（输入 AC220V±20%、输出 DC200~750V 最大 20A、图腾柱无桥 PFC 60~120kHz + 隔离 CLLC 80kHz、1200V SiC MOSFET）。
+给 AI 编程助手（Claude Code、Codex、Cursor 等）用的一个插件、三项电力电子工程技能：
 
-**默认使用 CLI-First 方式**：每条命令都是无状态的 Python 调用，执行完即退出，不留后台常驻进程，也不额外占用上下文 token。需要时也可按需启动 48 个 stdio MCP 工具，供特定客户端选用。
+- **`ad-schematic`**：Altium Designer / KiCad 6–9 原理图建模、电气审图与 BOM；
+- **`ad-pcb`**：高压电源 PCB 的载流计算、板厂规则导出、12 项审板与审板预览图；
+- **`psim-simulation`**：PSIM 建模、模型与波形自动审阅、36 工况热损扫描。
+
+回归测试工程是一台 **7kW SiC 直流充电模块**：AC220V±20% 输入、DC200~750V / 20A 输出，图腾柱无桥 PFC 60~120kHz + 隔离 CLLC 80kHz，12 颗 1200V SiC MOSFET，11 页层次原理图共 172 个器件、579 个引脚。
+
+默认走 **CLI-First**：每条命令都是一次无状态的 Python 调用，执行完就退出，不留后台常驻进程，也不额外占上下文 token。客户端只认 MCP 时，再按需启动 48 个 stdio 工具，可以按技能裁剪。
 
 > **专有商业授权，不是开源项目。** 使用、修改和集成需要书面授权，见 [LICENSE](LICENSE)。联系邮箱：**<chuankangkk1@gmail.com>**。
->
-> **工程边界说明**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB DRC 通过**均不等于**可直接下单制板或通过安规认证。实际爬电/电气间隙、EMC、热设计与安规测试须由工程师最终确认。
 
-| | AD 示例 | PSIM 示例 |
-| --- | --- | --- |
-| Windows 原生导出 | ![AD 原生导出](docs/images/ad-native-rc.png) | ![PSIM 原生导出](docs/images/psim-native-rc.png) |
-| Mac/Linux 渲染（没装 AD/PSIM） | ![AD 渲染](docs/images/ad-rc-render.png) | ![PSIM 渲染](docs/images/psim-rc-render.png) |
+## 为什么要有这套东西
 
-第二行由本包在没装 AD、PSIM 的 Linux 上生成。和第一行的 Windows 原生导出逐像素比较：图像尺寸相同；只看线条和文字（不算白底），AD 有 97.8%、PSIM 有 97.0% 的像素在 1 像素内对齐。比较方法见 [docs/VALIDATION.md](docs/VALIDATION.md)。
+一台 7kW 高压电源的图纸是这样堆出来的：在 AD 里一页页摆元件、连网络、对位号，用眼睛查悬空脚和跨隔离直连；PCB 线宽过孔按 IPC-2152 手工查表；PSIM 里改一个参数就要重跑、重读波形、再抄进 Excel。11 页 579 个引脚，任何一处改错都得从头对一遍。
 
-## 7kW SiC 直流充电模块示例图（v2.4.1 · 软件原生导出）
+这套技能把其中能算的部分交给脚本，把只有原生软件能做的部分交给 Windows 真机，中间每一步都可以复算：
 
-回归测试工程包含 **12 颗 1200V SiC MOSFET**（图腾柱 PFC 4 管 + 全桥 CLLC 原边 4 管 + 副边同步整流 4 管）、**11 页层次原理图（172 器件、141 网、579 引脚）** 与 **PSIM 2026 谐振级模型**。以下图片均为 **Altium Designer 26.4.1** 与 **PSIM 2026.0.0.7209** 原生导出的白底图，没有用 Python 绘制的示意图：
+- 输入是结构化的 `plan.json`（也直接读 KiCad 6–9 工程、PCB dump、PnP CSV），不是随手一句提示词；
+- 布局预检、审图、12 项审板、IPC-2152 载流计算、`.SchDoc`/`.PrjPcb` 生成、`.kicad_dru` 导出、SVG/PNG 预览、离线线性预仿真、热损扫描、XLSX/DOCX 报告，在 Windows、macOS、Linux 上只用 Python 标准库就能跑；
+- AD 编译出图、PSIM 建模求解要回到装了软件的 Windows 机器，用 `handoff` / `receive`（或 `package` / `build.bat`）交接，回来再逐引脚、逐文字、逐波形核对，最后 `deliver --clean` 只把工程模型、图纸、BOM 和仿真结果交给客户。
 
-- AD26.4.1 实机编译：`0 Error + 0 Warning`、`579/579` 引脚 100% 一致（0 漏 / 0 多 / 0 差异）、`0 ERC`；
-- 离线 `design_ingest.py` vs AD26 `verify/nets.txt` 与 `export-project`：`579/579` 引脚 100% 一致；
-- 单次会话批量导出：`native_ad.py export Charger_7kW_Module.PrjPcb out/sheets --dpi 35`，**`11/11 text_review: passed`**（0 重叠 / 0 越界 / 0 压线）。
+动手之前先看边界：
+
+- 编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB DRC 通过，**都不等于**可以直接下单制板或通过安规认证。爬电距离、电气间隙、EMC、热设计和安规测试必须由工程师按 IEC 61851 / GB/T 18487 / IEC 60664 等标准最终确认。
+- 热损扫描与离线预仿真属于解析估算（结果里标 `estimated`），不是 PSIM 原生求解；交付的波形必须来自真实 PSIM 求解器。
+- 哪些在真机上跑过、哪些没有，单独列在下文「验证状态与已知限制」里，没有含糊过去的地方。
+
+## 工作流程
+
+```mermaid
+flowchart TB
+    U["工程师的一句话或一份 plan.json<br/>例：按 7kW 参数生成 11 页层次原理图并审图"] --> S["AI 助手读取 SKILL.md<br/>ad-schematic · ad-pcb · psim-simulation"]
+    S --> E["无状态 CLI（推荐）<br/>npx … ad / pcb / psim 子命令<br/>或按需启用 48 个 stdio MCP 工具"]
+    E --> A["ad-schematic<br/>plan.json → .SchDoc / .PrjPcb<br/>KiCad 6–9 读入 · 电气审图 · BOM"]
+    E --> B["ad-pcb<br/>IPC-2152 载流 · 规则 JSON / .kicad_dru<br/>12 项高压审板 · 预览图"]
+    E --> C["psim-simulation<br/>plan.json 校验 · 模型与波形审阅<br/>36 工况热损扫描 · DFT / ZVS"]
+    A --> V["离线回读校验<br/>check_layout · design_ingest · preflight · review"]
+    B --> V
+    C --> V
+    V -->|不需要原生软件| R["deliver --clean<br/>只有工程模型、图纸、BOM 与仿真结果"]
+    V -->|需要 AD 26 / PSIM 2026 原生执行，Windows 宿主| N["handoff → run.bat → receive<br/>package → build.bat → receive"]
+    N --> W["verify 逐引脚对账 · text_review 检查图面文字<br/>compare 逐点比较波形"]
+    W --> R
+```
+
+离线预检通过之后才进到 Windows 原生那一步；原生执行回来的结果如果不一致（引脚、文字或波形），`verify` / `text_review` / `compare` 会报错并把差异列出来，而不是当成通过。
+
+## 实机样张
+
+### 7kW SiC 直流充电模块（v2.4.1 · AD 26.4.1 / PSIM 2026 原生导出）
+
+以下全是 **Altium Designer 26.4.1** 和 **PSIM 2026.0.0.7209** 原生导出的白底图，没有用 Python 画示意图：
+
+- AD 26.4.1 实机编译：`0 Error + 0 Warning`，`579/579` 引脚 100% 一致（0 漏 / 0 多 / 0 差异），`0 ERC`；
+- 离线 `design_ingest.py` 对 AD 26 的 `verify/nets.txt` 与 `export-project`：`579/579` 引脚 100% 一致；
+- 单次会话批量导出 `native_ad.py export Charger_7kW_Module.PrjPcb out/sheets --dpi 35`：`11/11 text_review: passed`（0 重叠 / 0 越界 / 0 压线）。
 
 | AD26 原生导出 · 11 页顶层总览（`text_review: passed`） | AD26 原生导出 · 4 管图腾柱 PFC（`text_review: passed`） |
 | --- | --- |
@@ -48,7 +84,16 @@
 
 | PSIM 2026 原生导出 · CLLC 谐振级（`text_review: passed`） | 交付边界说明 |
 | --- | --- |
-| ![PSIM 2026 7kW CLLC 谐振级](docs/images/psim-7kw-cllc.png) | `charger-7kw-plan.json` 是简化的谐振级参考模型（半桥 SiC + 副边续流二极管整流，用于校准与回归测试，不替代全桥 12 管满载热仿真）。PCB 审板与 36 工况扫描输出 JSON / XLSX / DOCX 结构化报告，可导入原生软件核验。 |
+| ![PSIM 2026 7kW CLLC 谐振级](docs/images/psim-7kw-cllc.png) | `charger-7kw-plan.json` 是简化的谐振级参考模型（半桥 SiC + 副边续流二极管整流），用于校准与回归测试，不替代全桥 12 管满载热仿真。PCB 审板与 36 工况扫描输出 JSON / XLSX / DOCX 结构化报告，可导入原生软件核验。 |
+
+### 没装 AD / PSIM 时的离线渲染
+
+| | AD 示例 | PSIM 示例 |
+| --- | --- | --- |
+| Windows 原生导出 | ![AD 原生导出](docs/images/ad-native-rc.png) | ![PSIM 原生导出](docs/images/psim-native-rc.png) |
+| Mac/Linux 渲染（没装 AD/PSIM） | ![AD 渲染](docs/images/ad-rc-render.png) | ![PSIM 渲染](docs/images/psim-rc-render.png) |
+
+第二行由本包在没装 AD、PSIM 的 Linux 上生成。与第一行的 Windows 原生导出逐像素比较：图像尺寸相同；只看线条和文字（不算白底），AD 有 97.8%、PSIM 有 97.0% 的像素在 1 像素内对齐。比较方法见 [docs/VALIDATION.md](docs/VALIDATION.md)。
 
 ## 三项技能概览
 
@@ -61,7 +106,7 @@
 
 ## 快速开始
 
-### 1. 安装（推荐）
+### 1. 安装
 
 先装好 [Node.js](https://nodejs.org/) 18+、[Git](https://git-scm.com/) 和 [Python](https://www.python.org/downloads/) 3.10+：
 
@@ -71,9 +116,9 @@ npx -y github:1837620622/ad-psim-pcb
 
 安装器会：
 
-1. 将三项技能（`ad-schematic`、`ad-pcb`、`psim-simulation`）安装到 `~/.agents/skills` 与 `~/.claude/skills`（检测到 `~/.zcode` 时一并安装）；
-2. 检查 Python 并自动补齐可选 Pillow（Python 3.11+，用于高清 PNG 预览和波形曲线；未安装时可用 resvg-py 或标准库 SVG）；
-3. 探测本机 Altium Designer、PSIM 与可选 `kicad-cli`。
+1. 把 `ad-schematic`、`ad-pcb`、`psim-simulation` 三项技能装到 `~/.agents/skills` 与 `~/.claude/skills`（检测到 `~/.zcode` 时一并安装）；
+2. 检查 Python，并自动补齐可选 Pillow（Python 3.11+，用于高清 PNG 预览和波形曲线；没有 Pillow 时用 resvg-py 或标准库 SVG）；
+3. 探测本机的 Altium Designer、PSIM 和可选 `kicad-cli`。
 
 其他安装命令：
 
@@ -85,9 +130,9 @@ npx -y github:1837620622/ad-psim-pcb uninstall           # 卸载由本安装器
 python scripts/install_skills.py --all --link            # 克隆后以软链接方式安装
 ```
 
-### 2. CLI-First 无状态调用（推荐）
+### 2. CLI-First 调用（推荐）
 
-直接透传执行对应技能命令，不需要启动后台常驻 MCP 进程：
+每条命令直接透传执行对应技能，不需要启动后台常驻 MCP 进程：
 
 ```bash
 # 通过 npx 透传（或直接用 python skills/<技能>/scripts/native_*.py）
@@ -115,9 +160,21 @@ python skills/psim-simulation/scripts/native_psim.py sweep work/sweep --count 36
 python skills/psim-simulation/scripts/analyze_waveform.py result/native.csv --signal V_OUT --signal V_SW --xlsx result/waveforms.xlsx
 ```
 
+三段 `native_*.py` 各自带哪些子命令：
+
+| 入口 | 子命令 |
+| --- | --- |
+| `ad-schematic` | `env` `check` `preflight` `create` `import` `edit` `open` `render` `screenshot` `export` `export-project` `review` `bom` `calc` `sync-params` `handoff` `receive` `verify` `compare` `deliver` `run-script` |
+| `ad-pcb` | `env` `calc` `rules` `ingest` `review` `render` `export-pcb` `deliver` |
+| `psim-simulation` | `env` `version` `check` `preflight` `create` `inspect` `edit` `plan-edit` `render` `screenshot` `simulate` `presim` `package` `handoff` `receive` `waveforms` `review` `sweep` `calc` `compare` `sync-params` `to-python` `export` `build` `open` `deliver` |
+
+```bash
+python skills/psim-simulation/scripts/native_psim.py --help
+```
+
 ### 3. 可选：按需 stdio MCP 模式（48 个工具）
 
-当客户端不支持技能目录或明确需要 MCP 工具协议时，可按需启动（支持单技能裁剪以降低工具列表 token 开销）：
+客户端不支持技能目录、只认 MCP 协议时再启用（可按技能裁剪，减少工具列表的 token 开销）：
 
 ```bash
 claude mcp add ad-psim-pcb -- npx -y github:1837620622/ad-psim-pcb mcp               # 全套件 48 个工具
@@ -135,11 +192,6 @@ claude mcp add ad-pcb -- npx -y github:1837620622/ad-psim-pcb mcp --pcb-only    
 
 </details>
 
-## 跨系统与交付规范
-
-- **Windows / macOS / Linux**：规划、预检、审图、审板、KiCad 解析、`.SchDoc`/`.PrjPcb` 生成、`.kicad_dru` 导出、SVG/PNG 渲染、离线预仿真、热损扫描、Excel/Word 报告与交付在全平台均只用 Python 标准库完成（PNG 可选 Pillow 或 resvg-py）。AD 编译/出图与 PSIM `.psimsch` 建模/求解在 Windows 上通过 `handoff` / `run.bat` / `receive` 或 `package` / `build.bat` 完成。
-- **干净交付**：`deliver --clean` 输出的客户目录只包含工程模型、正式图纸、`.xlsx` BOM（如有）、仿真结果（`.smv`/`.csv`/`.xlsx`）和波形曲线，自动拦截所有 JSON、脚本、批处理、日志和压缩包，不打压缩包。
-
 ## 目录结构
 
 ```text
@@ -150,15 +202,19 @@ ad-psim-pcb/
 │   └── psim-simulation/   # PSIM 2026 标定建模、自动审阅、热损扫频与仿真
 ├── bin/cli.mjs            # npx 入口：安装 + CLI-First 透传（ad/pcb/psim）+ 可选 mcp
 ├── scripts/               # Python 安装器（install_skills.py）
-├── tests/                 # 可移植自动化测试套件（含 7kW 与 KiCad 回归）
+├── tests/                 # 可移植自动化测试（含 7kW 与 KiCad 回归）
 └── docs/                  # 验证记录、预览后端对比与示例图
 ```
 
-## 验证状态
+- **跨系统**：上表离线能力在 Windows、macOS、Linux 用 Python 标准库完成（PNG 可选 Pillow 或 resvg-py）。AD 编译/出图与 PSIM `.psimsch` 建模/求解在 Windows 上通过 `handoff` / `run.bat` / `receive` 或 `package` / `build.bat` 完成。
+- **干净交付**：`deliver --clean` 输出的客户目录只含工程模型、正式图纸、`.xlsx` BOM（如有）、仿真结果（`.smv`/`.csv`/`.xlsx`）和波形曲线，自动拦截 JSON、脚本、批处理、日志和压缩包，不打压缩包。
+
+## 验证状态与已知限制
 
 - 当前版本 **v2.4.1**（2027-01-01）：修复 `npx … install` 未自动识别 `~/.zcode` 导致随后 `check` 失败的问题；三份 `SKILL.md` 示例统一为在技能目录下执行 `python scripts/native_*.py` 并补充 `Use when` 触发语，`npx` 示例固定到 tag `#v2.4.1`；npm 包补入 `.claude-plugin/plugin.json`（许可证写作 SPDX `LicenseRef-Proprietary`）。完整修复见 [CHANGELOG.md](CHANGELOG.md)。
-- 完整验证证据与**未验证项**（`ExportProject.pas` 与整工程单次会话批量 `export` 已在 AD26.4.1 上对 RC 及 11 页 172 器件 7kW 工程实机跑通：`0 Error + 0 Warning`、`579/579` 引脚 100% 一致、`11/11 text_review: passed`；仍未验证：`ExportPcb.pas`/`ApplyPcbRules.pas` 在真实客户 `.PcbDoc` 上运行、`DEVICE_MOSFET1` 原生热模块、无 KiCad 宿主机的 `kicad-cli`）见 [docs/VALIDATION.md](docs/VALIDATION.md)。
-- 可移植测试命令：`python -m unittest discover -s tests -v`。
+- 已在 AD26.4.1 上实机跑通：`ExportProject.pas` 与整工程单次会话批量 `export`（RC 与 11 页 172 器件 7kW 工程），`0 Error + 0 Warning`、`579/579` 引脚 100% 一致、`11/11 text_review: passed`。
+- **尚未验证**：`ExportPcb.pas` / `ApplyPcbRules.pas` 在真实客户 `.PcbDoc` 上的运行；`DEVICE_MOSFET1` 原生热模块结温仿真；在没有 KiCad 宿主机的条件下联调 `kicad-cli`（只验证了零依赖离线解析与 `.kicad_dru` 导出）。逐项证据见 [docs/VALIDATION.md](docs/VALIDATION.md)。
+- 可移植测试：`python -m unittest discover -s tests -v`，不需要 AD 或 PSIM。
 
 ## 授权与联系
 
