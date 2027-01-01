@@ -62,7 +62,7 @@ flowchart TB
 
 ## 实机样张
 
-### 7kW SiC 直流充电模块（v2.6.1 · AD 26.4.1 / PSIM 2026 原生导出）
+### 7kW SiC 直流充电模块（v2.6.2 · AD 26.4.1 / PSIM 2026 原生导出）
 
 以下全是 **Altium Designer 26.4.1** 和 **PSIM 2026.0.0.7209** 原生导出的白底图，没有用 Python 画示意图：
 
@@ -172,7 +172,7 @@ python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7
 
 - 三个技能共用仓库里唯一一份内置字体 **Source Han Sans SC Regular**（思源黑体简体，SIL OFL 1.1）：`skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf`（16,529,832 字节 ≈ 15.8 MB，SHA-256 `f1d86111…a5637256`），许可全文 `assets/fonts/LICENSE.txt`，来源与覆盖统计见 [assets/fonts/README.md](skills/ad-schematic/assets/fonts/README.md)。来源为 Adobe 官方 Release `2.005R` 的 `09_SourceHanSansSC.zip`（官方 SHA-256 `ef7364f7…b032ff1`）。
 - **没装任何中文字体的机器也能出中文图**：Pillow 路径（`pil_font`、`Raster`、仿原生 `Gdi`、PCB 审板预览、效率曲线、波形图）与 resvg 后端在文本含 CJK 字符时优先用内置字体，失败才回退原有系统字体候选链；纯拉丁文本仍用原来的 Arial / Liberation / Times / DejaVu，英文图输出保持不变。
-- **实测覆盖**：GB2312 全部 **6763 / 6763** 个汉字（一级 3755、二级 3008）、ASCII 95 / 95、常用符号 `− – — ± × ÷ ≥ ≤ ° ％ ‰ · … “ ” ‘ ’ （ ） 【 】 《 》 、 。 ， ； ： ？ ！ ￥ √ ✓ ｜ η Ω μ` 全含；三个技能内全部中文文案（汉字、中文标点（U+3000–303F）与全角字符（U+FF00–FFEF）合计 1124 个不同 CJK 字符，去重共 1249 个不同字符）缺字 0。
+- **实测覆盖**：GB2312 全部 **6763 / 6763** 个汉字（一级 3755、二级 3008）、ASCII 95 / 95、常用符号 `− – — ± × ÷ ≥ ≤ ° ％ ‰ · … “ ” ‘ ’ （ ） 【 】 《 》 、 。 ， ； ： ？ ！ ￥ √ ✓ ｜ η Ω μ` 全含；三个技能内全部中文文案（汉字、中文标点（U+3000–303F）与全角字符（U+FF00–FFEF）合计 1125 个不同 CJK 字符，去重共 1250 个不同字符）缺字 0。
 - **逐字符缺字报警**：渲染前按 Pillow 字形掩码与 `.notdef` 比对逐字检查，内置字体也没有的字（例如 CJK 扩展 B 的 `𠀀`）会在 stderr 列出（`字体缺少以下字形，这些字符无法渲染: …`），并写入该命令 JSON 输出的 `glyph_coverage`（`missing_chars`、`missing_count`、`warning`、`font_source`、`bundled_font`），不再静默画方块。
 - **SVG 文本依赖查看器字体**：SVG 导出的 `font-family` 回退链已含 `Source Han Sans SC` 和各平台中文字体，但文件不内嵌字形，打开它的机器需要有对应字体；SVG 不做缺字检查。
 
@@ -227,7 +227,8 @@ ad-psim-pcb/
 
 ## 验证状态与已知限制
 
-- 当前版本 **v2.6.1**（2027-01-02）：补齐第三方声明：`THIRD_PARTY_NOTICES.md` 与三份 `skills/*/THIRD_PARTY_NOTICES.md` 登记内置的 Source Han Sans SC Regular（SIL OFL 1.1），并更正「仓库不包含任何字体文件」的过时陈述；`AGENTS.md` 的「严禁修改」规则补充只允许追加条目或更正与事实矛盾的陈述；`npm pack` 字节数改为约数并注明口径；中英文 README 写明 1124 个 CJK 字符的统计口径（汉字、中文标点与全角字符合计；共 1249 个不同字符，缺字 0）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.1`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
+- 当前版本 **v2.6.2**（2027-01-02）：文档口径修正：`skills/ad-pcb`、`skills/ad-schematic` 的 `THIRD_PARTY_NOTICES.md` 末尾补回 `[参考来源](references/sources-and-lessons.md)` 链接；`CHANGELOG.md` 2.6.1 节与 `docs/VALIDATION.md` v2.6.1 节更正为准确表述（v2.6.1 未改动逻辑代码，三份 `mcp_server.py` 仅更新版本号字符串）；中英文 README 的字符计数更新为实测值（1125 个不同 CJK 字符，去重共 1250 个不同字符，缺字 0）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.2`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
+- v2.6.1（2027-01-02）：补齐第三方声明：`THIRD_PARTY_NOTICES.md` 与三份 `skills/*/THIRD_PARTY_NOTICES.md` 登记内置的 Source Han Sans SC Regular（SIL OFL 1.1），并更正「仓库不包含任何字体文件」的过时陈述；`AGENTS.md` 的「严禁修改」规则补充只允许追加条目或更正与事实矛盾的陈述；`npm pack` 字节数改为约数并注明口径；中英文 README 写明 1124 个 CJK 字符的统计口径（汉字、中文标点与全角字符合计；共 1249 个不同字符，缺字 0）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.1`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
 - v2.6.0（2027-01-02）：三个技能共用一份内置思源黑体（Source Han Sans SC Regular，SIL OFL 1.1），无中文字体的机器上 Pillow 预览、PCB 审板图、效率曲线、波形图与 resvg 后端都优先用它出中文；新增三份同步的 `font_support.py` 做逐字符缺字检查并把 `glyph_coverage` 写入 JSON 输出；中英文 README 增加「中文字体」一节；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.0`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
 - v2.5.1（2027-01-02）：SVG 预览字族回退链补齐 `Source Han Sans SC`（三份同步的 `canvas.py` 的 `sans`/`cjk` 链）；`waveforms.py` 的 `SVG_FONTS` 补齐 `Hiragino Sans GB`、`Noto Sans CJK KR`、`Source Han Sans SC`、`WenQuanYi Zen Hei`、`SimSun`，与 `canvas.py` 的 `sans` 链一致；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.5.1`。完整修复见 [CHANGELOG.md](CHANGELOG.md)。
 - v2.5.0（2027-01-01）：离线 PNG 预览（原理图 `preflight`、PCB `review`/`render`、PSIM `waveforms`/`sweep`）新增 `--scale <倍数>`、`--4k`（宽 3840 像素）和 `--dpi <72–600>`（默认 96，写入 PNG 的 pHYs 元数据），默认参数下输出尺寸不变；`--version` 在 `bin/cli.mjs` 与三个 `native_*.py` 统一输出与 `package.json` 一致的版本 JSON；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.5.0`。完整修复见 [CHANGELOG.md](CHANGELOG.md)。

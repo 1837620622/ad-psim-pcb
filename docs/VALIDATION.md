@@ -125,9 +125,16 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
 - **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
 
+## v2.6.2 文档口径修正（2027-01-02，Linux 本地门禁）
+
+- **改动**：`skills/ad-pcb/THIRD_PARTY_NOTICES.md` 与 `skills/ad-schematic/THIRD_PARTY_NOTICES.md` 末尾补回 `来源与适用范围另见 [参考来源](references/sources-and-lessons.md)。`（两份 `references/sources-and-lessons.md` 均存在）；`CHANGELOG.md` 2.6.1 节更正为准确表述（该版把两份 3 行简明通知整篇替换为根目录全文，原参考来源链接随之消失）；本文件 v2.6.1 节改为「未改动任何逻辑代码；三份 `skills/*/scripts/mcp_server.py` 仅更新版本号字符串 `2.6.0→2.6.1`」；中英文 README、`skills/ad-schematic/assets/fonts/README.md` 的字符计数按同一口径（`skills/` 下可读文本文件，排除 `.otf/.ttf/.ttc/.png/.pyc/.xlsx` 与空白/控制字符；CJK = U+4E00–9FFF + U+3000–303F + U+FF00–FFEF）重算为 **1125 个不同 CJK 字符、去重后 1250 个不同字符**，缺字 0。未改动逻辑代码、`.otf`、`LICENSE*` 与 `.github/workflows/*`。
+- **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.15.10）**：`ruff format --check skills scripts tests`（97 文件）、`ruff check skills scripts tests`（0 告警）、`node --check bin/cli.mjs`、**`320` 项单元测试全部通过**（`315 ok / 5 skipped`：2 项因未装可选 `resvg-py`、3 项只在 Windows 上运行 `build.bat`/`run.bat`）、`markdownlint-cli2` 34 个 Markdown 0 问题、`npm pack --dry-run --json` 150 个成员、压缩后 14,962,997 字节（约 14.96 MB）、解压后 19,811,583 字节（约 19.81 MB）且仅含一份字体。
+- **`--version` 实测**：`node bin/cli.mjs --version` 与三份 `native_*.py --version` 均输出 `{"name":"ad-psim-pcb","version":"2.6.2"}`，退出码 0。
+- **仍明确未验证的边界**：本机（Linux）没有 Altium Designer / PSIM / KiCad GUI，Windows/macOS 结果以 CI 为准。
+
 ## v2.6.1 第三方字体声明与文档口径（2027-01-02，Linux 本地门禁）
 
-- **改动**：`THIRD_PARTY_NOTICES.md`（根目录及 `skills/ad-pcb`、`skills/ad-schematic` 逐字节相同）更正「仓库不包含任何字体文件」的过时陈述并新增「内置字体 / Bundled fonts」一节登记 Source Han Sans SC Regular；`skills/psim-simulation/THIRD_PARTY_NOTICES.md` 按简明体例追加同一字体登记；`AGENTS.md` 的「严禁修改」规则补充窄范围说明；`docs/VALIDATION.md` 与 `skills/ad-schematic/assets/fonts/README.md` 的 `npm pack` 字节数改为约数并注明口径；中英文 README 写明 1124 个 CJK 字符的统计口径（汉字、中文标点（U+3000–303F）与全角字符（U+FF00–FFEF）合计；共 1249 个不同字符，缺字 0）。未改动任何代码文件、字体文件与 `LICENSE.txt`。
+- **改动**：`THIRD_PARTY_NOTICES.md`（根目录及 `skills/ad-pcb`、`skills/ad-schematic` 逐字节相同）更正「仓库不包含任何字体文件」的过时陈述并新增「内置字体 / Bundled fonts」一节登记 Source Han Sans SC Regular；`skills/psim-simulation/THIRD_PARTY_NOTICES.md` 按简明体例追加同一字体登记；`AGENTS.md` 的「严禁修改」规则补充窄范围说明；`docs/VALIDATION.md` 与 `skills/ad-schematic/assets/fonts/README.md` 的 `npm pack` 字节数改为约数并注明口径；中英文 README 写明 1124 个 CJK 字符的统计口径（汉字、中文标点（U+3000–303F）与全角字符（U+FF00–FFEF）合计；共 1249 个不同字符，缺字 0）。未改动任何逻辑代码；三份 `skills/*/scripts/mcp_server.py` 仅更新版本号字符串 `2.6.0→2.6.1`（与 `package.json`、`.claude-plugin/plugin.json` 同为版本声明）；未改动字体文件与 `LICENSE.txt`。（该版把 `skills/ad-pcb`、`skills/ad-schematic` 两份原各 3 行的简明通知整篇替换为根目录全文，参考来源链接随之消失；实测字符计数当时已是 1125 / 1250——均见 v2.6.2 修正。）
 - **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.17.8）**：`ruff format --check skills scripts tests`（122 文件）、`ruff check skills scripts tests`（0 告警）、`node --check bin/cli.mjs`、**`320` 项单元测试全部通过**（317 ok / 3 skipped：仅 3 项 Windows 批处理测试）、12 份共享脚本三目录 SHA-256 逐字节一致、`markdownlint-cli2` 34 个 Markdown 0 问题、`npm pack --dry-run` 150 文件且仅含一份字体。
 - **`--version` 实测**：`node bin/cli.mjs --version` 与三份 `native_*.py --version` 均输出 `{"name":"ad-psim-pcb","version":"2.6.1"}`，退出码 0。
 - **`npm pack` 实测（Node 22.11.0 / npm 10.9.0）**：tag v2.6.0 为 150 个成员、压缩后 14,960,571 字节、解压后 19,792,122 字节；tag v2.5.1 为 144 个成员、压缩后 1,153,605 字节、解压后 3,211,563 字节。

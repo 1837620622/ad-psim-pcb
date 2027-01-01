@@ -48,3 +48,5 @@ Pillow、resvg-py（MIT）等可选依赖由使用者环境提供，按各自许
 该字体文件在仓库中只有这一份，三个技能共用：`skills/ad-schematic/assets/fonts/` 是唯一存放位置，`ad-pcb` 与 `psim-simulation` 运行时从同级 `ad-schematic` 目录查找。
 
 The font file exists once in the repository and is shared by all three skills: `skills/ad-schematic/assets/fonts/` is its only location, and `ad-pcb` and `psim-simulation` look it up in the sibling `ad-schematic` directory at run time.
+
+来源与适用范围另见 [参考来源](references/sources-and-lessons.md)。
