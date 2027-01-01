@@ -463,6 +463,7 @@ def render_records(records, target, scale=None, zones=True, title_block=False, t
         'renderer': canvas.renderer,
         'native_verified': False,
         'font_profile': canvas.font_profile,
+        'glyph_coverage': canvas.glyph_coverage(),
         'pixel_size': list(getattr(canvas, 'final', canvas.size)),
         'note': '便携渲染，不是 AD 原生导出',
     }

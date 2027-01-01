@@ -17,6 +17,8 @@ import sys
 import xml.etree.ElementTree as ET
 import zipfile
 
+import font_support
+
 MAX_ROWS = 1_048_576  # Excel 每张表的行数上限（含表头）
 MAX_COLUMNS = 16_384  # Excel 每张表的列数上限
 MAX_TEXT = 32_767  # Excel 单元格的字符数上限
@@ -501,7 +503,8 @@ def _fonts(size):
     fonts = {}
     if faces.get('sans'):
         fonts['sans'] = ImageFont.truetype(faces['sans']['path'], size)
-    for candidate in CJK_FONTS:
+    bundled = font_support.bundled_font_path()
+    for candidate in ([str(bundled)] if bundled is not None else []) + list(CJK_FONTS):
         try:
             fonts['cjk'] = ImageFont.truetype(candidate, size)
             break
@@ -530,6 +533,13 @@ def _draw_png(path, panels, axis, footer, factor=1.0, dpi=96):
     image = Image.new('RGB', (round(WIDTH * s), round(height * s)), SURFACE)
     draw = ImageDraw.Draw(image)
     small, title = _fonts(round(13 * s)), _fonts(round(15 * s))
+    audit = font_support.GlyphAudit('波形图')
+
+    def font_for(fonts, text):
+        face = _pick(fonts, text)
+        audit.check(face, text, '波形图')
+        return face
+
     t_low, t_high, t_ticks, t_labels, t_title = axis
     for (name, (low, high, ticks, labels), lines), box in zip(panels, boxes):
         left, top, right, bottom = box
@@ -544,21 +554,29 @@ def _draw_png(path, panels, axis, footer, factor=1.0, dpi=96):
             draw.line([(tx(t) * s, top * s), (tx(t) * s, bottom * s)], fill=GRID, width=line_w)
         for v, text in zip(ticks, labels):
             draw.line([(left * s, ty(v) * s), (right * s, ty(v) * s)], fill=GRID, width=line_w)
-            draw.text(((left - 10) * s, ty(v) * s), text, font=_pick(small, text), fill=MUTED, anchor='rm')
+            draw.text(((left - 10) * s, ty(v) * s), text, font=font_for(small, text), fill=MUTED, anchor='rm')
         draw.line([(left * s, top * s), (left * s, bottom * s), (right * s, bottom * s)], fill=AXIS, width=line_w)
-        draw.text((left * s, (top - 10) * s), name, font=_pick(title, name), fill=INK, anchor='ls')
+        draw.text((left * s, (top - 10) * s), name, font=font_for(title, name), fill=INK, anchor='ls')
         for (x0, y0), (x1, y1) in lines:
             draw.line([(x0 * s, y0 * s), (x1 * s, y1 * s)], fill=TRACE, width=trace_w)
     bottom = boxes[-1][3]
     for t, text in zip(t_ticks, t_labels):
         x = boxes[-1][0] + (t - t_low) / (t_high - t_low) * (boxes[-1][2] - boxes[-1][0])
+        audit.check(small['sans'], text, '波形图')
         draw.text((x * s, (bottom + 8) * s), text, font=small['sans'], fill=MUTED, anchor='mt')
-    draw.text(((LEFT + WIDTH - RIGHT) / 2 * s, (bottom + 30) * s), t_title, font=title['sans'], fill=INK, anchor='mt')
-    draw.text((LEFT * s, (height - 12) * s), footer, font=_pick(small, footer), fill=MUTED, anchor='ls')
+    draw.text(
+        ((LEFT + WIDTH - RIGHT) / 2 * s, (bottom + 30) * s),
+        t_title,
+        font=font_for(title, t_title),
+        fill=INK,
+        anchor='mt',
+    )
+    draw.text((LEFT * s, (height - 12) * s), footer, font=font_for(small, footer), fill=MUTED, anchor='ls')
     image = image.resize((round(WIDTH * factor), round(height * factor)), Image.Resampling.LANCZOS)
     info = PngImagePlugin.PngInfo()
     info.add_text('Source', footer)
     image.save(path, pnginfo=info, optimize=True, dpi=(dpi, dpi))
+    return audit.report('波形图')
 
 
 def _draw_svg(path, panels, axis, footer):
@@ -662,6 +680,7 @@ def waveforms(
     footer = f'Data: {source.name}, {samples} samples. Each pixel column shows the min-max of its samples.'
     t_axis = _time_axis(first, last)
     plot = None
+    glyph_coverage = None
     for kind in ('png', 'svg'):
         if kind == 'png' and (svg or not _png_available()):
             continue
@@ -680,7 +699,7 @@ def waveforms(
         plot = folder / f'{name}.{kind}'
         try:
             if kind == 'png':
-                _draw_png(plot, panels, t_axis, footer, factor=factor, dpi=dpi)
+                glyph_coverage = _draw_png(plot, panels, t_axis, footer, factor=factor, dpi=dpi)
             else:
                 _draw_svg(plot, panels, t_axis, footer)
             break
@@ -703,7 +722,9 @@ def waveforms(
     }
     if plot.suffix == '.png':
         summary_payload.update(
-            plot_pixels=[round(WIDTH * factor), round(_layout(len(plotted))[0] * factor)], plot_dpi=dpi
+            plot_pixels=[round(WIDTH * factor), round(_layout(len(plotted))[0] * factor)],
+            plot_dpi=dpi,
+            glyph_coverage=glyph_coverage,
         )
     return summary_payload
 

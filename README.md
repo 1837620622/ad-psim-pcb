@@ -168,6 +168,14 @@ python skills/psim-simulation/scripts/native_psim.py sweep work/sweep --count 36
 python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7kw/pcb-good.json work/pcb-rev --fab jlcpcb-4l-2oz --scale 2 --dpi 300
 ```
 
+### 中文字体
+
+- 三个技能共用仓库里唯一一份内置字体 **Source Han Sans SC Regular**（思源黑体简体，SIL OFL 1.1）：`skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf`（16,529,832 字节 ≈ 15.8 MB，SHA-256 `f1d86111…a5637256`），许可全文 `assets/fonts/LICENSE.txt`，来源与覆盖统计见 [assets/fonts/README.md](skills/ad-schematic/assets/fonts/README.md)。来源为 Adobe 官方 Release `2.005R` 的 `09_SourceHanSansSC.zip`（官方 SHA-256 `ef7364f7…b032ff1`）。
+- **没装任何中文字体的机器也能出中文图**：Pillow 路径（`pil_font`、`Raster`、仿原生 `Gdi`、PCB 审板预览、效率曲线、波形图）与 resvg 后端在文本含 CJK 字符时优先用内置字体，失败才回退原有系统字体候选链；纯拉丁文本仍用原来的 Arial / Liberation / Times / DejaVu，英文图输出保持不变。
+- **实测覆盖**：GB2312 全部 **6763 / 6763** 个汉字（一级 3755、二级 3008）、ASCII 95 / 95、常用符号 `− – — ± × ÷ ≥ ≤ ° ％ ‰ · … “ ” ‘ ’ （ ） 【 】 《 》 、 。 ， ； ： ？ ！ ￥ √ ✓ ｜ η Ω μ` 全含；三个技能内全部中文文案（去重 1124 个 CJK 字符、1249 个不同字符）缺字 0。
+- **逐字符缺字报警**：渲染前按 Pillow 字形掩码与 `.notdef` 比对逐字检查，内置字体也没有的字（例如 CJK 扩展 B 的 `𠀀`）会在 stderr 列出（`字体缺少以下字形，这些字符无法渲染: …`），并写入该命令 JSON 输出的 `glyph_coverage`（`missing_chars`、`missing_count`、`warning`、`font_source`、`bundled_font`），不再静默画方块。
+- **SVG 文本依赖查看器字体**：SVG 导出的 `font-family` 回退链已含 `Source Han Sans SC` 和各平台中文字体，但文件不内嵌字形，打开它的机器需要有对应字体；SVG 不做缺字检查。
+
 三段 `native_*.py` 各自带哪些子命令：
 
 | 入口 | 子命令 |

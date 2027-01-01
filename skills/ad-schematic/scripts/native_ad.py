@@ -399,8 +399,11 @@ def preflight(plan, folder, require_bom=False, scale=None, fourk=False, dpi=96):
     bom_errors = check_bom_completeness(all_parts) if strict_bom else []
 
     if plan.get('sheets'):
+        from font_support import merge_reports
+
         hier = check_hierarchy(plan)
         previews = []
+        coverage_reports = []
         blocking = [f'{f["code"]}: {f["message"]}' for f in hier['findings'] if f['severity'] == 'error']
         blocking += [f'{e["code"]}: {e["message"]}' for e in bom_errors]
         total_errors = hier['errors'] + len(bom_errors)
@@ -425,6 +428,7 @@ def preflight(plan, folder, require_bom=False, scale=None, fourk=False, dpi=96):
             except (ImportError, RuntimeError):
                 pv = render_records(sh.records, tp.with_suffix('.svg'))
             previews.append(pv['render'])
+            coverage_reports.append(pv.get('glyph_coverage'))
         return {
             'ready_for_windows': not blocking,
             'blocking': blocking,
@@ -432,6 +436,7 @@ def preflight(plan, folder, require_bom=False, scale=None, fourk=False, dpi=96):
             'hierarchy': hier,
             'layout_check': {'errors': total_errors, 'warnings': total_warnings, 'passed': total_errors == 0},
             'previews': previews,
+            'glyph_coverage': merge_reports(coverage_reports),
             'native_verified': False,
             'note': '多页离线预测；编译 0 error 与预检通过不等于电气审查或可直接制板。',
         }
@@ -466,6 +471,7 @@ def preflight(plan, folder, require_bom=False, scale=None, fourk=False, dpi=96):
         'expected_warnings': footprints,
         'preview': preview['render'],
         'preview_renderer': preview['renderer'],
+        'glyph_coverage': preview.get('glyph_coverage'),
         'native_verified': False,
         'note': '离线预测，不代替 AD 原生编译、电气审查或制板验收；预览为仿原生渲染。',
     }

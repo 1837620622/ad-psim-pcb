@@ -38,6 +38,7 @@ def _load(folder, name):
 
 
 _SHARED_AND_LOCAL = {
+    'font_support',
     'params_sync',
     'office_export',
     'review_emf_text',

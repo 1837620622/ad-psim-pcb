@@ -168,6 +168,14 @@ python skills/psim-simulation/scripts/native_psim.py sweep work/sweep --count 36
 python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7kw/pcb-good.json work/pcb-rev --fab jlcpcb-4l-2oz --scale 2 --dpi 300
 ```
 
+### Chinese fonts
+
+- The three skills share one bundled font, **Source Han Sans SC Regular** (Simplified Chinese sans-serif with Latin glyphs, SIL OFL 1.1), at `skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf` (16,529,832 bytes ≈ 15.8 MB, SHA-256 `f1d86111…a5637256`); the full licence is `assets/fonts/LICENSE.txt` and provenance and coverage figures are in [assets/fonts/README.md](skills/ad-schematic/assets/fonts/README.md). It comes from Adobe's official release `2.005R`, asset `09_SourceHanSansSC.zip` (official SHA-256 `ef7364f7…b032ff1`).
+- **Chinese renders without any installed Chinese font**: on the Pillow paths (`pil_font`, `Raster`, GDI-look `Gdi`, PCB review previews, efficiency plots, waveform plots) and the resvg backend, text containing CJK characters uses the bundled font first and only falls back to the existing system font candidates if it is missing or fails to load. Pure Latin text keeps the original Arial / Liberation / Times / DejaVu order, so English outputs are unchanged.
+- **Measured coverage**: all **6763 / 6763** GB2312 hanzi (level 1: 3755, level 2: 3008), ASCII 95 / 95, and the symbols `− – — ± × ÷ ≥ ≤ ° ％ ‰ · … “ ” ‘ ’ （ ） 【 】 《 》 、 。 ， ； ： ？ ！ ￥ √ ✓ ｜ η Ω μ`; all Chinese copy inside the three skills (1124 distinct CJK characters, 1249 distinct characters overall) has 0 missing glyphs.
+- **Per-character missing-glyph warning**: before drawing, each character is checked by comparing its Pillow glyph mask with `.notdef`. A character the bundled font also lacks (for example CJK Extension B `𠀀`) is listed on stderr (`字体缺少以下字形，这些字符无法渲染: …`) and recorded in the command's JSON output under `glyph_coverage` (`missing_chars`, `missing_count`, `warning`, `font_source`, `bundled_font`), never silently drawn as a box.
+- **SVG text depends on the viewer's fonts**: the SVG `font-family` fallback chain includes `Source Han Sans SC` and platform CJK fonts, but glyphs are not embedded, so the machine opening the SVG needs a matching font; SVG output is not glyph-checked.
+
 Subcommands of the three `native_*.py` entry points:
 
 | Entry point | Subcommands |

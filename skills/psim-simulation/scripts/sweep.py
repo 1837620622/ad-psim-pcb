@@ -9,6 +9,7 @@ import json
 import math
 from pathlib import Path
 
+import font_support
 from office_export import write_xlsx
 from thermal_loss import summarize_charger_7kw_losses
 
@@ -107,6 +108,7 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0, scale=None, fourk
 
     w, h = 1000, 640
     factor, dpi = png_output_options(scale, fourk, dpi, w)
+    audit = font_support.GlyphAudit('效率图')
     ml, mr, mt, mb = 92, 44, 104, 104
     pw, ph = w - ml - mr, h - mt - mb
     colors = {176.0: '#C2410C', 220.0: '#1D4ED8', 264.0: '#15803D'}
@@ -347,13 +349,16 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0, scale=None, fourk
     try:
         from PIL import Image, ImageDraw
     except ImportError:
-        return plot_ret
+        return plot_ret, None
 
     img = Image.new('RGB', (round(w * factor), round(h * factor)), '#FFFFFF')
     dr = ScaledDraw(ImageDraw.Draw(img), factor)
 
     def font(size, text=''):
-        return pil_font(max(6, round(size * factor)), 'sans', text)
+        face = pil_font(max(6, round(size * factor)), 'sans', text)
+        if text:
+            audit.check(face, text, '效率图')
+        return face
 
     dr.rounded_rectangle([24, 14, w - 24, 48], radius=4, fill='#FEF2F2', outline='#DC2626', width=2)
     dr.text((w / 2, 31), banner_text, fill='#991B1B', font=font(14, banner_text), anchor='mm')
@@ -446,7 +451,7 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0, scale=None, fourk
         dr.text((item_x + leg_sw + leg_gap, leg_y), txt, fill=INK, font=font(leg_fs, txt), anchor='lm')
         item_x += leg_sw + leg_gap + _text_width(txt, leg_fs) + leg_space
     img.save(png_path, dpi=(dpi, dpi))
-    return str(png_path)
+    return str(png_path), audit.report('效率图')
 
 
 def run_sweep_matrix(
@@ -622,7 +627,9 @@ def run_sweep_matrix(
             {'title': '工况明细_估算非仿真', 'headers': headers, 'rows': xlsx_rows},
         ],
     )
-    eff_plot = _render_efficiency_plot(results, out, i_in_max_a=i_in_max_a, scale=scale, fourk=fourk, dpi=dpi)
+    eff_plot, glyph_coverage = _render_efficiency_plot(
+        results, out, i_in_max_a=i_in_max_a, scale=scale, fourk=fourk, dpi=dpi
+    )
     json_path = out / 'sweep_results.json'
     payload = {
         'native_mode': native_mode,
@@ -632,6 +639,7 @@ def run_sweep_matrix(
         'derated_count': derated_cnt,
         'xlsx': str(xlsx_path),
         'efficiency_plot': eff_plot,
+        'glyph_coverage': glyph_coverage,
         'results': results,
     }
     json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

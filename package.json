@@ -27,6 +27,7 @@
     "skills/*/assets/*/*.kicad_sch",
     "skills/*/assets/*/*.kicad_pcb",
     "skills/*/assets/*/*.kicad_dru",
+    "skills/*/assets/fonts/*",
     "skills/*/scripts/*.py",
     "skills/*/references/*.md",
     "skills/*/references/native/*.pas",

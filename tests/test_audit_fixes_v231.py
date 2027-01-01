@@ -420,6 +420,7 @@ class McpDescriptionTests(unittest.TestCase):
 class SharedModuleParityTests(unittest.TestCase):
     SHARED = (
         'canvas.py',
+        'font_support.py',
         'capture.py',
         'compare_results.py',
         'deliver.py',

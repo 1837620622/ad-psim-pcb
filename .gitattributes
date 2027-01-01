@@ -6,3 +6,4 @@
 *.yml text eol=lf
 *.pas text eol=lf
 *.png binary
+*.otf binary

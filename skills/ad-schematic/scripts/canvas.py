@@ -8,6 +8,8 @@ from pathlib import Path
 import struct
 import zlib
 
+import font_support
+
 PNG_DPI_MIN, PNG_DPI_MAX, PNG_DPI_DEFAULT = 72, 600, 96
 FOURK_WIDTH = 3840  # --4k 的 PNG 输出宽度（高度按各处原比例）
 
@@ -81,9 +83,16 @@ SVG_FAMILIES = {
 
 
 def pil_font(size, family='sans', text=''):
-    """按文本选字体（CJK 优先 cjk 字族，西文/符号用 sans/serif 并带 cjk 回退），返回 Pillow 字体对象。"""
+    """按文本选字体：含 CJK 时优先内置思源黑体，其次 cjk 字族；西文/符号用 sans/serif 并带 cjk 回退。"""
     from PIL import ImageFont
 
+    if _cjk(text):
+        bundled = font_support.bundled_font_path()
+        if bundled is not None:
+            try:
+                return ImageFont.truetype(str(bundled), size)
+            except OSError:
+                pass
     want = 'cjk' if _cjk(text) else family
     faces = _font_faces()
     tried = set()
@@ -128,6 +137,11 @@ class Svg:
         self.items = []
         self.renderer = 'svg'
         self.font_profile = None
+        self.glyph_audit = None
+
+    def glyph_coverage(self):
+        """本次渲染的逐字符缺字诊断；SVG 后端由查看器出字，返回 None。"""
+        return self.glyph_audit.report() if self.glyph_audit is not None else None
 
     def p(self, x, y):
         return x * self.scale, ((self.flip - y) if self.y_up else y) * self.scale
@@ -187,11 +201,24 @@ class Resvg(Svg):
         if skip_system_fonts and not (self.font_files or self.font_dirs):
             raise ValueError('禁用系统字体时必须提供字体文件或目录，避免产生缺字预览')
         self.skip_system_fonts = skip_system_fonts
+        bundled = None if skip_system_fonts else font_support.bundled_font_path()
+        if bundled is not None and str(bundled.resolve()) not in self.font_files:
+            self.font_files.append(str(bundled.resolve()))
         self.font_profile = {
             'uses_system_fonts': not skip_system_fonts,
             'font_files_sha256': {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in self.font_files},
             'font_directories': self.font_dirs,
         }
+        self.glyph_audit = font_support.GlyphAudit('resvg 渲染')
+        self.glyph_audit.note('bundled' if bundled is not None else 'system')
+
+    def text(self, x, y, value, size, fill, family='serif', rotation=0, anchor='start', bold=False, italic=False):
+        super().text(x, y, value, size, fill, family, rotation, anchor, bold, italic)
+        if value and not self.skip_system_fonts:
+            files = list(self.font_files)
+            for candidates in (FONT_FILES['cjk'], FONT_FILES['sans'], FONT_FILES['serif']):
+                files.extend(str(p) for p in candidates if Path(p).is_file())
+            self.glyph_audit.check_files(files, value, 'resvg 渲染')
 
     def save(self, path, background):
         try:
@@ -230,6 +257,7 @@ class Raster(Svg):
         self.draw = ImageDraw.Draw(self.image)
         self.fonts = {}
         self.renderer = 'pillow'
+        self.glyph_audit = font_support.GlyphAudit('Pillow 渲染')
 
     def font(self, family, size, value):
         from PIL import ImageFont
@@ -238,7 +266,9 @@ class Raster(Svg):
         if key not in self.fonts:
             self.fonts[key] = ImageFont.load_default()
             fallbacks = FONT_FILES['serif'] + FONT_FILES['cjk'] if key[0] != 'cjk' else ()
-            for candidate in FONT_FILES[key[0]] + fallbacks:
+            bundled = font_support.bundled_font_path() if key[0] == 'cjk' else None
+            candidates = ([str(bundled)] if bundled is not None else []) + list(FONT_FILES[key[0]] + fallbacks)
+            for candidate in candidates:
                 try:
                     self.fonts[key] = ImageFont.truetype(candidate, key[1])
                     break
@@ -263,6 +293,7 @@ class Raster(Svg):
         from PIL import Image, ImageDraw
 
         face = self.font(family, size * self.scale, value)
+        self.glyph_audit.check(face, value, 'Pillow 渲染')
         px, py = self.p(x, y)
         horizontal = {'start': 'l', 'middle': 'm', 'end': 'r'}[anchor]
         if not rotation:
@@ -308,6 +339,7 @@ class Gdi(Svg):
         self.renderer = 'gdi'
         self.faces = _font_faces(font_files, font_dirs)
         self.fonts = {}
+        self.glyph_audit = font_support.GlyphAudit('仿原生渲染')
         self.font_profile = {
             family: {k: v for k, v in face.items() if k != 'path'} | {'file': face['path']}
             for family, face in self.faces.items()
@@ -384,6 +416,7 @@ class Gdi(Svg):
             raise RuntimeError('没有找到可用的 Times New Roman/Arial 或同度量字体')
         em = max(4, round(size * self.scale))
         font = self.font(face, em * 3)
+        self.glyph_audit.check(font, value, '仿原生渲染')
         # 逐字排版：步进取大字号下的无微调步进，不做字距调整（GDI 的 TextOut 也不做）。Pillow 有没有
         # raqm 排版引擎（Mac 上常没有）都得到同样的字位，原生预览的尺寸不随机器变化。
         big = self.font(face, ADVANCE_SIZE)
@@ -547,7 +580,21 @@ def _find_faces(font_files, font_dirs):
     from PIL import ImageFont
 
     faces = {}
+    bundled = font_support.bundled_font_path()
+    if bundled is not None:
+        try:
+            bundled_name = ImageFont.truetype(str(bundled), 10).getname()[0]
+            faces['cjk'] = {
+                'family': bundled_name,
+                'exact': False,
+                'metric_compatible': False,
+                'path': str(bundled),
+            }
+        except OSError:
+            pass
     for family, choices in FACES.items():
+        if family in faces:
+            continue
         for name, exact, candidates in choices:
             for candidate in candidates:
                 path = Path(candidate).expanduser()

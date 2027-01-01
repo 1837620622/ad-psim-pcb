@@ -32,6 +32,7 @@ PACKAGE_TOOLS = (
     'presim.py',
     'render.py',
     'canvas.py',
+    'font_support.py',
     'capture.py',
     'analyze_waveform.py',
     'deliver.py',
@@ -180,6 +181,7 @@ def preflight(plan, folder):
         'presim': simulation,
         'preview': preview['render'],
         'preview_renderer': preview['renderer'],
+        'glyph_coverage': preview.get('glyph_coverage'),
         'native_verified': False,
         'note': '离线预测，不代替 PSIM 原生求解和出图；预览为仿原生渲染，预仿真只覆盖线性元件。',
     }

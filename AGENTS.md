@@ -9,7 +9,8 @@
 ## 维护约定
 
 - 每个技能目录自成一体：脚本只引用同目录模块，复制到任何 Agent 技能目录都能独立运行。
-- 三项技能共用的 11 个脚本（`canvas.py`、`capture.py`、`deliver.py`、`mcp_server.py`、`review_emf_text.py`、`compare_results.py`、`native_job.py`、`native_discovery.py`、`office_export.py`、`params_sync.py`、`reference_designs.py`）在三个 `scripts/` 目录各存一份完全相同的副本；改一处必须同步另外两处，测试会校验三方逐字节一致。
+- 三项技能共用的 12 个脚本（`canvas.py`、`font_support.py`、`capture.py`、`deliver.py`、`mcp_server.py`、`review_emf_text.py`、`compare_results.py`、`native_job.py`、`native_discovery.py`、`office_export.py`、`params_sync.py`、`reference_designs.py`）在三个 `scripts/` 目录各存一份完全相同的副本；改一处必须同步另外两处，测试会校验三方逐字节一致。
+- 内置中文字体只有一份：`skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf`（思源黑体简体 Regular，SIL OFL 1.1）与同目录 `LICENSE.txt`、`README.md`，已在 `package.json` 的 `files` 中按 `skills/*/assets/fonts/*` 打包；不要再在三个技能目录各放一份。`font_support.py` 从本技能目录及同级 `ad-schematic`/`ad-pcb`/`psim-simulation` 的 `assets/fonts/` 查找它。
 - 默认优先无状态 CLI-First 调用（`npx -y github:1837620622/ad-psim-pcb ad|pcb|psim ...`），MCP 仅作可选按需启动。
 - 脚本核心只用 Python 3.10+ 标准库；Pillow 与 resvg-py 为可选图像后端。提交前运行：
 

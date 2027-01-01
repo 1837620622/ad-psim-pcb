@@ -17,6 +17,8 @@ import math
 from pathlib import Path
 import re
 
+import font_support
+
 try:
     import PIL  # noqa: F401
 
@@ -1192,6 +1194,7 @@ def _render_scene_png(scene, target, dpi=None):
     img = Image.new('RGB', (w, h), scene['background'])
     dr = ImageDraw.Draw(img)
     font_cache = {}
+    audit = font_support.GlyphAudit('PCB 预览')
 
     def get_font(size, text):
         key = (int(round(size)), bool(any(ord(ch) > 0x2E80 for ch in str(text))))
@@ -1275,6 +1278,7 @@ def _render_scene_png(scene, target, dpi=None):
             _, x, y, text, st = prim
             size = st.get('size', 10)
             fnt = get_font(size, text)
+            audit.check(fnt, str(text), 'PCB 预览')
             anchor = {'start': 'l', 'middle': 'm', 'end': 'r'}.get(st.get('anchor', 'start'), 'l') + 'm'
             kwargs = {}
             if st.get('halo'):
@@ -1288,6 +1292,7 @@ def _render_scene_png(scene, target, dpi=None):
             _, cx, cy, text, st = prim
             size = st.get('size', 10)
             fnt = get_font(size, text)
+            audit.check(fnt, str(text), 'PCB 预览')
             tw = int(_text_w(text, size)) + 14
             th = int(size * 1.6) + 12
             layer = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
@@ -1318,6 +1323,7 @@ def _render_scene_png(scene, target, dpi=None):
         img.save(target, 'PNG', dpi=(dpi, dpi))
     else:
         img.save(target, 'PNG')
+    return audit.report('PCB 预览')
 
 
 def _composite_rect(img, box, fill, opacity):
@@ -1377,7 +1383,7 @@ def render_pcb_png(pcb_ir, target, review_report=None, scale=6.0, dpi=PNG_DPI_DE
         width, height = scene['size']
         scene = _rescale_scene(scene, factor, (max(1, round(width * factor)), max(1, round(height * factor))))
     target.parent.mkdir(parents=True, exist_ok=True)
-    _render_scene_png(scene, target, dpi=dpi)
+    coverage = _render_scene_png(scene, target, dpi=dpi)
     return {
         'render': str(target.resolve()),
         'source': 'portable_pcb_png',
@@ -1385,4 +1391,5 @@ def render_pcb_png(pcb_ir, target, review_report=None, scale=6.0, dpi=PNG_DPI_DE
         'hidden_labels': scene['hidden_labels'],
         'pixel_size': list(scene['size']),
         'dpi': dpi,
+        'glyph_coverage': coverage,
     }

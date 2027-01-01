@@ -309,6 +309,7 @@ def render_plan(plan, target, scale=None, margin=20, title_block=False, title_in
         'renderer': canvas.renderer,
         'native_verified': False,
         'font_profile': canvas.font_profile,
+        'glyph_coverage': canvas.glyph_coverage(),
         'pixel_size': list(getattr(canvas, 'final', canvas.size)),
         'note': '便携渲染，不是 PSIM 原生导出',
     }

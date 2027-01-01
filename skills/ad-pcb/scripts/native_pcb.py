@@ -272,7 +272,12 @@ def main():
             )
             files['svg'] = svg['render']
             files['png'] = png['render']
-            res = {'summary': report['summary'], 'reports': files, 'scope_statement': report['meta']['scope_statement']}
+            res = {
+                'summary': report['summary'],
+                'reports': files,
+                'scope_statement': report['meta']['scope_statement'],
+                'glyph_coverage': png.get('glyph_coverage'),
+            }
             failed = not report['summary']['passed']
         elif cmd == 'render':
             from pcb_ingest import ingest_pcb_auto

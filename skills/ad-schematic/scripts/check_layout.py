@@ -1211,6 +1211,7 @@ def render(model, texts, findings, path, scale=4.0):
         'preview': str(path),
         'source': 'portable_render',
         'renderer': canvas.renderer,
+        'glyph_coverage': canvas.glyph_coverage(),
         'pixel_size': list(getattr(canvas, 'final', canvas.size)),
     }
 
