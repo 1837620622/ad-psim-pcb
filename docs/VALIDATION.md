@@ -132,7 +132,7 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **实测覆盖**：内置字体覆盖 GB2312 **6763 / 6763** 个汉字（一级 3755、二级 3008）、ASCII 95 / 95、常用符号全部；`skills/` 下全部内置文案（去重 1124 个 CJK 字符、1249 个不同字符）缺字 0（`tests/test_audit_fixes_v260.py` 断言）。
 - **无 CJK 系统字体模拟（字体候选表清空、不动系统字体目录）**：`pil_font(24,'sans','输入电压')` 返回内置字体路径，四个字掩码都不等于 `.notdef`；仿原生 `Gdi` 与 `Raster` 的 4K 级中文标题/标签、`waveforms --4k`（信号名 输入电压/输出电压/电感电流）、`sweep --count 4 --4k`（内置中文标题与图例）、`pcb review --4k`（中文板名 七千瓦充电模块PCB）、PSIM `render --scale 4`（中文图签 RC滤波电路）全部渲染成功、stderr 0 警告、`glyph_coverage.missing_chars: []`；修复前同一环境同一输入的中文全部是豆腐块且无任何警告。
 - **缺字报警演示**：CSV 信号名含 CJK 扩展 B 的 `𠀀` 时，stderr 输出 `波形图: 字体缺少以下字形，这些字符无法渲染: 𠀀；请检查文本，或安装覆盖这些字符的中文字体；内置 Source Han Sans SC Regular 覆盖 GB2312 全部 6763 个汉字`，JSON 中 `glyph_coverage.missing_chars: ["𠀀"]`、`missing_count: 1` 并带 `warning`。
-- **体积**：仓库工作区 +16,529,832 字节字体与约 8 KB 许可/说明；`npm pack` 成员 144 → 150 个，压缩后 1,153,605 → 14,958,869 字节（+13,805,264 字节），解压后 3,211,563 → 19,784,898 字节（+16,573,335 字节）；实际 `ad-psim-pcb-2.6.0.tgz` 解包后字体、许可证、README 存在且字体 SHA-256 与仓库一致，包内只有这一份字体。
+- **体积**：仓库工作区 +16,529,832 字节字体与约 8 KB 许可/说明；`npm pack` 成员 144 → 150 个，压缩后约 1.15 MB → 约 14.96 MB，解压后约 3.21 MB → 约 19.79 MB（v2.5.1 为 144 个成员、约 1.15 MB / 约 3.21 MB；字节数随 npm 版本与打包时间略有浮动；tag v2.6.0 实测 150 个成员、压缩后 14,960,571 字节、解压后 19,792,122 字节）；实际 `ad-psim-pcb-2.6.0.tgz` 解包后字体、许可证、README 存在且字体 SHA-256 与仓库一致，包内只有这一份字体。
 - **`--version` 实测**：`node bin/cli.mjs --version` 与三份 `native_*.py --version` 均输出 `{"name":"ad-psim-pcb","version":"2.6.0"}`，退出码 0。
 - **仍明确未验证的边界**：本机（Linux）没有 Altium Designer / PSIM / KiCad GUI 与真实 Windows GDI 字体渲染，Windows/macOS 结果以 CI 为准；SVG 文本不内嵌字体、由查看器加载，未做缺字检查；`--no-system-fonts`/`skip_system_fonts=True` 的 resvg 路径仍要求显式提供字体文件，行为与 v2.5.1 相同。
 
