@@ -62,7 +62,7 @@ The Windows native step comes after the offline pre-checks pass. When native res
 
 ## Real outputs
 
-### 7kW SiC DC charger (v2.5.0 · native AD 26.4.1 / PSIM 2026 exports)
+### 7kW SiC DC charger (v2.5.1 · native AD 26.4.1 / PSIM 2026 exports)
 
 Everything below is a native white-background export from **Altium Designer 26.4.1** or **PSIM 2026.0.0.7209**, not a Python-drawn stand-in:
 
@@ -219,7 +219,8 @@ ad-psim-pcb/
 
 ## Validation status and known limits
 
-- Current release **v2.5.0** (2027-01-01): offline PNG previews (schematic `preflight`, PCB `review`/`render`, PSIM `waveforms`/`sweep`) gain `--scale <factor>`, `--4k` (3840 px wide) and `--dpi <72–600>` (default 96, written into the PNG pHYs chunk), with default output sizes unchanged; `--version` prints the same version JSON as `package.json` in `bin/cli.mjs` and all three `native_*.py`; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.5.0`. Full list in [CHANGELOG.md](CHANGELOG.md).
+- Current release **v2.5.1** (2027-01-02): the SVG preview font fallback chain adds `Source Han Sans SC` (the `sans`/`cjk` chains in the three synced `canvas.py` copies); `waveforms.py`'s `SVG_FONTS` adds `Hiragino Sans GB`, `Noto Sans CJK KR`, `Source Han Sans SC`, `WenQuanYi Zen Hei` and `SimSun`, matching the canvas `sans` chain; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.5.1`. Full list in [CHANGELOG.md](CHANGELOG.md).
+- v2.5.0 (2027-01-01): offline PNG previews (schematic `preflight`, PCB `review`/`render`, PSIM `waveforms`/`sweep`) gain `--scale <factor>`, `--4k` (3840 px wide) and `--dpi <72–600>` (default 96, written into the PNG pHYs chunk), with default output sizes unchanged; `--version` prints the same version JSON as `package.json` in `bin/cli.mjs` and all three `native_*.py`; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.5.0`. Full list in [CHANGELOG.md](CHANGELOG.md).
 - v2.4.2 (2027-01-01): corrects the preview item in the "only the Python standard library" capability list from `SVG/PNG previews` to `SVG previews`; PNG previews still need the optional Pillow or resvg-py, as the Cross-OS bullet in this file and the `compatibility` field of all three `SKILL.md` files already state; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.4.2`.
 - v2.4.1 (2027-01-01): fixes `npx … install` not auto-detecting `~/.zcode`, which made the following `check` fail; aligns all three `SKILL.md` examples to run `python scripts/native_*.py` from the skill directory, adds `Use when` triggers and pins the `npx` examples to tag `#v2.4.1`; ships `.claude-plugin/plugin.json` in the npm package with SPDX `LicenseRef-Proprietary`.
 - Verified live on AD 26.4.1: `ExportProject.pas` and whole-project single-session batch `export` (RC and the 11-sheet, 172-part 7kW project) — `0 Error + 0 Warning`, `579/579` pins match, `11/11 text_review: passed`.

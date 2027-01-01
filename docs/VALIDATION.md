@@ -125,6 +125,13 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
 - **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
 
+## v2.5.1 SVG 字族回退链补齐（2027-01-02，Linux 本地门禁）
+
+- **改动**：三份同步的 `canvas.py` 在 `SVG_FAMILIES` 的 `sans`/`cjk` 链加入 `'Source Han Sans SC'`；`waveforms.py` 的 `SVG_FONTS` 补齐 `Hiragino Sans GB`、`Noto Sans CJK KR`、`Source Han Sans SC`、`WenQuanYi Zen Hei`、`SimSun`，与 `canvas.py` 的 `sans` 链一致。只影响 SVG 的 `font-family` 属性，PNG 与 SVG 尺寸、默认输出不受影响。实测导出的 SVG `font-family` 同时包含 `Microsoft YaHei`、`PingFang SC`、`Noto Sans CJK SC`、`Source Han Sans SC`、`WenQuanYi Zen Hei`。
+- **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.17.8）**：`ruff format --check skills scripts tests`（117 文件）、`ruff check skills scripts tests`（0 告警）、`node --check bin/cli.mjs`、**`309` 项单元测试全部通过**（`304 ok / 5 skipped`：2 项因未装可选 `resvg-py`、3 项只在 Windows 上运行 `build.bat`/`run.bat`）、三份 `canvas.py` SHA-256 逐字节一致、`markdownlint-cli2` 33 个文件 0 问题、`npm pack --dry-run` 144 文件。
+- **`--version` 实测**：`node bin/cli.mjs --version` 与三份 `native_*.py --version` 均输出 `{"name":"ad-psim-pcb","version":"2.5.1"}`，退出码 0。
+- **仍明确未验证的边界**：本机（Linux）没有 Altium Designer / PSIM / KiCad GUI，未在原生软件中复验；Windows/macOS 结果以 CI 为准。无 CJK 字体的 Linux 上 Pillow 预览仍会把中文静默画成豆腐块（缺字未检测），此项属统一字体模块，未在 v2.5.1 处理。
+
 ## v2.5.0 离线 PNG 缩放/DPI 与 --version（2027-01-01，Linux 本地门禁）
 
 - **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.17.8）**：`ruff format --check skills scripts tests`（117 文件）、`ruff check skills scripts tests`（0 告警）、`node --check bin/cli.mjs`、**`309` 项单元测试全部通过**（`304 ok / 5 skipped`：2 项因未装可选 `resvg-py`、3 项只在 Windows 上运行 `build.bat`/`run.bat`；新增 `tests/test_audit_fixes_v250.py` 8 项）、11 份共享脚本三目录 SHA-256 逐字节一致、`npm pack --dry-run` 144 文件白名单校验通过、`markdownlint-cli2` 33 个文件 0 问题。

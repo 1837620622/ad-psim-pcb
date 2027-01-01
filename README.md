@@ -62,7 +62,7 @@ flowchart TB
 
 ## 实机样张
 
-### 7kW SiC 直流充电模块（v2.5.0 · AD 26.4.1 / PSIM 2026 原生导出）
+### 7kW SiC 直流充电模块（v2.5.1 · AD 26.4.1 / PSIM 2026 原生导出）
 
 以下全是 **Altium Designer 26.4.1** 和 **PSIM 2026.0.0.7209** 原生导出的白底图，没有用 Python 画示意图：
 
@@ -219,7 +219,8 @@ ad-psim-pcb/
 
 ## 验证状态与已知限制
 
-- 当前版本 **v2.5.0**（2027-01-01）：离线 PNG 预览（原理图 `preflight`、PCB `review`/`render`、PSIM `waveforms`/`sweep`）新增 `--scale <倍数>`、`--4k`（宽 3840 像素）和 `--dpi <72–600>`（默认 96，写入 PNG 的 pHYs 元数据），默认参数下输出尺寸不变；`--version` 在 `bin/cli.mjs` 与三个 `native_*.py` 统一输出与 `package.json` 一致的版本 JSON；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.5.0`。完整修复见 [CHANGELOG.md](CHANGELOG.md)。
+- 当前版本 **v2.5.1**（2027-01-02）：SVG 预览字族回退链补齐 `Source Han Sans SC`（三份同步的 `canvas.py` 的 `sans`/`cjk` 链）；`waveforms.py` 的 `SVG_FONTS` 补齐 `Hiragino Sans GB`、`Noto Sans CJK KR`、`Source Han Sans SC`、`WenQuanYi Zen Hei`、`SimSun`，与 `canvas.py` 的 `sans` 链一致；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.5.1`。完整修复见 [CHANGELOG.md](CHANGELOG.md)。
+- v2.5.0（2027-01-01）：离线 PNG 预览（原理图 `preflight`、PCB `review`/`render`、PSIM `waveforms`/`sweep`）新增 `--scale <倍数>`、`--4k`（宽 3840 像素）和 `--dpi <72–600>`（默认 96，写入 PNG 的 pHYs 元数据），默认参数下输出尺寸不变；`--version` 在 `bin/cli.mjs` 与三个 `native_*.py` 统一输出与 `package.json` 一致的版本 JSON；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.5.0`。完整修复见 [CHANGELOG.md](CHANGELOG.md)。
 - v2.4.2（2027-01-01）：修正本文件中「只用 Python 标准库就能跑」清单的预览项，把「SVG/PNG 预览」改为「SVG 预览」；PNG 预览仍需可选的 Pillow 或 resvg-py（同文件「跨系统」一节与三份 `SKILL.md` 的 `compatibility` 原本即如此说明）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.4.2`。
 - v2.4.1（2027-01-01）：修复 `npx … install` 未自动识别 `~/.zcode` 导致随后 `check` 失败的问题；三份 `SKILL.md` 示例统一为在技能目录下执行 `python scripts/native_*.py` 并补充 `Use when` 触发语，`npx` 示例固定到 tag `#v2.4.1`；npm 包补入 `.claude-plugin/plugin.json`（许可证写作 SPDX `LicenseRef-Proprietary`）。
 - 已在 AD26.4.1 上实机跑通：`ExportProject.pas` 与整工程单次会话批量 `export`（RC 与 11 页 172 器件 7kW 工程），`0 Error + 0 Warning`、`579/579` 引脚 100% 一致、`11/11 text_review: passed`。
