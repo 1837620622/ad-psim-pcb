@@ -125,6 +125,14 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
 - **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
 
+## v2.5.0 离线 PNG 缩放/DPI 与 --version（2027-01-01，Linux 本地门禁）
+
+- **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.17.8）**：`ruff format --check`（117 文件）、`ruff check`（0 告警）、`node --check bin/cli.mjs`、**`309` 项单元测试全部通过**（`304 ok / 5 skipped`：2 项因未装可选 `resvg-py`、3 项只在 Windows 上运行 `build.bat`/`run.bat`；新增 `tests/test_audit_fixes_v250.py` 8 项）、11 份共享脚本三目录 SHA-256 逐字节一致、`npm pack --dry-run` 144 文件白名单校验通过、`markdownlint-cli2` 33 个文件 0 问题。
+- **`--version` 实测**：`node bin/cli.mjs --version`、`-V`、`ad/pcb/psim --version`、三份 `native_*.py --version` 均输出 `{"name":"ad-psim-pcb","version":"2.5.0"}`（与 `package.json` 一致），退出码 0。
+- **默认参数逐像素不变**：与改动前样张比较 RGB 像素，`sweep --count 36` 效率图（1000×640）、`waveforms` 5 信号 presim 曲线（1600×1070）、`pcb review` 审板预览（1872×1281）、`pcb render` PNG（1560×1068）、`preflight` 7kW 11 页预览全部逐像素相同；默认 PNG 现在带 pHYs（PIL 读回 dpi `96.012`，未指定时为无元数据）。SVG 输出字节/尺寸不变。
+- **新参数实测（PIL 读回尺寸与 dpi）**：`sweep --count 4` `--scale 2 --dpi 300` → 2000×1280 @300；`--4k` → 3840×2458 @96。`waveforms`（1 信号测试 CSV）默认 1600×338 @96，`--scale 2 --dpi 300` → 3200×676 @300，`--4k` → 3840×811 @96；5 信号 presim `--scale 2 --dpi 300` → 3200×2140 @300，`--4k` → 3840×2568 @96。`pcb review` `--scale 2 --dpi 300` → 3744×2562 @300，`--4k --dpi 300` → 3840×2629 @300，SVG 仍 1560×1068；`pcb render` `--scale 2 --dpi 300` → 3120×2136 @300，`--4k` → 3840×2629，输出 `.svg` 时 1560×1068。`native_ad.py preflight` RC 示例默认 908×518 @96，`--scale 2 --dpi 300` → 1816×1036 @300，`--4k --dpi 300` → 3840×2191 @300；7kW `good-plan.json --require-bom --4k --dpi 300` 11 页预览宽全为 3840（如 01_PFC 3840×1358）。`--dpi 601/700`、`--scale 0`、`--scale 2 --4k` 均报错退出。4K 与 2 倍图已抽看（波形、效率图、PCB 审板图）：坐标、字体与图例清晰无遮挡。
+- **仍明确未验证的边界**：本机（Linux）没有 Altium Designer / PSIM / KiCad GUI，新参数仅作用于离线便携 PNG（不改原生导出）；Windows/macOS 结果以 CI 为准；Windows 真机字体下 `preflight` 的便携预览像素可能与 Linux 不同（与改动前相同）。
+
 ## v2.4.1 发布前修复复核（2027-01-01，Linux 本地门禁）
 
 - **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.17.8）**：`ruff format --check`（116 文件）、`ruff check`（0 告警）、`node --check bin/cli.mjs`、**`301` 项单元测试全部通过**（`296 ok / 5 skipped`：2 项因未装可选 `resvg-py`、3 项只在 Windows 上运行 `build.bat`/`run.bat`），11 份共享脚本三目录 SHA-256 逐字节一致、`kicad_ingest.py` 两处副本一致、`npm pack --dry-run` 144 文件（含 `.claude-plugin/plugin.json`）且无私有参考/字节码、`markdownlint-cli2` 33 个文件 0 问题。

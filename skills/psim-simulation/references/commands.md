@@ -16,7 +16,7 @@
 | `build KIT [--no-open]` | 构建包入口（`build.bat` 调用）：建模、求解、出图，再用 PSIM 打开；每步写入 `build-report.json`；包里有原始文件时求解结果须与它逐点相同，否则构建失败 | Windows + PSIM |
 | `screenshot SOURCE OUT` | 有 PSIM 且给的是 psimsch：打开软件截窗口；否则渲染计划 | 任何 |
 | `open PSIMSCH` | 用 PSIM 打开模型（不等待窗口关闭）；构建包最后会自动调用 | Windows + PSIM |
-| `waveforms CSV DIR [--name N] [--signal S]... [--start T] [--end T] [--svg]` | 波形 CSV 画成曲线 PNG（每个信号一格、共用时间轴、逐像素列最小-最大包络；无 Pillow 时 SVG），并写出和 CSV 逐格相同的 XLSX（写完读回核对，见 `xlsx_check`）；`--signal`、`--start`、`--end` 只影响曲线和 `summary`；默认名 `waveforms` | 任何 |
+| `waveforms CSV DIR [--name N] [--signal S]... [--start T] [--end T] [--svg] [--scale N \| --4k] [--dpi N]` | 波形 CSV 画成曲线 PNG（每个信号一格、共用时间轴、逐像素列最小-最大包络；无 Pillow 时 SVG），并写出和 CSV 逐格相同的 XLSX（写完读回核对，见 `xlsx_check`）；`--signal`、`--start`、`--end` 只影响曲线和 `summary`；默认名 `waveforms`；PNG 的 `--scale`（相对默认 1600 宽的倍率）/`--4k`（宽 3840 像素）/`--dpi`（72–600，默认 96，写入 pHYs）只影响 PNG | 任何 |
 | `deliver WORK OUT [--name N] [--include 通配符] [--clean] [--archive] [--dry-run]` | 生成客户目录：只放模型、图纸和仿真结果（SMV、CSV、XLSX、波形曲线），JSON、脚本、批处理、日志和压缩包一律不放；`--clean` 交付后删除缓存，`--archive` 另写过程归档和 SHA-256 清单 | 任何 |
 | `handoff PLAN DIR [--name N] [--include 文件] [--reference FILE]` | 准备可校验的 Windows 原生执行任务；`--reference` 同 `package` | 任何 |
 | `receive JOB RETURNED OUT` | 校验接收原生 PNG、SMV/CSV 和模型 | 任何 |
@@ -28,7 +28,7 @@
 | `simulate PSIMSCH DIR [--parameters JSON] [--reference FILE]` | 原生求解，写出 `result.smv`、`native.csv`，以及波形曲线 `waveforms.png` 和与 CSV 逐格相同的 `waveforms.xlsx`（结果里 `waveforms.status` 为 `written`；画图失败不影响求解结果）。`--reference` 给原始 psimsch 时用同样参数另行求解再对照，给 CSV 时直接对照；零容差，结果在 `reference`，不一致时返回 1 | Windows + PSIM |
 | `export PSIMSCH OUT.emf [--dpi N]` | 原生出图：EMF、完整 PNG、去白边 PNG 和 `text_review` | Windows + PSIM |
 | `review PLAN OUT_DIR [--waveforms CSV] [--fsw-hz HZ]` | 自动执行 `modeling.md` 保存前电气审阅（死区重叠、参数数量级、悬空短接、步长）及可选波形审阅，输出 JSON/XLSX/DOCX；`--fsw-hz` 为未检测到 GATING 开关频率时的回退基准频率（默认 120000） | 任何 |
-| `sweep OUT_DIR [--params JSON] [--vac LIST] [--vout LIST] [--load LIST] [--count N] [--limit N] [--i-in-max A] [--schematic PSIMSCH]` | 批量扫描 7kW 36 工况矩阵（176/220/264V × 200/350/500/750V × 20/50/100%，可用 `--vac`/`--vout`/`--load` 改列表）；离线估算模式标记 `sim_ok: "estimated"`，含固定损耗、EMI/工频臂/ESR、副边 SiC 同步整流 `Rds_on` 及单相 32A 输入限幅降额，输出带「估算非仿真」标注的 `sweep_summary.xlsx` 与 `sweep_efficiency_est.png/svg`；`--schematic` 指定 Windows + PSIM 真机仿真目标 `.psimsch` | 任何 |
+| `sweep OUT_DIR [--params JSON] [--vac LIST] [--vout LIST] [--load LIST] [--count N] [--limit N] [--i-in-max A] [--schematic PSIMSCH] [--scale N \| --4k] [--dpi N]` | 批量扫描 7kW 36 工况矩阵（176/220/264V × 200/350/500/750V × 20/50/100%，可用 `--vac`/`--vout`/`--load` 改列表）；离线估算模式标记 `sim_ok: "estimated"`，含固定损耗、EMI/工频臂/ESR、副边 SiC 同步整流 `Rds_on` 及单相 32A 输入限幅降额，输出带「估算非仿真」标注的 `sweep_summary.xlsx` 与 `sweep_efficiency_est.png/svg`（默认 1000×640）；`--schematic` 指定 Windows + PSIM 真机仿真目标 `.psimsch`；PNG 的 `--scale`/`--4k`（宽 3840）/`--dpi` 只影响 PNG，SVG 不变 | 任何 |
 | `calc OUT_DIR [--spec FILE]` | 输出 7kW PFC/CLLC 参数计算书 | 任何 |
 | `sync-params PARAMS [--ad-in P] [--ad-out P] [--psim-out P] [--simulink-out P]` | 从单一参数源同步生成 AD 器件值、PSIM 参数与 Simulink `.m` | 任何 |
 | `to-python PSIMSCH OUT.py` | 用本机 ConvertToPythonW 导出可重建脚本（只导出不执行） | Windows + PSIM |

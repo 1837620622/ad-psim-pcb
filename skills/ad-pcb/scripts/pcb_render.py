@@ -25,9 +25,11 @@ except ImportError:
     HAS_PIL = False
 
 try:
-    from canvas import SVG_FAMILIES, pil_font
+    from canvas import FOURK_WIDTH, PNG_DPI_DEFAULT, SVG_FAMILIES, pil_font
 except ImportError:  # pragma: no cover - canvas 与 pcb_render 同目录
     SVG_FAMILIES = {'sans': 'Arial, Helvetica, sans-serif'}
+    PNG_DPI_DEFAULT = 96
+    FOURK_WIDTH = 3840
 
     def pil_font(size, family='sans', text=''):
         from PIL import ImageFont
@@ -215,6 +217,63 @@ def _comp_dims(c):
     ch = float(c.get('height_mm', 6.0)) or 6.0
     rot = float(c.get('rotation', 0.0) or 0.0) % 360.0
     return cw, ch, rot
+
+
+def _rescale_scene(scene, factor, size):
+    """把场景的坐标、线宽、字号与虚线比例整体乘 factor，并把输出尺寸定为 size。"""
+
+    def style(st):
+        out = dict(st)
+        for key in ('sw', 'size', 'rx'):
+            if isinstance(out.get(key), (int, float)):
+                out[key] = out[key] * factor
+        if isinstance(out.get('dash'), (list, tuple)):
+            out['dash'] = tuple(v * factor for v in out['dash'])
+        return out
+
+    items = []
+    for prim in scene['items']:
+        kind = prim[0]
+        if kind in ('rect', 'line'):
+            _, x1, y1, x2, y2, st = prim
+            items.append((kind, x1 * factor, y1 * factor, x2 * factor, y2 * factor, style(st)))
+        elif kind == 'circle':
+            _, cx, cy, r, st = prim
+            items.append((kind, cx * factor, cy * factor, r * factor, style(st)))
+        elif kind == 'poly':
+            _, pts, st = prim
+            items.append((kind, [(x * factor, y * factor) for x, y in pts], style(st)))
+        elif kind == 'text':
+            _, x, y, text, st = prim
+            items.append((kind, x * factor, y * factor, text, style(st)))
+        elif kind == 'rottext':
+            _, cx, cy, text, st = prim
+            items.append((kind, cx * factor, cy * factor, text, style(st)))
+        else:
+            items.append(prim)
+    out = dict(scene)
+    out.update(size=size, items=items, unit=scene.get('unit', 1.0) * factor, scale=scene.get('scale', 1.0) * factor)
+    return out
+
+
+def _fourk_scene(pcb_ir, review_report, base_scale, target_width=FOURK_WIDTH):
+    """--4k：先按比例迭代求出接近 3840 宽的图纸尺寸，再整体线性归一，宽度严格等于 target_width。"""
+    scale = float(base_scale)
+    scene = _build_scene(pcb_ir, review_report, scale)
+    width, height = scene['size']
+    for _ in range(4):
+        if width == target_width or width <= 0:
+            break
+        scale = scale * target_width / width
+        rebuilt = _build_scene(pcb_ir, review_report, scale)
+        if rebuilt['size'][0] == width:
+            break
+        scene = rebuilt
+        width, height = scene['size']
+    if width == target_width:
+        return scene
+    factor = target_width / width
+    return _rescale_scene(scene, factor, (target_width, max(1, round(height * factor))))
 
 
 def _build_scene(pcb_ir, review_report, scale):
@@ -1126,7 +1185,7 @@ def _dashed_line(draw, p1, p2, fill, width, dash):
         pos += on + off
 
 
-def _render_scene_png(scene, target):
+def _render_scene_png(scene, target, dpi=None):
     from PIL import Image, ImageDraw
 
     w, h = scene['size']
@@ -1255,7 +1314,10 @@ def _render_scene_png(scene, target):
             base.alpha_composite(turned, (int(cx - turned.width / 2), int(cy - turned.height / 2)))
             img.paste(base.convert('RGB'))
             dr = ImageDraw.Draw(img)
-    img.save(target, 'PNG')
+    if dpi:
+        img.save(target, 'PNG', dpi=(dpi, dpi))
+    else:
+        img.save(target, 'PNG')
 
 
 def _composite_rect(img, box, fill, opacity):
@@ -1280,11 +1342,13 @@ def _blend_hex(fg, bg, alpha):
     return f'#{mixed[0]:02X}{mixed[1]:02X}{mixed[2]:02X}'
 
 
-def render_pcb_svg(pcb_ir, target, review_report=None, scale=5.0):
-    """输出工程级 PCB 图纸 SVG 预览（若目标后缀为 .png 则转调 PNG 渲染）。"""
+def render_pcb_svg(pcb_ir, target, review_report=None, scale=5.0, dpi=PNG_DPI_DEFAULT, fourk=False, factor=1.0):
+    """输出工程级 PCB 图纸 SVG 预览（若目标后缀为 .png 则转调 PNG 渲染）。SVG 不受 dpi/--4k/因子影响。"""
     target = Path(target)
     if target.suffix.lower() == '.png':
-        return render_pcb_png(pcb_ir, target, review_report=review_report, scale=scale)
+        return render_pcb_png(
+            pcb_ir, target, review_report=review_report, scale=scale, dpi=dpi, fourk=fourk, factor=factor
+        )
     scene = _build_scene(pcb_ir, review_report, scale)
     target.parent.mkdir(parents=True, exist_ok=True)
     _render_scene_svg(scene, target)
@@ -1296,18 +1360,29 @@ def render_pcb_svg(pcb_ir, target, review_report=None, scale=5.0):
     }
 
 
-def render_pcb_png(pcb_ir, target, review_report=None, scale=6.0):
-    """使用 Pillow 渲染工程级 PCB 图纸 PNG 预览；无 Pillow 时退回 SVG。"""
+def render_pcb_png(pcb_ir, target, review_report=None, scale=6.0, dpi=PNG_DPI_DEFAULT, fourk=False, factor=1.0):
+    """使用 Pillow 渲染工程级 PCB 图纸 PNG 预览（默认 6 px/mm，PNG 写 dpi 元数据）；无 Pillow 时退回 SVG。
+
+    factor 是相对默认像素尺寸的倍率（场景线性缩放，宽高恰好乘 factor）；fourk=True 时输出宽 3840 像素、
+    高按图纸原比例（此时忽略 scale 与 factor）。
+    """
     target = Path(target)
     if not HAS_PIL:
         svg_path = target.with_suffix('.svg')
         return render_pcb_svg(pcb_ir, svg_path, review_report=review_report, scale=scale)
     scene = _build_scene(pcb_ir, review_report, scale)
+    if fourk:
+        scene = _fourk_scene(pcb_ir, review_report, scale)
+    elif factor != 1.0:
+        width, height = scene['size']
+        scene = _rescale_scene(scene, factor, (max(1, round(width * factor)), max(1, round(height * factor))))
     target.parent.mkdir(parents=True, exist_ok=True)
-    _render_scene_png(scene, target)
+    _render_scene_png(scene, target, dpi=dpi)
     return {
         'render': str(target.resolve()),
         'source': 'portable_pcb_png',
         'native_verified': False,
         'hidden_labels': scene['hidden_labels'],
+        'pixel_size': list(scene['size']),
+        'dpi': dpi,
     }

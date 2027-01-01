@@ -7,6 +7,7 @@ Windows 与 Altium Designer。
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -351,7 +352,37 @@ def create(plan, folder, allow_layout_errors=False):
     return out
 
 
-def preflight(plan, folder, require_bom=False):
+def _preview_options(target, records, scale, fourk, dpi):
+    """预检预览 PNG 的缩放与 dpi；返回 (render_records 的 scale, 附加选项)。SVG 输出不受影响。"""
+    from canvas import FOURK_WIDTH, pick_renderer, png_output_options
+    from plan_tools import sheet_size
+    from render import NATIVE_LOOK
+
+    if Path(target).suffix.lower() != '.png':
+        png_output_options(scale, fourk, dpi)
+        return None, {}
+    base_scale, options = pick_renderer(target, None, {}, NATIVE_LOOK)
+    sx = base_scale[0] if isinstance(base_scale, (tuple, list)) else base_scale
+    width, _ = sheet_size(records[1])
+    factor, dpi = png_output_options(scale, fourk, dpi, width * sx)
+    if fourk and math.ceil(width * sx * factor) != FOURK_WIDTH:
+        # 默认宽度是 ceil(width*sx)，直接乘倍率可能少 1 像素；换算到 ceil 恰好为 3840 的倍率。
+        factor = (FOURK_WIDTH - 0.5) / (width * sx)
+    options['dpi'] = dpi
+    if factor == 1.0:
+        return None, options  # 与默认路径相同的尺寸；只多写 dpi 元数据
+    scaled = tuple(v * factor for v in base_scale) if isinstance(base_scale, (tuple, list)) else base_scale * factor
+    return scaled, options
+
+
+def _render_preview(records, target, scale, fourk, dpi):
+    from render import render_records
+
+    png_scale, options = _preview_options(target, records, scale, fourk, dpi)
+    return render_records(records, target, png_scale, **options)
+
+
+def preflight(plan, folder, require_bom=False, scale=None, fourk=False, dpi=96):
     """不装 AD 时预测原生结果：排版预检、跨页一致性、BOM 必填项、预计编译 warning 和仿原生预览。"""
     from bom_export import check_bom_completeness, collect_parts_from_plan
     from check_layout import check_hierarchy, check_records
@@ -390,7 +421,7 @@ def preflight(plan, folder, require_bom=False):
             ]
             tp = folder / f'{s["name"]}.preview.png'
             try:
-                pv = render_records(sh.records, tp)
+                pv = _render_preview(sh.records, tp, scale, fourk, dpi)
             except (ImportError, RuntimeError):
                 pv = render_records(sh.records, tp.with_suffix('.svg'))
             previews.append(pv['render'])
@@ -416,7 +447,7 @@ def preflight(plan, folder, require_bom=False):
     ]
     target = folder / f'{name}.preview.png'
     try:
-        preview = render_records(sheet.records, target)
+        preview = _render_preview(sheet.records, target, scale, fourk, dpi)
     except (ImportError, RuntimeError):
         preview = render_records(sheet.records, target.with_suffix('.svg'))
     counts = layout['summary']
@@ -926,6 +957,9 @@ def main():
     item.add_argument(
         '--require-bom', action='store_true', help='强制检查每个器件的 Footprint/MPN/厂家/耐压/电流或功率'
     )
+    from canvas import add_png_arguments
+
+    add_png_arguments(item, '预检预览 PNG 的像素倍率（相对默认仿原生输出尺寸，默认 1）')
     item = sub.add_parser(
         'export-project', help='Windows + AD：导出整个工程为 design-ir.json（含全部库器件参数与 ERC）'
     )
@@ -1051,7 +1085,14 @@ def main():
             result = check_plan(read_json(args.plan), args.preview)
             failed = bool(result['summary']['errors'] or (args.strict and result['summary']['warnings']))
         elif command == 'preflight':
-            result = preflight(read_json(args.plan), args.folder, require_bom=args.require_bom)
+            result = preflight(
+                read_json(args.plan),
+                args.folder,
+                require_bom=args.require_bom,
+                scale=args.scale,
+                fourk=args.fourk,
+                dpi=args.dpi,
+            )
             failed = not result['ready_for_windows']
         elif command == 'review':
             from design_ingest import ingest_auto

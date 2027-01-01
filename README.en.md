@@ -62,7 +62,7 @@ The Windows native step comes after the offline pre-checks pass. When native res
 
 ## Real outputs
 
-### 7kW SiC DC charger (v2.4.2 · native AD 26.4.1 / PSIM 2026 exports)
+### 7kW SiC DC charger (v2.5.0 · native AD 26.4.1 / PSIM 2026 exports)
 
 Everything below is a native white-background export from **Altium Designer 26.4.1** or **PSIM 2026.0.0.7209**, not a Python-drawn stand-in:
 
@@ -161,6 +161,13 @@ python skills/psim-simulation/scripts/native_psim.py sweep work/sweep --count 36
 python skills/psim-simulation/scripts/analyze_waveform.py result/native.csv --signal V_OUT --signal V_SW --xlsx result/waveforms.xlsx
 ```
 
+Offline PNG previews (the `*.preview.png` files from schematic `preflight`, PCB `review`/`render`, and PSIM `waveforms`/`sweep`) accept three PNG-only options: `--scale <factor>` (relative to the default pixel size, default 1, 0–20), `--4k` (3840 px wide, height by the original aspect ratio) and `--dpi <72–600>` (default 96, written into the PNG pHYs chunk). `--scale` and `--4k` are mutually exclusive. With no option the pixel size is unchanged (e.g. waveforms 1600 px wide, efficiency plot 1000×640, PCB review preview 1872×1281); SVG output ignores all three. Example:
+
+```bash
+python skills/psim-simulation/scripts/native_psim.py sweep work/sweep --count 36 --4k --dpi 300
+python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7kw/pcb-good.json work/pcb-rev --fab jlcpcb-4l-2oz --scale 2 --dpi 300
+```
+
 Subcommands of the three `native_*.py` entry points:
 
 | Entry point | Subcommands |
@@ -212,7 +219,8 @@ ad-psim-pcb/
 
 ## Validation status and known limits
 
-- Current release **v2.4.2** (2027-01-01): corrects the preview item in the "only the Python standard library" capability list from `SVG/PNG previews` to `SVG previews`; PNG previews still need the optional Pillow or resvg-py, as the Cross-OS bullet in this file and the `compatibility` field of all three `SKILL.md` files already state; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.4.2`. Full list in [CHANGELOG.md](CHANGELOG.md).
+- Current release **v2.5.0** (2027-01-01): offline PNG previews (schematic `preflight`, PCB `review`/`render`, PSIM `waveforms`/`sweep`) gain `--scale <factor>`, `--4k` (3840 px wide) and `--dpi <72–600>` (default 96, written into the PNG pHYs chunk), with default output sizes unchanged; `--version` prints the same version JSON as `package.json` in `bin/cli.mjs` and all three `native_*.py`; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.5.0`. Full list in [CHANGELOG.md](CHANGELOG.md).
+- v2.4.2 (2027-01-01): corrects the preview item in the "only the Python standard library" capability list from `SVG/PNG previews` to `SVG previews`; PNG previews still need the optional Pillow or resvg-py, as the Cross-OS bullet in this file and the `compatibility` field of all three `SKILL.md` files already state; the pinned `npx` tag in the three `SKILL.md` examples is updated to `#v2.4.2`.
 - v2.4.1 (2027-01-01): fixes `npx … install` not auto-detecting `~/.zcode`, which made the following `check` fail; aligns all three `SKILL.md` examples to run `python scripts/native_*.py` from the skill directory, adds `Use when` triggers and pins the `npx` examples to tag `#v2.4.1`; ships `.claude-plugin/plugin.json` in the npm package with SPDX `LicenseRef-Proprietary`.
 - Verified live on AD 26.4.1: `ExportProject.pas` and whole-project single-session batch `export` (RC and the 11-sheet, 172-part 7kW project) — `0 Error + 0 Warning`, `579/579` pins match, `11/11 text_review: passed`.
 - **Not yet verified**: `ExportPcb.pas` / `ApplyPcbRules.pas` on real customer `.PcbDoc` files; the native `DEVICE_MOSFET1` thermal module; `kicad-cli` integration on a machine with KiCad installed (only the zero-dependency offline parser and `.kicad_dru` export were verified). Per-item evidence in [docs/VALIDATION.md](docs/VALIDATION.md).

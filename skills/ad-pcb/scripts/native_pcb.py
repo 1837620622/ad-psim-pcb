@@ -136,6 +136,13 @@ def version_info():
     return {'name': SERVER['name'], 'version': SERVER['version']}
 
 
+def _png_options(args):
+    """校验 --scale/--4k/--dpi，返回 (倍率, dpi)；--4k 的目标宽度由 pcb_render 自行求解。"""
+    from canvas import png_output_options
+
+    return png_output_options(None if args.fourk else args.scale, False, args.dpi)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -169,10 +176,14 @@ def main():
         choices=['hv-industrial-2oz', 'jlcpcb-4l-2oz', 'jlcpcb-2l', 'pcbway-2oz'],
         help='板厂工艺预设',
     )
-    p = sub.add_parser('render', help='生成 PCB 布局与问题点 SVG 预览')
+    from canvas import add_png_arguments
+
+    add_png_arguments(p, '审板预览 PNG 的像素倍率（相对默认 6 px/mm，默认 1）')
+    p = sub.add_parser('render', help='生成 PCB 布局与问题点 SVG/PNG 预览')
     p.add_argument('target', type=Path)
     p.add_argument('output', type=Path)
     p.add_argument('--review-json', type=Path)
+    add_png_arguments(p, 'PNG 预览的像素倍率（相对默认 5 px/mm，默认 1）')
     p = sub.add_parser('export-pcb', help='Windows + AD：导出原生 .PcbDoc 数据为 pcb-ir.json')
     p.add_argument('pcbdoc', type=Path)
     p.add_argument('folder', type=Path)
@@ -249,8 +260,16 @@ def main():
                     sch_comps = sch_data.get('parts', [])
             report = review_pcb(ir, sch_components=sch_comps, config_path=args.config, fab_preset=args.fab)
             files = export_pcb_review_reports(report, args.folder)
+            factor, dpi = _png_options(args)
             svg = render_pcb_svg(ir, args.folder / 'pcb_review_preview.svg', review_report=report)
-            png = render_pcb_png(ir, args.folder / 'pcb_review_preview.png', review_report=report)
+            png = render_pcb_png(
+                ir,
+                args.folder / 'pcb_review_preview.png',
+                review_report=report,
+                dpi=dpi,
+                fourk=args.fourk,
+                factor=1.0 if args.fourk else factor,
+            )
             files['svg'] = svg['render']
             files['png'] = png['render']
             res = {'summary': report['summary'], 'reports': files, 'scope_statement': report['meta']['scope_statement']}
@@ -261,7 +280,14 @@ def main():
 
             ir = ingest_pcb_auto(args.target)
             rev = json.loads(args.review_json.read_text(encoding='utf-8-sig')) if args.review_json else None
-            res = render_pcb_svg(ir, args.output, review_report=rev)
+            factor, dpi = _png_options(args)
+            if args.output.suffix.lower() == '.svg':
+                res = render_pcb_svg(ir, args.output, review_report=rev)
+            else:
+                # PNG 默认 5 px/mm（与改动前一致），可按倍率或 --4k 放大
+                res = render_pcb_svg(
+                    ir, args.output, review_report=rev, dpi=dpi, fourk=args.fourk, factor=1.0 if args.fourk else factor
+                )
         elif cmd == 'export-pcb':
             exe = find_ad(args.ad_exe)
             if os.name != 'nt' or exe is None:

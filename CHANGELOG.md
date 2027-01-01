@@ -6,6 +6,17 @@
 
 - `--version` 统一输出与 `package.json` 一致的版本 JSON `{"name":"ad-psim-pcb","version":"2.5.0"}`：`node bin/cli.mjs --version`（或 `-V`、`ad --version`）此前落到 `setup` 并报「命令 setup 存在未知参数：--version」；三份 `native_ad.py` / `native_pcb.py` / `native_psim.py` 补上 `--version`，版本号读同目录 `mcp_server.py` 的 `SERVER`（发版检查的同一处）。
 
+### 离线 PNG 缩放与 DPI 元数据
+
+- 四处离线 PNG 增加 `--scale <倍数>`（相对默认像素尺寸，0–20，默认 1）、`--4k`（宽 3840 像素、高按原比例）与 `--dpi <72–600>`（默认 96），`--scale` 与 `--4k` 互斥；PNG 保存时写入 `dpi=(dpi, dpi)`（pHYs 元数据），SVG 输出不受影响：
+  - 波形曲线（`waveforms.py`、`native_psim.py waveforms`）：按 `SCALE × 倍数` 超采样后缩到 `1600×倍数` 宽，包络列数同比增加；先按 2 倍画再缩小的抗锯齿做法不变。默认仍为 1600 宽；`--4k` 为 3840 宽。
+  - 36 工况效率图（`sweep.py`、`native_psim.py sweep`）：PNG 的全部坐标、线宽、字号与旋转水印文字按倍数缩放（`canvas.ScaledDraw`），默认仍为 1000×640；`--4k` 为 3840×2458。
+  - PCB 审板预览（`pcb_render.py`、`native_pcb.py review`/`render`）：场景整体线性缩放，`review` 默认 1872×1281、`render` 输出的 PNG 默认 1560×1068（与改动前一致）；`--4k` 输出宽 3840。`review` 同时产出的 SVG 仍为 1560×1068。
+  - 原理图 `preflight` 预览（`native_ad.py preflight`）：按后端默认比例×倍数或每页换算到宽 3840（`ceil` 宽度恰好 3840）；默认 11 页 7kW 预览像素与改动前逐像素一致，只多写 dpi。
+- `canvas.py`（三份同步）新增 `add_png_arguments`、`png_output_options`、`ScaledDraw`、`_phys_chunk`/`_dpi_kwargs`，`open_canvas` 接受 `dpi`/`scale_factor`；Pillow 后端写 `dpi=(dpi, dpi)`，resvg 后端在 IHDR 后插入 pHYs 块。
+- 新增 8 条回归测试（`tests/test_audit_fixes_v250.py`）：版本 JSON、四处 PNG 的默认尺寸与 dpi、`--scale`/`--4k`/`--dpi`、SVG 不受影响与非法参数报错；默认图像与改动前样张逐像素一致（sweep 36 工况、waveforms、PCB 审板预览、preflight 11 页）。
+- 版本号统一为 `2.5.0`（`package.json`、`.claude-plugin/plugin.json`、三份 `mcp_server.py`），三份 `SKILL.md` 的 `npx` 示例固定到 `#v2.5.0`。`docs/VALIDATION.md` 补上 v2.5.0 门禁记录；三份 `references/commands.md` 与中英 README 写明新参数。
+
 ## [2.4.2] - 2027-01-01
 
 ### 文档修正

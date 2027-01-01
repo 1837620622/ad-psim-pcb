@@ -874,7 +874,10 @@ def main():
     )
     item.add_argument('--start', type=float, help='曲线和统计的开始时间 (s)')
     item.add_argument('--end', type=float, help='曲线和统计的结束时间 (s)')
-    item.add_argument('--svg', action='store_true', help='画 SVG 而不是 PNG')
+    item.add_argument('--svg', action='store_true', help='画 SVG 而不是 PNG（不受 --scale/--4k/--dpi 影响）')
+    from canvas import add_png_arguments
+
+    add_png_arguments(item, '曲线 PNG 的像素倍率（相对默认 1600 像素宽，默认 1）')
     item = sub.add_parser('package', help='生成 Windows 一键构建包')
     item.add_argument('plan', type=Path)
     item.add_argument('folder', type=Path)
@@ -910,6 +913,9 @@ def main():
     item.add_argument('--params', type=Path, help='可选：损耗与系统参数 JSON')
     item.add_argument('--i-in-max', type=float, default=32.0, help='单相输入电流限幅（A），默认 32')
     item.add_argument('--schematic', type=Path, help='可选：Windows + PSIM 真机仿真目标 .psimsch')
+    from canvas import add_png_arguments
+
+    add_png_arguments(item, '效率曲线 PNG 的像素倍率（相对默认 1000×640，默认 1）')
     item = sub.add_parser('calc', help='生成 7kW 图腾柱 PFC + CLLC 设计计算书')
     item.add_argument('output', type=Path)
     item.add_argument('--spec', type=Path)
@@ -1003,7 +1009,18 @@ def main():
         elif command == 'waveforms':
             from waveforms import waveforms
 
-            data = waveforms(args.csv, args.folder, args.name, args.signal, args.start, args.end, args.svg)
+            data = waveforms(
+                args.csv,
+                args.folder,
+                args.name,
+                args.signal,
+                args.start,
+                args.end,
+                args.svg,
+                scale=args.scale,
+                fourk=args.fourk,
+                dpi=args.dpi,
+            )
         elif command == 'package':
             data = package(args.plan, args.folder, args.name, args.reference)
         elif command == 'build':
@@ -1057,6 +1074,9 @@ def main():
                 psim_dir=args.psim_dir,
                 loss_params=loss_params,
                 i_in_max_a=args.i_in_max,
+                scale=args.scale,
+                fourk=args.fourk,
+                dpi=args.dpi,
             )
         elif command == 'calc':
             from params_sync import calculate_design, export_calc_report

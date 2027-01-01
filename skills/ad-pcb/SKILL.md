@@ -29,13 +29,13 @@ python scripts/native_pcb.py deliver <work_dir> <deliver_dir> --clean
 python scripts/native_pcb.py export-pcb <board.PcbDoc> <out_dir>
 ```
 
-通过 `npx` 同样可以无状态透传调用（示例固定到发布 tag `v2.4.2`，跟随 `main` 最新版可去掉 `#v2.4.2`）：
+通过 `npx` 同样可以无状态透传调用（示例固定到发布 tag `v2.5.0`，跟随 `main` 最新版可去掉 `#v2.5.0`）：
 
 ```bash
-npx -y github:1837620622/ad-psim-pcb#v2.4.2 pcb review <pcb.json|.kicad_pcb> <out_dir> --fab jlcpcb-4l-2oz --sch-ir <plan.json>
+npx -y github:1837620622/ad-psim-pcb#v2.5.0 pcb review <pcb.json|.kicad_pcb> <out_dir> --fab jlcpcb-4l-2oz --sch-ir <plan.json>
 ```
 
-如宿主偏好工具调用，也可按需启动 stdio MCP：`npx -y github:1837620622/ad-psim-pcb#v2.4.2 mcp --pcb-only`（含 7 个 PCB 工具；全套件 48 个）。
+如宿主偏好工具调用，也可按需启动 stdio MCP：`npx -y github:1837620622/ad-psim-pcb#v2.5.0 mcp --pcb-only`（含 7 个 PCB 工具；全套件 48 个）。
 
 ## 本地脚本已证明 vs 客户端/板厂必须复核
 

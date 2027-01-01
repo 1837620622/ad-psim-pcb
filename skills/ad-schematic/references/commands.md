@@ -11,7 +11,7 @@
 | `create PLAN DIR [--allow-layout-errors]` | 写出 `名称.SchDoc`、`名称.PrjPcb`、`expected.json`、`layout-check.json`；`--allow-layout-errors` 仅调试用，预检有 error 仍写出 | 任何 |
 | `import SCHDOC PLAN [--allow-partial]` | 现有 SchDoc 转计划；有无法表示的图元时默认不写出 | 任何 |
 | `edit PLAN OPS PLAN_OUT` | 按操作清单修改计划并预检 | 任何 |
-| `preflight PLAN DIR` | 离线预测：排版预检、预测网表、预计的编译 warning（缺封装）、仿原生预览；`ready_for_windows` 为 false 时返回 1 | 任何 |
+| `preflight PLAN DIR [--require-bom] [--scale N \| --4k] [--dpi N]` | 离线预测：排版预检、预测网表、预计的编译 warning（缺封装）、仿原生预览；`ready_for_windows` 为 false 时返回 1。预览 PNG 的 `--scale`（相对默认尺寸的倍数，默认 1）、`--4k`（宽 3840 像素）与 `--dpi`（72–600，默认 96，写入 pHYs）只影响 PNG，SVG 不变 | 任何 |
 | `render SOURCE OUT [--scale N] [--renderer R]` | SchDoc 或计划渲染为 PNG/SVG；PNG 默认仿 Windows 原生出图 | 任何 |
 | `screenshot SCHDOC OUT` | 有 AD：打开软件截取窗口；没有：改用仿原生渲染 | 任何 |
 | `open PRJPCB/SCHDOC` | 用 AD 打开工程或图纸（不等待窗口关闭）；Mac/Linux 生成的文件拷过去即可直接打开 | Windows + AD |

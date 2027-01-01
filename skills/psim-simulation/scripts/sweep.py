@@ -80,14 +80,18 @@ def _seg_hits_box(p1, p2, box):
     return t0 <= t1
 
 
-def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
-    """生成干净的工程数据手册风格效率曲线（白底、细网格、防碰撞数据标签）SVG + PNG。"""
+def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0, scale=None, fourk=False, dpi=96):
+    """生成干净的工程数据手册风格效率曲线（白底、细网格、防碰撞数据标签）SVG + PNG。
+
+    scale（相对默认 1000×640 的像素倍率）/fourk（宽 3840）/dpi（PNG 的 pHYs 元数据，72–600）只影响 PNG；
+    SVG 输出与默认参数下的 PNG 尺寸不变。
+    """
     out_dir = Path(out_dir)
     svg_path = out_dir / 'sweep_efficiency_est.svg'
     png_path = out_dir / 'sweep_efficiency_est.png'
 
     try:
-        from canvas import SVG_FAMILIES, pil_font
+        from canvas import SVG_FAMILIES, ScaledDraw, pil_font, png_output_options
     except ImportError:  # pragma: no cover - canvas 与 sweep 同目录
         SVG_FAMILIES = {'sans': 'Arial, Helvetica, sans-serif'}
 
@@ -96,7 +100,13 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
 
             return ImageFont.load_default()
 
+        ScaledDraw = None
+
+        def png_output_options(*args, **kwargs):
+            return 1.0, dpi
+
     w, h = 1000, 640
+    factor, dpi = png_output_options(scale, fourk, dpi, w)
     ml, mr, mt, mb = 92, 44, 104, 104
     pw, ph = w - ml - mr, h - mt - mb
     colors = {176.0: '#C2410C', 220.0: '#1D4ED8', 264.0: '#15803D'}
@@ -339,11 +349,11 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
     except ImportError:
         return plot_ret
 
-    img = Image.new('RGB', (w, h), '#FFFFFF')
-    dr = ImageDraw.Draw(img)
+    img = Image.new('RGB', (round(w * factor), round(h * factor)), '#FFFFFF')
+    dr = ScaledDraw(ImageDraw.Draw(img), factor)
 
     def font(size, text=''):
-        return pil_font(max(6, round(size)), 'sans', text)
+        return pil_font(max(6, round(size * factor)), 'sans', text)
 
     dr.rounded_rectangle([24, 14, w - 24, 48], radius=4, fill='#FEF2F2', outline='#DC2626', width=2)
     dr.text((w / 2, 31), banner_text, fill='#991B1B', font=font(14, banner_text), anchor='mm')
@@ -372,8 +382,8 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
 
     def rotated_text(center, text, size, fill, angle=90, alpha=None):
         f = font(size, text)
-        tw = int(_text_width(text, size)) + 12
-        th = int(size * 1.5) + 10
+        tw = int((_text_width(text, size) + 12) * factor)
+        th = int((size * 1.5 + 10) * factor)
         layer = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
         ImageDraw.Draw(layer).text((tw / 2, th / 2), text, fill=fill, font=f, anchor='mm')
         turned = layer.rotate(angle, expand=True, resample=Image.BICUBIC)
@@ -381,6 +391,7 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
             r, g, b, a = turned.split()
             turned = Image.merge('RGBA', (r, g, b, a.point(lambda v: int(v * alpha))))
         base = img.convert('RGBA')
+        center = (center[0] * factor, center[1] * factor)
         base.alpha_composite(turned, (int(center[0] - turned.width / 2), int(center[1] - turned.height / 2)))
         img.paste(base.convert('RGB'))
 
@@ -393,7 +404,7 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
         angle=16,
         alpha=0.10,
     )
-    dr = ImageDraw.Draw(img)
+    dr = ScaledDraw(ImageDraw.Draw(img), factor)
 
     for vac, grp in series:
         col = vac_colors[vac]
@@ -434,7 +445,7 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0):
             )
         dr.text((item_x + leg_sw + leg_gap, leg_y), txt, fill=INK, font=font(leg_fs, txt), anchor='lm')
         item_x += leg_sw + leg_gap + _text_width(txt, leg_fs) + leg_space
-    img.save(png_path)
+    img.save(png_path, dpi=(dpi, dpi))
     return str(png_path)
 
 
@@ -449,6 +460,9 @@ def run_sweep_matrix(
     psim_dir=None,
     i_in_max_a=32.0,
     loss_params=None,
+    scale=None,
+    fourk=False,
+    dpi=96,
 ):
     """执行批量扫工况并输出 sweep_summary.xlsx、sweep_results.json 与效率曲线图。"""
     out = Path(output_dir)
@@ -608,7 +622,7 @@ def run_sweep_matrix(
             {'title': '工况明细_估算非仿真', 'headers': headers, 'rows': xlsx_rows},
         ],
     )
-    eff_plot = _render_efficiency_plot(results, out, i_in_max_a=i_in_max_a)
+    eff_plot = _render_efficiency_plot(results, out, i_in_max_a=i_in_max_a, scale=scale, fourk=fourk, dpi=dpi)
     json_path = out / 'sweep_results.json'
     payload = {
         'native_mode': native_mode,

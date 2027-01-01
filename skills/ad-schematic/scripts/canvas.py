@@ -8,6 +8,9 @@ from pathlib import Path
 import struct
 import zlib
 
+PNG_DPI_MIN, PNG_DPI_MAX, PNG_DPI_DEFAULT = 72, 600, 96
+FOURK_WIDTH = 3840  # --4k 的 PNG 输出宽度（高度按各处原比例）
+
 FONT_FILES = {
     'serif': (
         'C:/Windows/Fonts/times.ttf',
@@ -117,6 +120,8 @@ def _cjk(text):
 
 
 class Svg:
+    dpi = None
+
     def __init__(self, width, height, scale, flip, y_up=True):
         self.scale, self.flip, self.y_up = scale, flip, y_up
         self.size = (math.ceil(width * scale), math.ceil(height * scale))
@@ -206,7 +211,11 @@ class Resvg(Svg):
         text = b'Source\x00portable render, not a native export'
         chunk = struct.pack('>I', len(text)) + b'tEXt' + text
         chunk += struct.pack('>I', zlib.crc32(b'tEXt' + text) & 0xFFFFFFFF)
-        Path(path).write_bytes(data[:33] + chunk + data[33:])
+        extra = chunk
+        if self.dpi:
+            phys = _phys_chunk(self.dpi)
+            extra = phys + extra
+        Path(path).write_bytes(data[:33] + extra + data[33:])
 
 
 class Raster(Svg):
@@ -274,7 +283,7 @@ class Raster(Svg):
         image = self.image.resize(self.final, Image.LANCZOS)
         info = PngImagePlugin.PngInfo()
         info.add_text('Source', 'portable render, not a native export')
-        image.save(path, pnginfo=info)
+        image.save(path, pnginfo=info, **_dpi_kwargs(self.dpi))
 
 
 class Gdi(Svg):
@@ -427,7 +436,7 @@ class Gdi(Svg):
 
         info = PngImagePlugin.PngInfo()
         info.add_text('Source', 'portable render (gdi style), not a native export')
-        self.image.save(path, pnginfo=info)
+        self.image.save(path, pnginfo=info, **_dpi_kwargs(self.dpi))
 
 
 # 字体：优先真正的 Times New Roman/Arial（Windows、macOS 自带），其次字宽与之逐字相同的同度量字体。
@@ -641,6 +650,18 @@ def pick_renderer(target, scale, canvas_options, native_look):
     return (4.0 if scale is None else scale), options
 
 
+def _dpi_kwargs(dpi):
+    """Pillow 保存 PNG 时写 pHYs 的参数；未指定不写。"""
+    return {'dpi': (dpi, dpi)} if dpi else {}
+
+
+def _phys_chunk(dpi):
+    """与 Pillow 相同口径的 pHYs 块：每米像素数 = round(dpi / 0.0254)，单位 1（米）。"""
+    ppm = int(dpi / 0.0254 + 0.5)
+    body = struct.pack('>IIB', ppm, ppm, 1)
+    return struct.pack('>I', len(body)) + b'pHYs' + body + struct.pack('>I', zlib.crc32(b'pHYs' + body) & 0xFFFFFFFF)
+
+
 def open_canvas(
     target,
     width,
@@ -654,36 +675,139 @@ def open_canvas(
     font_dirs=(),
     skip_system_fonts=False,
     offset=(0.5, 0.5),
+    dpi=None,
+    scale_factor=1.0,
 ):
-    """按扩展名选择 SVG 或 PNG 画布；offset 只用于 gdi 后端的像素对齐。"""
+    """按扩展名选择 SVG 或 PNG 画布；offset 只用于 gdi 后端的像素对齐。
+
+    dpi 写入 PNG 的 pHYs 元数据（None 不写）；scale_factor 把像素比例整体乘以倍率（SVG 不传）。
+    """
     suffix = Path(target).suffix.lower()
     flip = height if flip is None else flip
     if suffix == '.png':
-        if renderer not in ('auto', 'resvg', 'pillow', 'gdi'):
-            raise ValueError('renderer 须为 auto、resvg、pillow 或 gdi')
-        if renderer == 'gdi':
-            if skip_system_fonts:
-                raise ValueError('gdi 后端按字体族查找字体；用 --font-file/--font-dir 指定，不支持禁用系统字体')
-            return Gdi(width, height, scale, flip, background, y_up, font_files, font_dirs, offset)
-        if renderer == 'resvg' or renderer == 'auto' and importlib.util.find_spec('resvg_py') is not None:
-            return Resvg(
-                width,
-                height,
-                scale,
-                flip,
-                y_up=y_up,
-                font_files=font_files,
-                font_dirs=font_dirs,
-                skip_system_fonts=skip_system_fonts,
-            )
-        if font_files or font_dirs or skip_system_fonts:
-            raise ValueError('显式字体配置需要 resvg 后端')
-        return Raster(width, height, scale, flip, background, y_up=y_up)
+        if scale_factor != 1.0:
+            scale = tuple(v * scale_factor for v in scale) if isinstance(scale, (tuple, list)) else scale * scale_factor
+        canvas = _open_png_canvas(
+            target,
+            width,
+            height,
+            scale,
+            flip,
+            background,
+            y_up,
+            renderer,
+            font_files,
+            font_dirs,
+            skip_system_fonts,
+            offset,
+        )
+        canvas.dpi = dpi
+        return canvas
     if suffix == '.svg':
         if font_files or font_dirs or skip_system_fonts:
             raise ValueError('字体文件配置用于 resvg PNG；SVG 的字体由查看器加载')
         return Svg(width, height, scale, flip, y_up)
     raise ValueError('输出须为 .png 或 .svg')
+
+
+def _open_png_canvas(
+    target, width, height, scale, flip, background, y_up, renderer, font_files, font_dirs, skip_system_fonts, offset
+):
+    """按 PNG 后端建画布。"""
+    if renderer not in ('auto', 'resvg', 'pillow', 'gdi'):
+        raise ValueError('renderer 须为 auto、resvg、pillow 或 gdi')
+    if renderer == 'gdi':
+        if skip_system_fonts:
+            raise ValueError('gdi 后端按字体族查找字体；用 --font-file/--font-dir 指定，不支持禁用系统字体')
+        return Gdi(width, height, scale, flip, background, y_up, font_files, font_dirs, offset)
+    if renderer == 'resvg' or renderer == 'auto' and importlib.util.find_spec('resvg_py') is not None:
+        return Resvg(
+            width,
+            height,
+            scale,
+            flip,
+            y_up=y_up,
+            font_files=font_files,
+            font_dirs=font_dirs,
+            skip_system_fonts=skip_system_fonts,
+        )
+    if font_files or font_dirs or skip_system_fonts:
+        raise ValueError('显式字体配置需要 resvg 后端')
+    return Raster(width, height, scale, flip, background, y_up=y_up)
+
+
+def add_png_arguments(parser, scale_help):
+    """给命令加上 PNG 输出的 --scale（倍率）/--4k/--dpi；SVG 输出不受这三项影响。"""
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--scale', type=float, help=scale_help)
+    group.add_argument('--4k', dest='fourk', action='store_true', help=f'PNG 输出宽 {FOURK_WIDTH} 像素、高度按原比例')
+    parser.add_argument(
+        '--dpi',
+        type=int,
+        default=PNG_DPI_DEFAULT,
+        help=f'PNG 写入的 DPI 元数据（{PNG_DPI_MIN}–{PNG_DPI_MAX}，默认 {PNG_DPI_DEFAULT}）',
+    )
+
+
+def png_output_options(scale=None, fourk=False, dpi=PNG_DPI_DEFAULT, base_width=None):
+    """校验 --scale/--4k/--dpi 并换算成 (倍率 factor, dpi)。
+
+    factor 是相对默认像素尺寸的倍率：--scale 直接给倍率；--4k 按 base_width 换算到宽 3840。
+    """
+    if isinstance(dpi, bool) or not isinstance(dpi, int) or not PNG_DPI_MIN <= dpi <= PNG_DPI_MAX:
+        raise ValueError(f'dpi 须在 {PNG_DPI_MIN}–{PNG_DPI_MAX} 之间')
+    if fourk:
+        if not base_width or base_width <= 0:
+            raise ValueError('--4k 需要已知的默认输出宽度')
+        return FOURK_WIDTH / float(base_width), dpi
+    factor = 1.0 if scale is None else float(scale)
+    if not 0 < factor <= 20:
+        raise ValueError('--scale 须大于 0 且不超过 20')
+    return factor, dpi
+
+
+class ScaledDraw:
+    """把按基准像素写的 ImageDraw 调用按倍率放大：坐标、线宽、圆角、描边都乘 factor。"""
+
+    def __init__(self, draw, factor):
+        self.draw, self.factor = draw, float(factor)
+
+    def _box(self, box):
+        return [v * self.factor for v in box]
+
+    def _points(self, pts):
+        return [(x * self.factor, y * self.factor) for x, y in pts]
+
+    def _width(self, width):
+        return max(1, round(width * self.factor)) if width else 0
+
+    def line(self, pts, fill=None, width=1, joint=None):
+        self.draw.line(self._points(pts), fill=fill, width=self._width(width), joint=joint)
+
+    def rectangle(self, box, fill=None, outline=None, width=1):
+        self.draw.rectangle(self._box(box), fill=fill, outline=outline, width=self._width(width))
+
+    def rounded_rectangle(self, box, radius=0, fill=None, outline=None, width=1):
+        self.draw.rounded_rectangle(
+            self._box(box), radius=radius * self.factor, fill=fill, outline=outline, width=self._width(width)
+        )
+
+    def ellipse(self, box, fill=None, outline=None, width=1):
+        self.draw.ellipse(self._box(box), fill=fill, outline=outline, width=self._width(width))
+
+    def polygon(self, pts, fill=None, outline=None):
+        self.draw.polygon(self._points(pts), fill=fill, outline=outline)
+
+    def text(self, xy, text, fill=None, font=None, anchor=None, stroke_width=0, stroke_fill=None):
+        self.draw.text(
+            (xy[0] * self.factor, xy[1] * self.factor),
+            text,
+            fill=fill,
+            font=font,
+            anchor=anchor,
+            stroke_width=self._width(stroke_width),
+            stroke_fill=stroke_fill,
+        )
 
 
 def add_renderer_arguments(parser):

@@ -62,7 +62,7 @@ flowchart TB
 
 ## 实机样张
 
-### 7kW SiC 直流充电模块（v2.4.2 · AD 26.4.1 / PSIM 2026 原生导出）
+### 7kW SiC 直流充电模块（v2.5.0 · AD 26.4.1 / PSIM 2026 原生导出）
 
 以下全是 **Altium Designer 26.4.1** 和 **PSIM 2026.0.0.7209** 原生导出的白底图，没有用 Python 画示意图：
 
@@ -161,6 +161,13 @@ python skills/psim-simulation/scripts/native_psim.py sweep work/sweep --count 36
 python skills/psim-simulation/scripts/analyze_waveform.py result/native.csv --signal V_OUT --signal V_SW --xlsx result/waveforms.xlsx
 ```
 
+离线 PNG 预览（原理图 `preflight` 的 `*.preview.png`、PCB `review`/`render`、PSIM `waveforms`/`sweep`）都支持三个只影响 PNG 的参数：`--scale <倍数>`（相对默认像素尺寸，默认 1，0–20）、`--4k`（输出宽 3840 像素、高按原比例）和 `--dpi <72–600>`（默认 96，写入 PNG 的 pHYs 分辨率元数据）；`--scale` 与 `--4k` 互斥。不指定时输出像素尺寸与之前相同（如波形 1600 宽、效率图 1000×640、审板图 1872×1281），SVG 输出与这三个参数无关。例：
+
+```bash
+python skills/psim-simulation/scripts/native_psim.py sweep work/sweep --count 36 --4k --dpi 300
+python skills/ad-pcb/scripts/native_pcb.py review skills/ad-pcb/assets/charger-7kw/pcb-good.json work/pcb-rev --fab jlcpcb-4l-2oz --scale 2 --dpi 300
+```
+
 三段 `native_*.py` 各自带哪些子命令：
 
 | 入口 | 子命令 |
@@ -212,7 +219,8 @@ ad-psim-pcb/
 
 ## 验证状态与已知限制
 
-- 当前版本 **v2.4.2**（2027-01-01）：修正本文件中「只用 Python 标准库就能跑」清单的预览项，把「SVG/PNG 预览」改为「SVG 预览」；PNG 预览仍需可选的 Pillow 或 resvg-py（同文件「跨系统」一节与三份 `SKILL.md` 的 `compatibility` 原本即如此说明）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.4.2`。完整修复见 [CHANGELOG.md](CHANGELOG.md)。
+- 当前版本 **v2.5.0**（2027-01-01）：离线 PNG 预览（原理图 `preflight`、PCB `review`/`render`、PSIM `waveforms`/`sweep`）新增 `--scale <倍数>`、`--4k`（宽 3840 像素）和 `--dpi <72–600>`（默认 96，写入 PNG 的 pHYs 元数据），默认参数下输出尺寸不变；`--version` 在 `bin/cli.mjs` 与三个 `native_*.py` 统一输出与 `package.json` 一致的版本 JSON；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.5.0`。完整修复见 [CHANGELOG.md](CHANGELOG.md)。
+- v2.4.2（2027-01-01）：修正本文件中「只用 Python 标准库就能跑」清单的预览项，把「SVG/PNG 预览」改为「SVG 预览」；PNG 预览仍需可选的 Pillow 或 resvg-py（同文件「跨系统」一节与三份 `SKILL.md` 的 `compatibility` 原本即如此说明）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.4.2`。
 - v2.4.1（2027-01-01）：修复 `npx … install` 未自动识别 `~/.zcode` 导致随后 `check` 失败的问题；三份 `SKILL.md` 示例统一为在技能目录下执行 `python scripts/native_*.py` 并补充 `Use when` 触发语，`npx` 示例固定到 tag `#v2.4.1`；npm 包补入 `.claude-plugin/plugin.json`（许可证写作 SPDX `LicenseRef-Proprietary`）。
 - 已在 AD26.4.1 上实机跑通：`ExportProject.pas` 与整工程单次会话批量 `export`（RC 与 11 页 172 器件 7kW 工程），`0 Error + 0 Warning`、`579/579` 引脚 100% 一致、`11/11 text_review: passed`。
 - **尚未验证**：`ExportPcb.pas` / `ApplyPcbRules.pas` 在真实客户 `.PcbDoc` 上的运行；`DEVICE_MOSFET1` 原生热模块结温仿真；在没有 KiCad 宿主机的条件下联调 `kicad-cli`（只验证了零依赖离线解析与 `.kicad_dru` 导出）。逐项证据见 [docs/VALIDATION.md](docs/VALIDATION.md)。

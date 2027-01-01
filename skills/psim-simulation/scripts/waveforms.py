@@ -517,14 +517,16 @@ def _pick(fonts, text):
     return fonts['cjk'] if any(ord(ch) > 0x2E80 for ch in text) else fonts['sans']
 
 
-def _draw_png(path, panels, axis, footer):
+def _draw_png(path, panels, axis, footer, factor=1.0, dpi=96):
     from PIL import Image, ImageDraw, PngImagePlugin
 
     height, boxes = _layout(len(panels))
-    s = SCALE
-    image = Image.new('RGB', (WIDTH * s, height * s), SURFACE)
+    s = SCALE * factor  # 先按 s 倍画再缩到输出尺寸，线和字有抗锯齿；factor 是相对默认 1600 宽的倍率
+    line_w = max(1, round(s))
+    trace_w = max(1, round(2 * s))
+    image = Image.new('RGB', (round(WIDTH * s), round(height * s)), SURFACE)
     draw = ImageDraw.Draw(image)
-    small, title = _fonts(13 * s), _fonts(15 * s)
+    small, title = _fonts(round(13 * s)), _fonts(round(15 * s))
     t_low, t_high, t_ticks, t_labels, t_title = axis
     for (name, (low, high, ticks, labels), lines), box in zip(panels, boxes):
         left, top, right, bottom = box
@@ -536,24 +538,24 @@ def _draw_png(path, panels, axis, footer):
             return bottom - (v - low) / (high - low) * (bottom - top)
 
         for t in t_ticks:
-            draw.line([(tx(t) * s, top * s), (tx(t) * s, bottom * s)], fill=GRID, width=s)
+            draw.line([(tx(t) * s, top * s), (tx(t) * s, bottom * s)], fill=GRID, width=line_w)
         for v, text in zip(ticks, labels):
-            draw.line([(left * s, ty(v) * s), (right * s, ty(v) * s)], fill=GRID, width=s)
+            draw.line([(left * s, ty(v) * s), (right * s, ty(v) * s)], fill=GRID, width=line_w)
             draw.text(((left - 10) * s, ty(v) * s), text, font=_pick(small, text), fill=MUTED, anchor='rm')
-        draw.line([(left * s, top * s), (left * s, bottom * s), (right * s, bottom * s)], fill=AXIS, width=s)
+        draw.line([(left * s, top * s), (left * s, bottom * s), (right * s, bottom * s)], fill=AXIS, width=line_w)
         draw.text((left * s, (top - 10) * s), name, font=_pick(title, name), fill=INK, anchor='ls')
         for (x0, y0), (x1, y1) in lines:
-            draw.line([(x0 * s, y0 * s), (x1 * s, y1 * s)], fill=TRACE, width=2 * s)
+            draw.line([(x0 * s, y0 * s), (x1 * s, y1 * s)], fill=TRACE, width=trace_w)
     bottom = boxes[-1][3]
     for t, text in zip(t_ticks, t_labels):
         x = boxes[-1][0] + (t - t_low) / (t_high - t_low) * (boxes[-1][2] - boxes[-1][0])
         draw.text((x * s, (bottom + 8) * s), text, font=small['sans'], fill=MUTED, anchor='mt')
     draw.text(((LEFT + WIDTH - RIGHT) / 2 * s, (bottom + 30) * s), t_title, font=title['sans'], fill=INK, anchor='mt')
     draw.text((LEFT * s, (height - 12) * s), footer, font=_pick(small, footer), fill=MUTED, anchor='ls')
-    image = image.resize((WIDTH, height), Image.Resampling.LANCZOS)
+    image = image.resize((round(WIDTH * factor), round(height * factor)), Image.Resampling.LANCZOS)
     info = PngImagePlugin.PngInfo()
     info.add_text('Source', footer)
-    image.save(path, pnginfo=info, optimize=True)
+    image.save(path, pnginfo=info, optimize=True, dpi=(dpi, dpi))
 
 
 def _draw_svg(path, panels, axis, footer):
@@ -603,12 +605,19 @@ def _png_available():
     return True
 
 
-def waveforms(source, folder, name=None, signals=None, start=None, end=None, svg=False):
+def waveforms(
+    source, folder, name=None, signals=None, start=None, end=None, svg=False, scale=None, fourk=False, dpi=96
+):
     """写出 <name>.xlsx（CSV 的逐格副本）和 <name>.png（无 Pillow 或 svg=True 时 .svg），返回摘要。
 
     signals、start、end 只决定曲线和 summary 用哪些信号、哪段时间；Excel 表总是 CSV 的全部内容。
+    scale（相对 1600 宽像素的倍率）/fourk（宽 3840）/dpi（PNG 的 pHYs 元数据，72–600）只影响 PNG；
+    SVG 输出与默认参数下的图像尺寸不变。
     """
+    from canvas import png_output_options
+
     source, folder = Path(source).resolve(), Path(folder).resolve()
+    factor, dpi = png_output_options(scale, fourk, dpi, WIDTH)
     if start is not None and end is not None and end <= start:
         raise ValueError('结束时间必须大于开始时间')
     encoding = _encoding(source)
@@ -650,10 +659,10 @@ def waveforms(source, folder, name=None, signals=None, start=None, end=None, svg
     footer = f'Data: {source.name}, {samples} samples. Each pixel column shows the min-max of its samples.'
     t_axis = _time_axis(first, last)
     plot = None
-    for scale, draw in ((SCALE, _draw_png), (1, _draw_svg)):
-        if draw is _draw_png and (svg or not _png_available()):
+    for kind in ('png', 'svg'):
+        if kind == 'png' and (svg or not _png_available()):
             continue
-        columns = (WIDTH - LEFT - RIGHT) * scale
+        columns = round((WIDTH - LEFT - RIGHT) * SCALE * factor) if kind == 'png' else (WIDTH - LEFT - RIGHT)
         bins = _envelope(source, time, chosen[: len(plotted)], start, end, t_axis[0], t_axis[1], columns, encoding)
         _, boxes = _layout(len(plotted))
         panels = []
@@ -665,13 +674,16 @@ def waveforms(source, folder, name=None, signals=None, start=None, end=None, svg
             else:
                 axis = _value_axis(stat['min'], stat['max'])
             panels.append((signal, axis, _segments(cells, box, axis[0], axis[1])))
-        plot = folder / f'{name}.{"png" if draw is _draw_png else "svg"}'
+        plot = folder / f'{name}.{kind}'
         try:
-            draw(plot, panels, t_axis, footer)
+            if kind == 'png':
+                _draw_png(plot, panels, t_axis, footer, factor=factor, dpi=dpi)
+            else:
+                _draw_svg(plot, panels, t_axis, footer)
             break
         except ImportError:
             plot.unlink(missing_ok=True)
-    return {
+    summary_payload = {
         'csv': str(source),
         'xlsx': str(workbook_path),
         'xlsx_check': dict(check, sheets=sheets),
@@ -686,6 +698,11 @@ def waveforms(source, folder, name=None, signals=None, start=None, end=None, svg
         'source': 'drawn from CSV data with a per-pixel min-max envelope; not a SIMVIEW screenshot',
         'warnings': warnings,
     }
+    if plot.suffix == '.png':
+        summary_payload.update(
+            plot_pixels=[round(WIDTH * factor), round(_layout(len(plotted))[0] * factor)], plot_dpi=dpi
+        )
+    return summary_payload
 
 
 def main(argv=None):
@@ -698,10 +715,24 @@ def main(argv=None):
     )
     parser.add_argument('--start', type=float, help='曲线和统计的开始时间 (s)')
     parser.add_argument('--end', type=float, help='曲线和统计的结束时间 (s)')
-    parser.add_argument('--svg', action='store_true', help='画 SVG 而不是 PNG')
+    parser.add_argument('--svg', action='store_true', help='画 SVG 而不是 PNG（不受 --scale/--4k/--dpi 影响）')
+    from canvas import add_png_arguments
+
+    add_png_arguments(parser, '曲线 PNG 的像素倍率（相对默认 1600 像素宽，默认 1）')
     args = parser.parse_args(argv)
     try:
-        result = waveforms(args.csv, args.folder, args.name, args.signal, args.start, args.end, args.svg)
+        result = waveforms(
+            args.csv,
+            args.folder,
+            args.name,
+            args.signal,
+            args.start,
+            args.end,
+            args.svg,
+            scale=args.scale,
+            fourk=args.fourk,
+            dpi=args.dpi,
+        )
     except (ValueError, OSError) as error:
         print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
         return 1
