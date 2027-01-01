@@ -89,8 +89,10 @@ _FILES_FONT_CACHE = {}
 def _file_font(path):
     key = str(path)
     if key not in _FILES_FONT_CACHE:
-        from PIL import ImageFont
-
+        try:
+            from PIL import ImageFont
+        except ImportError:
+            return None
         try:
             _FILES_FONT_CACHE[key] = ImageFont.truetype(key, 24)
         except OSError:
