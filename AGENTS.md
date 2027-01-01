@@ -23,7 +23,7 @@ npx --yes markdownlint-cli2 "**/*.md"
 ```
 
 - 保持 `RC_Filter.SchDoc` 生成 SHA-256 固定为 `bd8a32b1df5075a3ebedfcc4c89ce5359bd79a0842b54bbfa27505f85180cedc`。
-- 严禁修改 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`skills/*/LICENSE`、`skills/*/THIRD_PARTY_NOTICES.md`；未在原生环境实测的功能须在 `docs/VALIDATION.md` 如实标注未验证。
+- 严禁修改 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`skills/*/LICENSE`、`skills/*/THIRD_PARTY_NOTICES.md`；内置的第三方组件（如字体）必须在 `THIRD_PARTY_NOTICES.md` 与 `skills/*/THIRD_PARTY_NOTICES.md` 中登记：只允许追加条目，或更正与仓库实际内容相矛盾的陈述，不得删改既有许可文本；未在原生环境实测的功能须在 `docs/VALIDATION.md` 如实标注未验证。
 - `README.md` 与 `README.en.md` 保持一致；文档用 UTF-8，不夸大自动化程度，不暗示厂商背书，不写“编译/审图/审板通过即可直接制板”。
 
 ## 发布与资料

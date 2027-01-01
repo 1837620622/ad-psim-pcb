@@ -27,8 +27,24 @@ Altium Designer、PSIM、Texas Instruments、Codex、Claude Code、Gemini CLI、
 
 External materials remain subject to their original terms. Public accessibility is not an unrestricted redistribution license. Product names identify software, compatibility targets and sources only; no official affiliation, certification, sponsorship or endorsement is implied.
 
-排版预检内置的 Times New Roman 兼容字宽取自度量兼容字体 Liberation Serif（SIL Open Font License 1.1）的字宽数值，仓库不包含任何字体文件。
+排版预检内置的 Times New Roman 兼容字宽取自度量兼容字体 Liberation Serif（SIL Open Font License 1.1）的字宽数值，Liberation Serif 字体文件本身不随仓库分发；仓库只内置一份字体文件，登记在文末「内置字体 / Bundled fonts」一节。
 
-The layout checker embeds advance-width values measured from the metric-compatible Liberation Serif font (SIL Open Font License 1.1); no font files are distributed.
+The layout checker embeds advance-width values measured from the metric-compatible Liberation Serif font (SIL Open Font License 1.1); the Liberation Serif font files themselves are not distributed with the repository, and the only font file bundled in the repository is registered under "Bundled fonts" at the end of this file.
 
 Pillow、resvg-py（MIT）等可选依赖由使用者环境提供，按各自许可使用，不随本仓库捆绑。altium-monkey（AGPL-3.0-or-later）仅作为独立评测候选，不属于本项目依赖或分发内容。用户仍需自行取得 AD、PSIM 和实际使用的模型或库所需的授权。
+
+## 内置字体 / Bundled fonts
+
+| 项目 / Item | 内容 / Details |
+| --- | --- |
+| 名称 / Name | Source Han Sans SC Regular（思源黑体简体 Regular） |
+| 版权声明与保留字体名 / Copyright and Reserved Font Name | `Copyright 2014-2025 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. Source is a trademark of Adobe in the United States and/or other countries.` |
+| 许可 / License | SIL Open Font License 1.1，许可全文见同目录 `skills/ad-schematic/assets/fonts/LICENSE.txt`（许可文本未改动） / SIL Open Font License 1.1, full license text in `skills/ad-schematic/assets/fonts/LICENSE.txt` in the same directory (license text unchanged) |
+| 来源 / Source | Adobe Source Han Sans 2.005R 发行包 `09_SourceHanSansSC.zip`（<https://github.com/adobe-fonts/source-han-sans/releases/tag/2.005R>），包内路径 `OTF/SimplifiedChinese/SourceHanSansSC-Regular.otf` / release asset `09_SourceHanSansSC.zip` of Adobe Source Han Sans 2.005R, path inside the archive `OTF/SimplifiedChinese/SourceHanSansSC-Regular.otf` |
+| 文件路径 / Path | `skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf` |
+| SHA-256 | `f1d8611151880c6c336aabeac4640ef434fa13cbfbf1ffe82d0a71b2a5637256` |
+| 修改情况 / Modifications | 未作修改，按上游文件原样分发 / unmodified, distributed as published upstream |
+
+该字体文件在仓库中只有这一份，三个技能共用：`skills/ad-schematic/assets/fonts/` 是唯一存放位置，`ad-pcb` 与 `psim-simulation` 运行时从同级 `ad-schematic` 目录查找。
+
+The font file exists once in the repository and is shared by all three skills: `skills/ad-schematic/assets/fonts/` is its only location, and `ad-pcb` and `psim-simulation` look it up in the sibling `ad-schematic` directory at run time.
