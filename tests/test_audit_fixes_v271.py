@@ -385,9 +385,10 @@ class RenderPixelLimitV271Tests(unittest.TestCase):
             'slots': [],
             'zones': [],
         }
-        with tempfile.TemporaryDirectory() as td, self.assertRaises(ValueError):
-            self.pcb_render.render_pcb_png(board, Path(td) / 'tall.png', fourk=True)
         if HAS_PIL:
+            # 无 Pillow 时 render_pcb_png 直接回退 SVG，不做像素上限校验
+            with tempfile.TemporaryDirectory() as td, self.assertRaises(ValueError):
+                self.pcb_render.render_pcb_png(board, Path(td) / 'tall.png', fourk=True)
             ok_board = {
                 'meta': {'name': 'Normal'},
                 'board': {'width_mm': 240, 'height_mm': 140, 'copper_oz': 2.0, 'layers': 4},
