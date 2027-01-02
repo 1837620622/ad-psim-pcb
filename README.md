@@ -62,7 +62,7 @@ flowchart TB
 
 ## 实机样张
 
-### 7kW SiC 直流充电模块（v2.6.2 · AD 26.4.1 / PSIM 2026 原生导出）
+### 7kW SiC 直流充电模块（v2.6.3 · AD 26.4.1 / PSIM 2026 原生导出）
 
 以下全是 **Altium Designer 26.4.1** 和 **PSIM 2026.0.0.7209** 原生导出的白底图，没有用 Python 画示意图：
 
@@ -227,7 +227,8 @@ ad-psim-pcb/
 
 ## 验证状态与已知限制
 
-- 当前版本 **v2.6.2**（2027-01-02）：文档口径修正：`skills/ad-pcb`、`skills/ad-schematic` 的 `THIRD_PARTY_NOTICES.md` 末尾补回 `[参考来源](references/sources-and-lessons.md)` 链接；`CHANGELOG.md` 2.6.1 节与 `docs/VALIDATION.md` v2.6.1 节更正为准确表述（v2.6.1 未改动逻辑代码，三份 `mcp_server.py` 仅更新版本号字符串）；中英文 README 的字符计数更新为实测值（1125 个不同 CJK 字符，去重共 1250 个不同字符，缺字 0）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.2`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
+- 当前版本 **v2.6.3**（2027-01-02）：文档口径修正：`CHANGELOG.md` 2.6.2 节与 `docs/VALIDATION.md` v2.6.2 节里写死的 `npm pack` 精确字节数（定稿提交后重测不再一致，属自指漂移）改为约数表述（150 个成员，压缩后约 14.96 MB、解压后约 19.82 MB，仅含一份字体）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.3`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
+- v2.6.2（2027-01-02）：文档口径修正：`skills/ad-pcb`、`skills/ad-schematic` 的 `THIRD_PARTY_NOTICES.md` 末尾补回 `[参考来源](references/sources-and-lessons.md)` 链接；`CHANGELOG.md` 2.6.1 节与 `docs/VALIDATION.md` v2.6.1 节更正为准确表述（v2.6.1 未改动逻辑代码，三份 `mcp_server.py` 仅更新版本号字符串）；中英文 README 的字符计数更新为实测值（1125 个不同 CJK 字符，去重共 1250 个不同字符，缺字 0）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.2`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
 - v2.6.1（2027-01-02）：补齐第三方声明：`THIRD_PARTY_NOTICES.md` 与三份 `skills/*/THIRD_PARTY_NOTICES.md` 登记内置的 Source Han Sans SC Regular（SIL OFL 1.1），并更正「仓库不包含任何字体文件」的过时陈述；`AGENTS.md` 的「严禁修改」规则补充只允许追加条目或更正与事实矛盾的陈述；`npm pack` 字节数改为约数并注明口径；中英文 README 写明 1124 个 CJK 字符的统计口径（汉字、中文标点与全角字符合计；共 1249 个不同字符，缺字 0）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.1`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
 - v2.6.0（2027-01-02）：三个技能共用一份内置思源黑体（Source Han Sans SC Regular，SIL OFL 1.1），无中文字体的机器上 Pillow 预览、PCB 审板图、效率曲线、波形图与 resvg 后端都优先用它出中文；新增三份同步的 `font_support.py` 做逐字符缺字检查并把 `glyph_coverage` 写入 JSON 输出；中英文 README 增加「中文字体」一节；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.0`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
 - v2.5.1（2027-01-02）：SVG 预览字族回退链补齐 `Source Han Sans SC`（三份同步的 `canvas.py` 的 `sans`/`cjk` 链）；`waveforms.py` 的 `SVG_FONTS` 补齐 `Hiragino Sans GB`、`Noto Sans CJK KR`、`Source Han Sans SC`、`WenQuanYi Zen Hei`、`SimSun`，与 `canvas.py` 的 `sans` 链一致；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.5.1`。完整修复见 [CHANGELOG.md](CHANGELOG.md)。

@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 
-SERVER = {'name': 'ad-psim-pcb', 'version': '2.6.2'}
+SERVER = {'name': 'ad-psim-pcb', 'version': '2.6.3'}
 PROTOCOLS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 INSTRUCTIONS = (
     'Tools for Altium Designer schematics (ad_*), PCB layout/rules/review (pcb_*) and PSIM simulation (psim_*). '

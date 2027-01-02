@@ -125,10 +125,17 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
 - **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
 
+## v2.6.3 打包体积改用约数（2027-01-02，Linux 本地门禁）
+
+- **改动**：`CHANGELOG.md` 2.6.2 节与本文件 v2.6.2 节里写死的 `npm pack` 精确字节数（定稿提交后重测不再一致，属自指漂移）改为约数表述：150 个成员，压缩后约 14.96 MB、解压后约 19.82 MB，仅含一份字体；当前版本的精确字节数此后不再写入仓库文档（tag v2.6.0 / v2.5.1 的实测精确值是对已发布 tag 的历史记录，保持不变）。泛称 v2.6.0 起体积的约数统一为约 19.8 MB。成员数、约数与「仅一份字体」经复测仍成立。未改动逻辑代码、`.otf`、`LICENSE*` 与 `.github/workflows/*`。
+- **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.15.10）**：`ruff format --check skills scripts tests`（97 文件）、`ruff check skills scripts tests`（0 告警）、`node --check bin/cli.mjs`、**`320` 项单元测试全部通过**（`315 ok / 5 skipped`：2 项因未装可选 `resvg-py`、3 项只在 Windows 上运行 `build.bat`/`run.bat`）、`npm pack --dry-run --json` 150 个成员、压缩后约 14.96 MB、解压后约 19.82 MB 且仅含一份字体。
+- **`--version` 实测**：`node bin/cli.mjs --version` 与三份 `native_*.py --version` 均输出 `{"name":"ad-psim-pcb","version":"2.6.3"}`，退出码 0。
+- **仍明确未验证的边界**：本机（Linux）没有 Altium Designer / PSIM / KiCad GUI，Windows/macOS 结果以 CI 为准。
+
 ## v2.6.2 文档口径修正（2027-01-02，Linux 本地门禁）
 
 - **改动**：`skills/ad-pcb/THIRD_PARTY_NOTICES.md` 与 `skills/ad-schematic/THIRD_PARTY_NOTICES.md` 末尾补回 `来源与适用范围另见 [参考来源](references/sources-and-lessons.md)。`（两份 `references/sources-and-lessons.md` 均存在）；`CHANGELOG.md` 2.6.1 节更正为准确表述（该版把两份 3 行简明通知整篇替换为根目录全文，原参考来源链接随之消失）；本文件 v2.6.1 节改为「未改动任何逻辑代码；三份 `skills/*/scripts/mcp_server.py` 仅更新版本号字符串 `2.6.0→2.6.1`」；中英文 README、`skills/ad-schematic/assets/fonts/README.md` 的字符计数按同一口径（`skills/` 下可读文本文件，排除 `.otf/.ttf/.ttc/.png/.pyc/.xlsx` 与空白/控制字符；CJK = U+4E00–9FFF + U+3000–303F + U+FF00–FFEF）重算为 **1125 个不同 CJK 字符、去重后 1250 个不同字符**，缺字 0。未改动逻辑代码、`.otf`、`LICENSE*` 与 `.github/workflows/*`。
-- **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.15.10）**：`ruff format --check skills scripts tests`（97 文件）、`ruff check skills scripts tests`（0 告警）、`node --check bin/cli.mjs`、**`320` 项单元测试全部通过**（`315 ok / 5 skipped`：2 项因未装可选 `resvg-py`、3 项只在 Windows 上运行 `build.bat`/`run.bat`）、`markdownlint-cli2` 34 个 Markdown 0 问题、`npm pack --dry-run --json` 150 个成员、压缩后 14,962,997 字节（约 14.96 MB）、解压后 19,811,583 字节（约 19.81 MB）且仅含一份字体。
+- **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.15.10）**：`ruff format --check skills scripts tests`（97 文件）、`ruff check skills scripts tests`（0 告警）、`node --check bin/cli.mjs`、**`320` 项单元测试全部通过**（`315 ok / 5 skipped`：2 项因未装可选 `resvg-py`、3 项只在 Windows 上运行 `build.bat`/`run.bat`）、`markdownlint-cli2` 34 个 Markdown 0 问题、`npm pack --dry-run --json` 150 个成员、压缩后约 14.96 MB、解压后约 19.82 MB 且仅含一份字体。
 - **`--version` 实测**：`node bin/cli.mjs --version` 与三份 `native_*.py --version` 均输出 `{"name":"ad-psim-pcb","version":"2.6.2"}`，退出码 0。
 - **仍明确未验证的边界**：本机（Linux）没有 Altium Designer / PSIM / KiCad GUI，Windows/macOS 结果以 CI 为准。
 
@@ -147,7 +154,7 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **实测覆盖**：内置字体覆盖 GB2312 **6763 / 6763** 个汉字（一级 3755、二级 3008）、ASCII 95 / 95、常用符号全部；`skills/` 下全部内置文案（去重 1124 个 CJK 字符、1249 个不同字符）缺字 0（`tests/test_audit_fixes_v260.py` 断言）。
 - **无 CJK 系统字体模拟（字体候选表清空、不动系统字体目录）**：`pil_font(24,'sans','输入电压')` 返回内置字体路径，四个字掩码都不等于 `.notdef`；仿原生 `Gdi` 与 `Raster` 的 4K 级中文标题/标签、`waveforms --4k`（信号名 输入电压/输出电压/电感电流）、`sweep --count 4 --4k`（内置中文标题与图例）、`pcb review --4k`（中文板名 七千瓦充电模块PCB）、PSIM `render --scale 4`（中文图签 RC滤波电路）全部渲染成功、stderr 0 警告、`glyph_coverage.missing_chars: []`；修复前同一环境同一输入的中文全部是豆腐块且无任何警告。
 - **缺字报警演示**：CSV 信号名含 CJK 扩展 B 的 `𠀀` 时，stderr 输出 `波形图: 字体缺少以下字形，这些字符无法渲染: 𠀀；请检查文本，或安装覆盖这些字符的中文字体；内置 Source Han Sans SC Regular 覆盖 GB2312 全部 6763 个汉字`，JSON 中 `glyph_coverage.missing_chars: ["𠀀"]`、`missing_count: 1` 并带 `warning`。
-- **体积**：仓库工作区 +16,529,832 字节字体与约 8 KB 许可/说明；`npm pack` 成员 144 → 150 个，压缩后约 1.15 MB → 约 14.96 MB，解压后约 3.21 MB → 约 19.79 MB（v2.5.1 为 144 个成员、约 1.15 MB / 约 3.21 MB；字节数随 npm 版本与打包时间略有浮动；tag v2.6.0 实测 150 个成员、压缩后 14,960,571 字节、解压后 19,792,122 字节）；实际 `ad-psim-pcb-2.6.0.tgz` 解包后字体、许可证、README 存在且字体 SHA-256 与仓库一致，包内只有这一份字体。
+- **体积**：仓库工作区 +16,529,832 字节字体与约 8 KB 许可/说明；`npm pack` 成员 144 → 150 个，压缩后约 1.15 MB → 约 14.96 MB，解压后约 3.21 MB → 约 19.8 MB（v2.5.1 为 144 个成员、约 1.15 MB / 约 3.21 MB；字节数随 npm 版本与打包时间略有浮动；tag v2.6.0 实测 150 个成员、压缩后 14,960,571 字节、解压后 19,792,122 字节）；实际 `ad-psim-pcb-2.6.0.tgz` 解包后字体、许可证、README 存在且字体 SHA-256 与仓库一致，包内只有这一份字体。
 - **`--version` 实测**：`node bin/cli.mjs --version` 与三份 `native_*.py --version` 均输出 `{"name":"ad-psim-pcb","version":"2.6.0"}`，退出码 0。
 - **仍明确未验证的边界**：本机（Linux）没有 Altium Designer / PSIM / KiCad GUI 与真实 Windows GDI 字体渲染，Windows/macOS 结果以 CI 为准；SVG 文本不内嵌字体、由查看器加载，未做缺字检查；`--no-system-fonts`/`skip_system_fonts=True` 的 resvg 路径仍要求显式提供字体文件，行为与 v2.5.1 相同。
 

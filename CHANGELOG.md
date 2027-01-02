@@ -1,5 +1,12 @@
 # 更新记录 / Changelog
 
+## [2.6.3] - 2027-01-02
+
+### 打包体积改用约数表述
+
+- **`npm pack` 字节数改为约数**：2.6.2 节与 `docs/VALIDATION.md` v2.6.2 节写死的 `npm pack` 精确字节数在定稿提交后重测不再一致（自指漂移：文档本身计入包体积），本版改为约数表述「150 个成员，压缩后约 14.96 MB、解压后约 19.82 MB，仅含一份字体」。此后当前版本的精确字节数不再写入仓库文档；tag v2.6.0 / v2.5.1 的实测精确值是对已发布 tag 的历史记录（包内容已固定），保持不变。同时把泛称 v2.6.0 起体积的约数统一为约 19.8 MB。
+- **版本与文档**：`package.json`、`.claude-plugin/plugin.json`、三份 `skills/*/scripts/mcp_server.py` 版本号统一为 `2.6.3`，三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.3`，中英文 README 当前版本条目与 `docs/VALIDATION.md` 同步更新。无逻辑代码改动，未改动 `.otf`、`LICENSE*` 与 `.github/workflows/*`。
+
 ## [2.6.2] - 2027-01-02
 
 ### 文档口径修正
@@ -7,7 +14,7 @@
 - **技能通知补回参考来源链接**：`skills/ad-pcb/THIRD_PARTY_NOTICES.md` 与 `skills/ad-schematic/THIRD_PARTY_NOTICES.md` 末尾补回一行 `来源与适用范围另见 [参考来源](references/sources-and-lessons.md)。`（两份 `references/sources-and-lessons.md` 均存在）；根目录 `THIRD_PARTY_NOTICES.md` 与 `skills/psim-simulation/THIRD_PARTY_NOTICES.md` 不变。2.6.1 节同步更正表述：2.6.1 当时把这两份原各为 3 行简明通知的文件整篇替换为根目录全文，原通知里的参考来源链接随之消失，并非「既有条目与许可文本未改动」。
 - **代码改动口径**：`docs/VALIDATION.md` 的 v2.6.1 节改为准确表述：v2.6.1 未改动任何逻辑代码，三份 `skills/*/scripts/mcp_server.py` 仅更新版本号字符串 `2.6.0→2.6.1`。
 - **字符计数更新为实测值**：按仓库同一口径（`skills/` 下可读文本文件，排除 `.otf/.ttf/.ttc/.png/.pyc/.xlsx` 与空白/控制字符；CJK = U+4E00–9FFF + U+3000–303F + U+FF00–FFEF）重算，三个技能内置文案现为 **1125 个不同 CJK 字符、去重后 1250 个不同字符**，缺字 0。v2.6.1 因新登记条文包含「遵」字，实测当时已是 1125 / 1250，当版文档写的 1249 / 1124 未同步；2.6.2 补回链接一行未新增字符。中英文 README、`skills/ad-schematic/assets/fonts/README.md`、本文件与 `docs/VALIDATION.md` 的数字改为实测值。
-- **打包体积**：`npm pack --dry-run --json`（Node 22.11.0 / npm 10.9.0）实测 150 个成员，压缩后 14,962,997 字节（约 14.96 MB）、解压后 19,811,583 字节（约 19.81 MB），包内只有一份字体。
+- **打包体积**：`npm pack --dry-run --json`（Node 22.11.0 / npm 10.9.0）实测 150 个成员，压缩后约 14.96 MB、解压后约 19.82 MB，包内只有一份字体（原精确字节数已在 v2.6.3 改为约数，原因见 2.6.3）。
 - **版本与文档**：`package.json`、`.claude-plugin/plugin.json`、三份 `skills/*/scripts/mcp_server.py` 版本号统一为 `2.6.2`，三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.2`，中英文 README 当前版本条目与 `docs/VALIDATION.md` 同步更新。无逻辑代码改动，未改动 `.otf`、`LICENSE*` 与 `.github/workflows/*`。
 
 ## [2.6.1] - 2027-01-02
@@ -15,7 +22,7 @@
 ### 第三方字体声明与文档口径
 
 - **第三方声明**：`THIRD_PARTY_NOTICES.md`（根目录与 `skills/ad-pcb`、`skills/ad-schematic` 三份内容一致）把「仓库不包含任何字体文件 / no font files are distributed」的过时陈述改为 Liberation Serif 字体文件本身不随仓库分发，并新增「内置字体 / Bundled fonts」一节登记内置的 Source Han Sans SC Regular（版权声明与保留字体名照 `skills/ad-schematic/assets/fonts/LICENSE.txt` 原文，SIL OFL 1.1，来源 Adobe Source Han Sans 2.005R 发行包 `09_SourceHanSansSC.zip`，路径 `skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf`，SHA-256 `f1d8611151880c6c336aabeac4640ef434fa13cbfbf1ffe82d0a71b2a5637256`，许可全文见同目录 `LICENSE.txt`，未作修改）；`skills/psim-simulation/THIRD_PARTY_NOTICES.md` 按其简明体例追加同一字体的登记。许可文本未改动，根目录原有条目只更正了与仓库实际内容矛盾的「仓库不包含任何字体文件」一句；`skills/ad-pcb`、`skills/ad-schematic` 两份原各为 3 行简明通知，本版整篇替换为根目录全文，原通知里的 `[参考来源](references/sources-and-lessons.md)` 链接随之消失（v2.6.2 已补回）。`AGENTS.md` 的「严禁修改」规则追加窄范围说明：内置第三方组件必须在两份声明中登记，只允许追加条目或更正与仓库实际内容相矛盾的陈述，不得删改既有许可文本。
-- **字节数口径**：`docs/VALIDATION.md` 与 `skills/ad-schematic/assets/fonts/README.md` 的 `npm pack` 体积改为约数：v2.6.0 起 150 个成员、压缩后约 14.96 MB、解压后约 19.79 MB（v2.5.1 为 144 个成员、约 1.15 MB / 约 3.21 MB；字节数随 npm 版本与打包时间略有浮动）。上面 2.6.0 小节里的精确数字是改动未定稿时量的，保留作已发布版本的历史记录；tag v2.6.0 实测为 150 个成员、压缩后 14,960,571 字节、解压后 19,792,122 字节（v2.5.1 的 144 / 1,153,605 / 3,211,563 与记录一致）。
+- **字节数口径**：`docs/VALIDATION.md` 与 `skills/ad-schematic/assets/fonts/README.md` 的 `npm pack` 体积改为约数：v2.6.0 起 150 个成员、压缩后约 14.96 MB、解压后约 19.8 MB（v2.5.1 为 144 个成员、约 1.15 MB / 约 3.21 MB；字节数随 npm 版本与打包时间略有浮动）。上面 2.6.0 小节里的精确数字是改动未定稿时量的，保留作已发布版本的历史记录；tag v2.6.0 实测为 150 个成员、压缩后 14,960,571 字节、解压后 19,792,122 字节（v2.5.1 的 144 / 1,153,605 / 3,211,563 与记录一致）。
 - **CJK 统计口径**：中英文 README「中文字体 / Chinese fonts」一节写明 1124 个 CJK 字符的统计范围：汉字、中文标点（U+3000–303F）与全角字符（U+FF00–FFEF）合计；三个技能内置文案共 1249 个不同字符，缺字 0。
 - **版本与文档**：`package.json`、`.claude-plugin/plugin.json`、三份 `skills/*/scripts/mcp_server.py` 版本号统一为 `2.6.1`，三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.1`，中英文 README 当前版本条目与 `docs/VALIDATION.md` 同步更新。
 
