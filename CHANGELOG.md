@@ -1,5 +1,21 @@
 # 更新记录 / Changelog
 
+## [2.7.3] - 2027-01-02
+
+### 第四轮深审边界修复（KiCad 层次网载流与过孔隔离 / 几何与域表大小写边界 / `parse_si` 紧贴前缀）
+
+- **PCB 审板 KiCad 层次网载流与换层过孔 `skills/ad-pcb/scripts/pcb_review.py`**：
+  - `_match_all_net_lists()` 不再在 `by_net.get(cand)` 命中时短路跳过 `by_norm`，顶层网（如 `AC_L_IN`）与层次同名网（如 `/Sub/AC_L_IN`）同板共存时逐一按板上实际网名检查载流线宽，按对象 `id` 去重且保留精确网优先顺序；
+  - 换层过孔对齐新增 `_via_net_key()`（忽略空白、大小写与前导根斜杠，但**保留层次子路径**），`/A/VOUT_P` 换层缺过孔时不再误借 `/B/VOUT_P` 或顶层 `VOUT_P` 的过孔，同时保留 `VOUT_P` ↔ `/VOUT_P` 兼容；
+  - `PCB_HIGH_CURRENT_NET_UNMATCHED` 未匹配提示改用 `_norm_net_for_match()` 比对，板上仅有 `/AC_L_EMI`、`/Power/AC_L_EMI` 等带层级前缀网名时也能正常给出提示而不再静默跳过；
+  - 维 2 覆铜内部重叠（0mm）告警的 `location` 改为指向落入覆铜内部的违规对象中心（不再偏移到覆铜首条边中点）；
+  - 维 11 `_bucket_cells()` 与邻桶查询增加 `math.isfinite()` 保护并将单段采样步数封顶为 `8192`（完整覆盖 1 米长走线且防止畸形超大坐标卡死或 OOM）；
+  - `review_pcb()` 为 `net_zones` 预建规范化大写兜底视图，小写或带前导斜杠的 `net_zones` 键在热循环中以 `O(1)` 正常命中。
+- **原理图域表大小写无关回填 `skills/ad-pcb/scripts/native_pcb.py`**：`merge_sch_net_zones()` 以大小写无关方式比对 `pin_map` 与 `net_domains`/`net_isolation`，并在回填 `pcb_ir['net_zones']` 时按大小写无关去重（保留 PCB 原有键不覆盖、不插入重复大小写变体）。
+- **共享 `params_sync.py`（三目录逐字节同步）**：`parse_si()` 的 `AC`/`DC`/`AC/DC` 前导前缀剥离放宽为支持紧贴数字写法（`'AC220V'`→`220.0`、`'DC750V'`→`750.0`、`'AC/DC100V'`→`100.0`、`'DC-48V'`→`-48.0`），同时拒绝 `'ACTIVE'`/`'DCDC'`/`'AC_L'` 等非数值词元。
+- **测试与文档**：新增 `tests/test_audit_fixes_v273.py` 10 项回归测试，总计 `376` 项单元测试全过；版本统一升 **`2.7.3`**（`package.json`、`.claude-plugin/plugin.json`、3 份 `mcp_server.py`、3 份 `SKILL.md`、中英文 `README`、`docs/VALIDATION.md`）。
+- **工程红线声明**：保留全部 `LICENSE`、`THIRD_PARTY_NOTICES.md` 与历史章节；审图审板通过不等于可直接下单制板或通过安规认证。
+
 ## [2.7.2] - 2027-01-02
 
 ### 第三轮独立复核修复（别名共存漏检 / DRV 回填收紧 / `params: null` 残留崩溃点）

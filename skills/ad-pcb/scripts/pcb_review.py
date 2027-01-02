@@ -442,7 +442,7 @@ def _zone_of_net(net, net_zones):
     return ''
 
 
-def _isolation_consider(state, o1, o2, edge_dist, use_slot_clr, order, clr_mm, need):
+def _isolation_consider(state, o1, o2, edge_dist, use_slot_clr, order, clr_mm, need, loc_override=None):
     """隔离间距候选对比较：保留 edge_dist 最小、同值取原遍历顺序在前的一对。"""
     min_mm = float(clr_mm) if use_slot_clr else need
     if edge_dist >= min_mm:
@@ -452,14 +452,18 @@ def _isolation_consider(state, o1, o2, edge_dist, use_slot_clr, order, clr_mm, n
         edge_dist > worst['edge_dist'] or (edge_dist == worst['edge_dist'] and order >= worst_order)
     ):
         return
-    p_m, q_m = _closest_points_between_segs(o1['a'], o1['b'], o2['a'], o2['b'])
+    if loc_override is not None:
+        loc = [float(loc_override[0]), float(loc_override[1])]
+    else:
+        p_m, q_m = _closest_points_between_segs(o1['a'], o1['b'], o2['a'], o2['b'])
+        loc = [(p_m[0] + q_m[0]) / 2, (p_m[1] + q_m[1]) / 2]
     state[0] = {
         'edge_dist': edge_dist,
         'o1': o1,
         'o2': o2,
         'min_mm': min_mm,
         'use_slot_clr': use_slot_clr,
-        'loc': [(p_m[0] + q_m[0]) / 2, (p_m[1] + q_m[1]) / 2],
+        'loc': loc,
     }
     state[1] = order
 
@@ -487,7 +491,12 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
     tracks = pcb_ir.get('tracks') or []
     vias = pcb_ir.get('vias') or []
     slots = pcb_ir.get('slots') or []
-    net_zones = pcb_ir.get('net_zones') or {}
+    raw_net_zones = pcb_ir.get('net_zones') or {}
+    net_zones = dict(raw_net_zones)
+    for k, v in raw_net_zones.items():
+        uk = _norm_net_for_match(k)
+        if uk and uk not in net_zones:
+            net_zones[uk] = v
     board = pcb_ir.get('board') or {}
     bw = float(board.get('width_mm', 240.0))
     bh = float(board.get('height_mm', 140.0))
@@ -782,15 +791,16 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
             if zr is not None and id(zr) not in first_ref2:
                 first_ref2[id(zr)] = (idx, o, zr)
 
-        # 覆铜内部重叠（0mm）按 zone_ref 级判断，避免远处的覆铜边被 bbox 剪枝漏报
+        # 覆铜内部重叠（0mm）按 zone_ref 级判断，避免远处的覆铜边被 bbox 剪枝漏报；定位点取入内对象中心
         for i1, o1 in enumerate(objs1):
             b1 = o1['bbox']
+            loc1 = ((o1['a'][0] + o1['b'][0]) / 2.0, (o1['a'][1] + o1['b'][1]) / 2.0)
             for idx2, first2, zr2 in first_ref2.values():
                 zb = zone_ref_bbox.get(id(zr2))
                 if zb is not None and (b1[0] > zb[2] or b1[2] < zb[0] or b1[1] > zb[3] or b1[3] < zb[1]):
                     continue
                 if _obj_in_zone_ref(o1, zr2):
-                    _isolation_consider(state, o1, first2, 0.0, False, (i1, idx2), clr_mm, need)
+                    _isolation_consider(state, o1, first2, 0.0, False, (i1, idx2), clr_mm, need, loc_override=loc1)
         for idx1, first1, zr1 in first_ref1.values():
             zb = zone_ref_bbox.get(id(zr1))
             for i2, o2 in enumerate(objs2):
@@ -798,7 +808,8 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                 if zb is not None and (b2[0] > zb[2] or b2[2] < zb[0] or b2[1] > zb[3] or b2[3] < zb[1]):
                     continue
                 if _obj_in_zone_ref(o2, zr1):
-                    _isolation_consider(state, first1, o2, 0.0, False, (idx1, i2), clr_mm, need)
+                    loc2 = ((o2['a'][0] + o2['b'][0]) / 2.0, (o2['a'][1] + o2['b'][1]) / 2.0)
+                    _isolation_consider(state, first1, o2, 0.0, False, (idx1, i2), clr_mm, need, loc_override=loc2)
 
         # 一维扫描线：按 minx 排序，只枚举 minx <= o1.maxx+need 且 maxx >= o1.minx-need、bbox 间距 <= need 的对
         order2 = sorted(range(len(objs2)), key=lambda k: objs2[k]['bbox'][0])
@@ -968,12 +979,18 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                     break
 
     # 4. 大电流载流线宽（区分外层/内层铜厚）与换层过孔检查（规范化网名 + 逐颗累加）
+    def _via_net_key(net):
+        """走线与过孔的精准网名对齐键：忽略空白、大小写与前导根斜杠，保留层次子路径（防跨页借孔）。"""
+        return str(net or '').strip().lstrip('/').upper()
+
     vias_by_net = defaultdict(list)
-    vias_by_norm = defaultdict(list)
+    vias_by_key = defaultdict(list)
     for v in vias:
         nm = v.get('net', '')
         vias_by_net[nm].append(v)
-        vias_by_norm[_norm_net_for_match(nm)].append(v)
+        vk = _via_net_key(nm)
+        if vk:
+            vias_by_key[vk].append(v)
 
     tracks_by_net = defaultdict(list)
     tracks_by_norm = defaultdict(list)
@@ -989,19 +1006,26 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
     def _match_all_net_lists(candidates, by_net, by_norm):
         """返回所有命中候选网的 (板上实际网名, 对象列表)，按 candidates 顺序并按网名去重。
 
-        别名网可能同时在板上（如 `AC_L_IN` 与熔断器后的 `AC_L_FUSED`），每个命中的网都要逐一检查，
-        不能命中第一个就停，否则其余别名网的过细走线/过孔不足会被静默漏检。
+        别名网（如 `AC_L_IN` 与 `AC_L_FUSED`）或顶层/层次同名网（如 `AC_L_IN` 与 `/Sub/AC_L_IN`）
+        可能同时在板上，每个命中的网都要逐一检查，不能命中第一个或精确名就短路跳过。
         """
         matched = []
         seen = set()
         for cand in candidates:
-            objs = by_net.get(cand) or by_norm.get(_norm_net_for_match(cand), [])
-            if not objs:
-                continue
             groups = defaultdict(list)
-            for obj in objs:
+            seen_ids = set()
+            for obj in by_net.get(cand, ()):
+                seen_ids.add(id(obj))
                 nm = str(obj.get('net', '') or '').strip() or str(cand)
                 groups[nm].append(obj)
+            norm = _norm_net_for_match(cand)
+            if norm:
+                for obj in by_norm.get(norm, ()):
+                    if id(obj) in seen_ids:
+                        continue
+                    seen_ids.add(id(obj))
+                    nm = str(obj.get('net', '') or '').strip() or str(cand)
+                    groups[nm].append(obj)
             for nm, group in groups.items():
                 if nm in seen:
                     continue
@@ -1013,8 +1037,14 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
         candidates = [net_name, *(aliases_cfg.get(net_name) or [])]
         matched_nets = _match_all_net_lists(candidates, tracks_by_net, tracks_by_norm)
         if not matched_nets:
-            key_up = str(net_name).upper()
-            similar = sorted(n for n in board_nets if n != net_name and n.upper().startswith(key_up))
+            key_up = _norm_net_for_match(net_name)
+            similar = sorted(
+                n
+                for n in board_nets
+                if n != net_name
+                and key_up
+                and (n.upper().startswith(key_up) or _norm_net_for_match(n).startswith(key_up))
+            )
             if similar:
                 add(
                     '提示',
@@ -1055,7 +1085,10 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                     break
             layers_used = {t.get('layer', 'Top') for t in net_trs}
             if len(layers_used) > 1:
-                net_vias = vias_by_net.get(matched_name) or vias_by_norm.get(_norm_net_for_match(matched_name), [])
+                net_vias = vias_by_net.get(matched_name)
+                if not net_vias:
+                    vk = _via_net_key(matched_name)
+                    net_vias = vias_by_key.get(vk, []) if vk else []
                 cap_a = 0.0
                 for v in net_vias:
                     via_drill = max(0.05, _safe_float(v.get('drill_mm'), 0.4))
@@ -1501,18 +1534,24 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
 
     # 11. 相邻同网走线锐角（<45°）酸蚀陷阱检查（0.5mm 网格索引，跳过空网络，含 T/Y 型中段分支）
     acute_cell = 0.5
+    max_acute_sample_steps = 8192
 
     def _bucket_cells(x1, y1, x2, y2):
-        """线段触及的 0.5mm 网格（bbox 扩 0.05mm 铺满；跨格过多时改沿线段遍历）。"""
+        """线段触及的 0.5mm 网格（bbox 扩 0.05mm 铺满；跨格过多时改沿线段采样并封顶步数防畸形坐标卡死）。"""
+        if not all(math.isfinite(v) for v in (x1, y1, x2, y2)):
+            return []
         cx0 = int(math.floor((min(x1, x2) - 0.05) / acute_cell))
         cx1 = int(math.floor((max(x1, x2) + 0.05) / acute_cell))
         cy0 = int(math.floor((min(y1, y2) - 0.05) / acute_cell))
         cy1 = int(math.floor((max(y1, y2) + 0.05) / acute_cell))
         if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= 256:
             return [(cx, cy) for cx in range(cx0, cx1 + 1) for cy in range(cy0, cy1 + 1)]
-        cells = set()
-        steps = max(1, int(math.hypot(x2 - x1, y2 - y1) / (acute_cell * 0.25)))
-        for k in range(steps + 1):
+        cells = {
+            (int(math.floor(x1 / acute_cell)), int(math.floor(y1 / acute_cell))),
+            (int(math.floor(x2 / acute_cell)), int(math.floor(y2 / acute_cell))),
+        }
+        steps = min(max_acute_sample_steps, max(1, int(math.hypot(x2 - x1, y2 - y1) / (acute_cell * 0.25))))
+        for k in range(1, steps):
             t = k / steps
             cells.add(
                 (
@@ -1535,8 +1574,11 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
         for i, t1 in enumerate(net_trs):
             layer = t1.get('layer')
             for px, py in ((t1['x1_mm'], t1['y1_mm']), (t1['x2_mm'], t1['y2_mm'])):
-                cx = int(math.floor(float(px) / acute_cell))
-                cy = int(math.floor(float(py) / acute_cell))
+                fpx, fpy = float(px), float(py)
+                if not (math.isfinite(fpx) and math.isfinite(fpy)):
+                    continue
+                cx = int(math.floor(fpx / acute_cell))
+                cy = int(math.floor(fpy / acute_cell))
                 for ax in (cx - 1, cx, cx + 1):
                     for ay in (cy - 1, cy, cy + 1):
                         for j in buckets.get((layer, ax, ay), ()):

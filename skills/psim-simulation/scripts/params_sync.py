@@ -116,8 +116,8 @@ def parse_si(text):
         return None
     # 统一 Unicode Ohm Sign (U+2126) -> Greek Omega (U+03A9)
     s = s.replace('\u2126', 'Ω')
-    # 剥离前导 AC/DC、AC、DC 前缀 token（如 'AC/DC 100V' → '100V'），再取斜杠前的耐压段
-    s = re.sub(r'^(?:AC|DC)(?:\s*/\s*(?:AC|DC))?\s+', '', s, flags=re.I)
+    # 剥离前导 AC/DC、AC、DC 前缀 token（支持空格或紧贴数字，如 'AC/DC 100V'/'AC220V'/'DC750V'），再取斜杠前的耐压段
+    s = re.sub(r'^(?:AC|DC)(?:\s*/\s*(?:AC|DC))?(?:\s+|(?=[+-]?(?:\d|\.\d)))', '', s, flags=re.I)
     # 去掉斜杠后的耐压描述（如 '470uF/450V'）
     s = s.split('/', 1)[0].strip()
     if not s:

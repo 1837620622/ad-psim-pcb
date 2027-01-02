@@ -125,6 +125,13 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
 - **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
 
+## v2.7.3 第四轮深审边界修复（2027-01-02，Windows 本地门禁）
+
+- **改动**：`pcb_review.py` 修复顶层网与层次同名网共存短路漏检、换层过孔跨子页误借（`_via_net_key` 保留子路径）、层次前缀网漏发 `PCB_HIGH_CURRENT_NET_UNMATCHED` 提示、覆铜内含重叠告警 `location` 指向入内对象中心、维 11 锐角分桶步数封顶与非有限坐标保护、以及 `net_zones` 大小写无关兜底查找；`native_pcb.py` `merge_sch_net_zones()` 支持大小写无关回填与去重；三份共享 `params_sync.py` 的 `parse_si()` 支持紧贴 `AC220V`/`DC750V`/`AC/DC100V` 前缀（详见 [CHANGELOG.md](../CHANGELOG.md)）。
+- **复现与回归**：改动前先实证复现 `AC_L_IN`（12mm）+ `/Sub/AC_L_IN`（0.5mm）0 告警漏检、`/A/VOUT_P`（0 过孔）借用 `/B/VOUT_P`（20 过孔）0 告警、`/AC_L_EMI` 0 条未匹配提示以及 `parse_si('AC220V') is None`；新增 `tests/test_audit_fixes_v273.py` 10 项回归测试后 10/10 通过（同时捕获并修复维 11 邻桶查询处 `NaN` 坐标 `ValueError`），7kW `good-plan.json + charger-7kw-sample.kicad_pcb` 与 `pcb-good.json` 审板 `must_fix: 0` 不变。
+- **本地门禁全绿（Windows 11，Python 3.13，Node，ruff）**：`ruff format --check skills scripts tests`（126 文件）、`ruff check skills scripts tests`（0 告警）、`node --check bin/cli.mjs`、`node bin/cli.mjs --version` → `{"name":"ad-psim-pcb","version":"2.7.3"}`、**`376` 项单元测试全部通过**（含新增 `tests/test_audit_fixes_v273.py` 10 项，0 失败，1 项平台相关跳过）、5 条 CI 预检全部通过、12 个共享脚本三目录与 `kicad_ingest.py` 两目录逐字节一致、`markdownlint-cli2` 34 文件 0 问题、`npm pack --dry-run --json` 150 个成员（压缩后约 14.3–15.0 MB、解压后约 19.1–19.9 MB，仅含一份内置字体）。
+- **仍明确未在本轮真机复验的边界**：AD 26.4.1 / PSIM 2026 / `ExportPcb.pas` / `kicad-cli` 本轮未重跑原生软件（AD/PSIM 原生脚本与资产本轮未改动，最近真机复验见 v2.7.0 节）；审图审板通过绝不构成可直接制板或安规认证结论。
+
 ## v2.7.2 第三轮独立复核修复（2027-01-02，Linux 本地门禁）
 
 - **改动**：高流别名共存时逐个命中网检查载流（走线与换层过孔）；`DRV_<位号>_*` 域表回填收紧为只对功率开关位号且要求其余引脚网络全部入表并同属唯一 PCB 域；`pcb_review.py`、三份 `reference_designs.py`、`review_engine.py` 其余 `params` 取值改 `(… or {})`（详见 [CHANGELOG.md](../CHANGELOG.md)）。

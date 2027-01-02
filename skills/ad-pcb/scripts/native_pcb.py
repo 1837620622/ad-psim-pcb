@@ -185,6 +185,7 @@ def merge_sch_net_zones(pcb_ir, sch_data):
             if isinstance(iso, str) and iso in _PCB_ZONES:
                 derived[str(net)] = iso
     explicit = dict(derived)
+    explicit_ci = {k.upper(): v for k, v in explicit.items()}
     ref_pins = {}
     for table in tables:
         pin_map = table.get('pin_map')
@@ -195,6 +196,7 @@ def merge_sch_net_zones(pcb_ir, sch_data):
                 ref = pin_key.split('.', 1)[0]
                 ref_pins.setdefault(ref, []).append(net if isinstance(net, str) and net else None)
     all_nets = {n for pin_nets in ref_pins.values() for n in pin_nets if n}
+    derived_ci = {k.upper() for k in derived}
     for ref, pin_nets in ref_pins.items():
         if not _POWER_SWITCH_REF_RE.match(ref):
             continue
@@ -202,23 +204,29 @@ def merge_sch_net_zones(pcb_ir, sch_data):
         if any(n is None for n in pin_nets):
             continue
         other = [n for n in pin_nets if not n.upper().startswith(prefix)]
-        if not other or any(n not in explicit for n in other):
+        if not other or any(n.upper() not in explicit_ci for n in other):
             continue
-        zones = {explicit[n] for n in other}
+        zones = {explicit_ci[n.upper()] for n in other}
         if len(zones) != 1:
             continue
         zone = next(iter(zones))
         for net in all_nets:
-            if net.upper().startswith(prefix):
-                derived.setdefault(net, zone)
+            if net.upper().startswith(prefix) and net.upper() not in derived_ci:
+                derived[net] = zone
+                derived_ci.add(net.upper())
     if not derived:
         return pcb_ir
     zones = pcb_ir.get('net_zones')
     if not isinstance(zones, dict):
         zones = {}
         pcb_ir['net_zones'] = zones
+    existing_ci = {str(k).upper() for k in zones}
     for net, zone in derived.items():
-        zones.setdefault(net, zone)
+        key_up = str(net).upper()
+        if key_up in existing_ci:
+            continue
+        zones[net] = zone
+        existing_ci.add(key_up)
     return pcb_ir
 
 

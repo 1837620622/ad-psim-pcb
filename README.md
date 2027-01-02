@@ -62,7 +62,7 @@ flowchart TB
 
 ## 实机样张
 
-### 7kW SiC 直流充电模块（v2.7.2 · AD 26.4.1 / PSIM 2026 原生导出）
+### 7kW SiC 直流充电模块（v2.7.3 · AD 26.4.1 / PSIM 2026 原生导出）
 
 以下全是 **Altium Designer 26.4.1** 和 **PSIM 2026.0.0.7209** 原生导出的白底图，没有用 Python 画示意图：
 
@@ -227,7 +227,8 @@ ad-psim-pcb/
 
 ## 验证状态与已知限制
 
-- 当前版本 **v2.7.2**（2027-01-02）：第三轮独立复核修复：大电流网别名共存时逐个命中网检查载流（`AC_L_IN` 与 `AC_L_FUSED` 同板时后者过细不再漏检，换层过孔也按各自网名统计）；`DRV_<位号>_*` 回填收紧为只对功率开关位号（`Q*`/`M*`/`SW*`/`IGBT*`/`FET*`/`MOS*`/`MOSFET*`）生效，且要求该位号除 DRV 外的全部引脚网络均已入表并同属唯一一个 PCB 域（有未入表或未连线引脚就跳过不猜）；`pcb_review`、三份 `reference_designs` 与 `review_engine` 其余 `.get('params', {}).get(` 写法统一改为 `(… or {})`，`params: null` 不再崩；`366` 项单元测试全过，`npm pack` 约 150 个成员（压缩后约 15.0 MB / 解压后约 19.9 MB，仅含一份内置字体）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.7.2`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
+- 当前版本 **v2.7.3**（2027-01-02）：第四轮深审边界修复：`pcb_review` 解除顶层网与 KiCad 层次同名网共存时的短路漏检（`AC_L_IN` 与 `/Sub/AC_L_IN` 逐一受检），换层过孔对齐保留层次子路径（`/A/VOUT_P` 不再误借 `/B/VOUT_P` 或顶层过孔），层次前缀网名（如 `/AC_L_EMI`）正常触发 `PCB_HIGH_CURRENT_NET_UNMATCHED` 提示，覆铜内含重叠定位点指向入内对象中心，维 11 锐角分桶封顶步数并防护非有限坐标；`merge_sch_net_zones` 与 `review_pcb` 的 `net_zones` 匹配改为大小写无关且不插重复键；三份 `params_sync.parse_si` 支持紧贴 `AC220V`/`DC750V`/`AC/DC100V` 前缀；`376` 项单元测试全过，`npm pack` 约 150 个成员（压缩后约 14.3–15.0 MB / 解压后约 19.1–19.9 MB，仅含一份内置字体）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.7.3`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
+- v2.7.2（2027-01-02）：第三轮独立复核修复：大电流网别名共存时逐个命中网检查载流（`AC_L_IN` 与 `AC_L_FUSED` 同板时后者过细不再漏检，换层过孔也按各自网名统计）；`DRV_<位号>_*` 回填收紧为只对功率开关位号（`Q*`/`M*`/`SW*`/`IGBT*`/`FET*`/`MOS*`/`MOSFET*`）生效，且要求该位号除 DRV 外的全部引脚网络均已入表并同属唯一一个 PCB 域（有未入表或未连线引脚就跳过不猜）；`pcb_review`、三份 `reference_designs` 与 `review_engine` 其余 `.get('params', {}).get(` 写法统一改为 `(… or {})`，`params: null` 不再崩；`366` 项单元测试全过，`npm pack` 约 150 个成员（压缩后约 15.0 MB / 解压后约 19.9 MB，仅含一份内置字体）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.7.2`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
 - v2.7.1（2027-01-02）：第二轮深审修复：隔离间距检查加空间剪枝与覆铜内含缓存（800 顶点覆铜 + 3120 段合成板由分钟级降到约 0.5 s，结果与旧版逐条一致）；同网锐角检查改 0.5mm 网格索引（4000 段单网 < 0.1 s）；Pillow 4K 高页面按最终尺寸判限（A4 竖版 3840×5811、A3 默认都能出图，A4 横版保留 2× 超采样），resvg 与 PCB 出图补像素上限，删 `_fourk_scene` 死代码；大电流网名支持 `AC_L`→`AC_L_IN` 别名并对未匹配前缀网发提示，`--sch-ir` 读计划 JSON 时回填 `net_zones`（`pcb-good.json` 补 `VCC_5V_ISO: PRI_HV`）；KiCad 旋转封装 NPTH 椭圆槽角度按板坐标绝对角修正；`merge_reports` 保留 `checked`；覆铜板边距按多边形真实顶点计算；安装器复制模式替换失败可回滚旧目录；`params_sync` 修 `params: null`、`AC/DC 100V` 与非有限值解析；`351` 项单元测试全过，`npm pack` 约 150 个成员（压缩后约 15.0 MB / 解压后约 19.9 MB，仅含一份内置字体）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.7.1`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
 - v2.7.0（2027-01-02）：第六轮全仓深度审计修复：覆盖字体/缺字审计与渲染安全、交付禁打包与草稿拦截、参数同步 SI/匝比解析、AD 原理图与 7kW 样例/DelphiScript（`ExportProject.pas` 新增 579/579 `PIN|` 行并在 AD 26.4.1 11 秒实机验证）、KiCad/AD PCB 覆铜分离/最小槽宽/毫欧与分压链/Keepout/4K 一致性、PSIM 短接检测/DFT 整周期/Fortran 指数/扫参校验、CLI/安装器原子更新与流式校验、48 MCP 工具参数对齐及 CI/Release 门禁强化；`336` 项单元测试全过，`npm pack` 约 150 个成员（约 14.99 MB / 解压后约 19.94 MB，仅含一份内置字体）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.7.0`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
 - v2.6.3（2027-01-02）：文档口径修正：`CHANGELOG.md` 2.6.2 节与 `docs/VALIDATION.md` v2.6.2 节里写死的 `npm pack` 精确字节数（定稿提交后重测不再一致，属自指漂移）改为约数表述（150 个成员，压缩后约 14.96 MB、解压后约 19.82 MB，仅含一份字体）；三份 `SKILL.md` 的 `npx` 固定 tag 更新为 `#v2.6.3`。完整说明见 [CHANGELOG.md](CHANGELOG.md)。
