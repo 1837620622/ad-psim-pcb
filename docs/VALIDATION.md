@@ -125,6 +125,13 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
 - **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
 
+## v2.7.2 第三轮独立复核修复（2027-01-02，Linux 本地门禁）
+
+- **改动**：高流别名共存时逐个命中网检查载流（走线与换层过孔）；`DRV_<位号>_*` 域表回填收紧为只对功率开关位号且要求其余引脚网络全部入表并同属唯一 PCB 域；`pcb_review.py`、三份 `reference_designs.py`、`review_engine.py` 其余 `params` 取值改 `(… or {})`（详见 [CHANGELOG.md](../CHANGELOG.md)）。
+- **复现与回归**：改动前先写 `tests/test_audit_fixes_v272.py` 15 项，对 v2.7.1 代码实测 7 fail + 4 error（同板 `AC_L_IN` 12mm + `AC_L_FUSED` 8mm 零 finding且 `passed: true`；`DRV_U5_G/KS/OUT` 被回填为 `LV_CTRL`；`DRV_Q3_G/KS` 在 `AC_N` 未入表时被回填 `PRI_HV`；`pcb_review` L1161、`reference_designs` L64、`review_engine` L261 `AttributeError: 'NoneType' object has no attribute 'get'`）；修复后 15/15 通过，7kW `good-plan.json + charger-7kw-sample.kicad_pcb` 与 `pcb-good.json` 审板 `must_fix: 0` 不变，Q3/Q4 仍保持未分类。
+- **本地门禁全绿（Linux，Python 3.12.16，Node 22.11.0，ruff 0.17.8）**：`ruff format --check skills scripts tests`（125 文件）、`ruff check skills scripts tests`（0 告警）、`node --check bin/cli.mjs`、`node bin/cli.mjs --version` → `{"name":"ad-psim-pcb","version":"2.7.2"}`、**`366` 项单元测试全部通过**（含新增 `tests/test_audit_fixes_v272.py` 15 项，0 失败，3 项仅 Windows 批处理跳过）、5 条 CI 预检全部通过、三份 `canvas.py`/`font_support.py`/`params_sync.py`/`reference_designs.py` 与 `kicad_ingest.py` 两目录逐字节一致、`npm pack --dry-run --json` 150 个成员（压缩后约 15.0 MB、解压后约 19.9 MB，仅含一份内置字体）。
+- **仍明确未验证的边界**：本机（Linux）没有 Altium Designer / PSIM / KiCad GUI 与真实 Windows；Windows/macOS 结果以 CI 为准。`ExportPcb.pas` 与 `.github/workflows/*` 本轮未改动。
+
 ## v2.7.1 第二轮深审修复（2027-01-02，Linux 本地门禁）
 
 - **改动**：隔离间距空间剪枝与覆铜内含缓存、同网锐角 0.5mm 网格索引、渲染像素上限统一（Raster 超采样回退 / Resvg / `pcb_render`）、高流网别名与未匹配提示、`--sch-ir` 原理图域表回填 `net_zones`（含 `DRV_<位号>_*` 按受控开关同域回填）、KiCad 旋转封装 NPTH 椭圆槽角度、`merge_reports` 补 `checked`、覆铜板边距按多边形顶点、安装器复制模式失败回滚、`params_sync` 边界解析（详见 [CHANGELOG.md](../CHANGELOG.md)）。

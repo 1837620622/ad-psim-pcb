@@ -61,7 +61,7 @@ def _detect_subcircuits(components):
     """按位号、值、描述识别图纸中存在的功能子电路。"""
     text_all = ' '.join(
         f'{c.get("ref", "")} {c.get("value", "")} {c.get("lib_ref", "")} '
-        f'{c.get("params", {}).get("MPN", "")} {c.get("sheet", "")}'
+        f'{(c.get("params") or {}).get("MPN", "")} {c.get("sheet", "")}'
         for c in components
     ).upper()
     detected = set()
@@ -95,7 +95,7 @@ def compare_subcircuits(components, findings=()):
     has_relay = any(str(c.get('ref', '')).upper().startswith(('K', 'RL')) for c in components)
     has_hall = any(
         'HALL' in f'{c.get("lib_ref", "")} {c.get("value", "")}'.upper()
-        or str(c.get('params', {}).get('MPN', '')).upper().startswith(('ACS', 'TMCS', 'LEM', 'CH70'))
+        or str((c.get('params') or {}).get('MPN', '')).upper().startswith(('ACS', 'TMCS', 'LEM', 'CH70'))
         for c in components
     )
 

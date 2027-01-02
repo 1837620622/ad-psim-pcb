@@ -152,6 +152,9 @@ _SCH_DOMAIN_TO_PCB_ZONE = {
     'PE': 'PE',
 }
 _PCB_ZONES = ('AC_IN', 'PRI_HV', 'SEC_HV', 'LV_CTRL', 'PE')
+# 只有功率开关位号（MOSFET/IGBT/开关）的 DRV_<位号>_* 驱动网络才允许按受控管引脚回填；
+# U*/IC 等隔离驱动或控制 IC 的副边网络也常以 DRV_<位号>_* 命名，不能回填到原边域。
+_POWER_SWITCH_REF_RE = re.compile(r'^(?:Q|M|SW|IGBT|FET|MOS|MOSFET)\d+[A-Z]?$', re.IGNORECASE)
 
 
 def merge_sch_net_zones(pcb_ir, sch_data):
@@ -159,6 +162,12 @@ def merge_sch_net_zones(pcb_ir, sch_data):
 
     域映射 AC_IN→AC_IN / PFC_BUS→PRI_HV / SEC_OUT→SEC_HV / LV_CTRL→LV_CTRL / PE→PE；
     net_isolation 覆盖优先；PCB 已有 net_zones 键优先，不覆盖。
+
+    `DRV_<ref>_*` 驱动网络的回填是保守启发式，只在前置条件全部满足时生效，否则保持未分类：
+    1. `<ref>` 必须是功率开关位号（`Q*`/`M*`/`SW*`/`IGBT*`/`FET*`/`MOS*`/`MOSFET*` 加数字序号），
+       不对 `U*` 等驱动 IC / 控制 IC 生效（这类器件的副边 DRV 网络不能归到原边域）；
+    2. 该位号在 `pin_map` 中除 `DRV_<ref>_*` 本身外的其余引脚网络必须全部已列入域表，
+       且同属唯一一个 PCB 域；有任何未入表（或未连线）的引脚就视为可能跨域，跳过不猜。
     """
     if not isinstance(sch_data, dict):
         return pcb_ir
@@ -175,26 +184,33 @@ def merge_sch_net_zones(pcb_ir, sch_data):
         for net, iso in (table.get('net_isolation') or {}).items():
             if isinstance(iso, str) and iso in _PCB_ZONES:
                 derived[str(net)] = iso
-    # 驱动网络 DRV_<ref>_* 未列入域表时，若受控器件 <ref> 的其余引脚在域表中恰好只属同一 PCB 域，
-    # 则驱动网络按该域回填（跨多个域时不猜，保持未分类）。
     explicit = dict(derived)
-    ref_nets = {}
+    ref_pins = {}
     for table in tables:
         pin_map = table.get('pin_map')
         if not isinstance(pin_map, dict):
             continue
         for pin_key, net in pin_map.items():
-            if isinstance(pin_key, str) and '.' in pin_key and isinstance(net, str) and net:
-                ref_nets.setdefault(pin_key.split('.', 1)[0], set()).add(net)
-    all_nets = {n for nets in ref_nets.values() for n in nets}
-    for ref, nets in ref_nets.items():
-        zones = {explicit[n] for n in nets if n in explicit}
-        if len(zones) != 1:
+            if isinstance(pin_key, str) and '.' in pin_key:
+                ref = pin_key.split('.', 1)[0]
+                ref_pins.setdefault(ref, []).append(net if isinstance(net, str) and net else None)
+    all_nets = {n for pin_nets in ref_pins.values() for n in pin_nets if n}
+    for ref, pin_nets in ref_pins.items():
+        if not _POWER_SWITCH_REF_RE.match(ref):
             continue
         prefix = f'DRV_{ref.upper()}_'
+        if any(n is None for n in pin_nets):
+            continue
+        other = [n for n in pin_nets if not n.upper().startswith(prefix)]
+        if not other or any(n not in explicit for n in other):
+            continue
+        zones = {explicit[n] for n in other}
+        if len(zones) != 1:
+            continue
+        zone = next(iter(zones))
         for net in all_nets:
             if net.upper().startswith(prefix):
-                derived.setdefault(net, next(iter(zones)))
+                derived.setdefault(net, zone)
     if not derived:
         return pcb_ir
     zones = pcb_ir.get('net_zones')

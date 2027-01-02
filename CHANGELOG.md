@@ -1,5 +1,18 @@
 # 更新记录 / Changelog
 
+## [2.7.2] - 2027-01-02
+
+### 第三轮独立复核修复（别名共存漏检 / DRV 回填收紧 / `params: null` 残留崩溃点）
+
+- **PCB 审板高流别名共存 `skills/ad-pcb/scripts/pcb_review.py`**：高流循环的网名匹配由「命中第一个候选就返回」改为 `_match_all_net_lists()` 返回**所有**命中候选网的（板上实际网名, 对象列表），逐网做载流线宽与换层过孔检查。`AC_L_IN`（12mm 合格）与 `AC_L_FUSED`（8mm 过细）同板共存时，`AC_L_FUSED` 不再被静默漏检（finding 报该网名）；只有**所有候选都没命中**时才发 `提示` 级 `PCB_HIGH_CURRENT_NET_UNMATCHED`。规范化匹配到的层次网名（如 `/AC_L_FUSED`）按板上实际网名报告，同一网名不会重复检查；换层过孔按各自命中网统计。
+- **原理图域表 `DRV_<位号>_*` 回填收紧 `skills/ad-pcb/scripts/native_pcb.py`**：`merge_sch_net_zones()` 的 DRV 回填是保守启发式，以下两条须同时满足，否则保持未分类不猜：
+  1. 位号必须是功率开关（`Q`/`M`/`SW`/`IGBT`/`FET`/`MOS`/`MOSFET` + 数字序号，可带一个字母后缀），不对 `U*` 等驱动 IC / 控制 IC 生效（隔离驱动 IC 副边按 `DRV_U5_*` 命名的网络不会再被归到原边域）；
+  2. 该位号在 `pin_map` 中除 `DRV_<位号>_*` 本身外的**其余引脚网络全部已列入域表**且同属唯一一个 PCB 域；有任何未入表或未连线的引脚就视为可能跨域，跳过。
+  `net_isolation` 显式声明仍优先；7kW 资产回填结果不变（Q1/Q2→`PRI_HV`、Q9–Q12→`SEC_HV`、Q3/Q4 跨域保持未分类，无 `DRV_U*` 键）。
+- **`params: null` 残留崩溃点**：`pcb_review.py` 两处高压分压链取电阻值、三份 `reference_designs.py` 两处（`_detect_subcircuits` 与 `compare_subcircuits`）、`review_engine.py` 十处统一改为 `(x.get('params') or {}).get(...)`；`skills/`、`scripts/` 已无 `.get('params', {})` 直接链式取值。
+- **测试与文档**：新增 `tests/test_audit_fixes_v272.py` 15 项（别名共存 1 好 1 细 / 全好 / 全细 / 层次前缀 / 跨层过孔；DRV 回填：驱动 IC 不回填、四种功率开关前缀、未入表引脚、空网络引脚、跨域、显式覆盖、7kW 资产；三处 `params: null` 不崩）。版本统一升 **`2.7.2`**（`package.json`、`.claude-plugin/plugin.json`、3 份 `mcp_server.py`、3 份 `SKILL.md`、中英文 `README`、`docs/VALIDATION.md`）。
+- **工程红线声明**：保留全部 `LICENSE`、`THIRD_PARTY_NOTICES.md` 与历史章节；审板通过不等于可直接下单制板或通过安规认证。
+
 ## [2.7.1] - 2027-01-02
 
 ### 第二轮深审修复（PCB 审板性能与边界 / 渲染上限 / 网名回填 / 安装器回滚 / 参数解析）

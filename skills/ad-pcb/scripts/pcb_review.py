@@ -986,17 +986,33 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
     aliases_cfg = cfg.get('high_current_net_aliases') or {}
     board_nets = [n for n in tracks_by_net if str(n or '').strip()]
 
-    def _match_net_lists(candidates, by_net, by_norm):
+    def _match_all_net_lists(candidates, by_net, by_norm):
+        """返回所有命中候选网的 (板上实际网名, 对象列表)，按 candidates 顺序并按网名去重。
+
+        别名网可能同时在板上（如 `AC_L_IN` 与熔断器后的 `AC_L_FUSED`），每个命中的网都要逐一检查，
+        不能命中第一个就停，否则其余别名网的过细走线/过孔不足会被静默漏检。
+        """
+        matched = []
+        seen = set()
         for cand in candidates:
-            trs = by_net.get(cand) or by_norm.get(_norm_net_for_match(cand), [])
-            if trs:
-                return cand, trs
-        return candidates[0], []
+            objs = by_net.get(cand) or by_norm.get(_norm_net_for_match(cand), [])
+            if not objs:
+                continue
+            groups = defaultdict(list)
+            for obj in objs:
+                nm = str(obj.get('net', '') or '').strip() or str(cand)
+                groups[nm].append(obj)
+            for nm, group in groups.items():
+                if nm in seen:
+                    continue
+                seen.add(nm)
+                matched.append((nm, group))
+        return matched
 
     for net_name, current_a in cfg['high_current_nets'].items():
         candidates = [net_name, *(aliases_cfg.get(net_name) or [])]
-        matched_name, net_trs = _match_net_lists(candidates, tracks_by_net, tracks_by_norm)
-        if not net_trs:
+        matched_nets = _match_all_net_lists(candidates, tracks_by_net, tracks_by_norm)
+        if not matched_nets:
             key_up = str(net_name).upper()
             similar = sorted(n for n in board_nets if n != net_name and n.upper().startswith(key_up))
             if similar:
@@ -1015,49 +1031,50 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
             continue
         req_outer = ipc2152_trace_width_mm(current_a, copper_oz=copper_oz, delta_t_c=20.0, internal=False)
         req_inner = ipc2152_trace_width_mm(current_a, copper_oz=inner_oz, delta_t_c=20.0, internal=True)
-        for tr in net_trs:
-            lay_l = str(tr.get('layer', 'Top')).strip().lower()
-            is_outer = lay_l in ('top', 'bottom', 'f.cu', 'b.cu') or lay_l.startswith(('top', 'bot'))
-            req = req_outer if is_outer else req_inner
-            w_mm = _safe_float(tr.get('width_mm'), 0.0)
-            if w_mm < req['width_mm'] * 0.85:
-                layer_tag = '外层' if is_outer else '内层'
-                oz_used = copper_oz if is_outer else inner_oz
-                add(
-                    '必改',
-                    tr.get('layer', 'Top'),
-                    [],
-                    [matched_name],
-                    f'大电流网络 {matched_name}({current_a:.0f}A) {layer_tag}线宽 {w_mm:.2f}mm '
-                    f'小于 IPC 估算需求 {req["width_mm"]:.2f}mm',
-                    f'{oz_used}oz {layer_tag}铜厚 / 温升 20°C 近似计算',
-                    f'加宽至 >= {req["recommended_mm"]:.2f}mm 或改用多层铺铜并联开窗堆锡',
-                    '脚本判',
-                    'PCB_TRACE_TOO_NARROW',
-                )
-                break
-        layers_used = {t.get('layer', 'Top') for t in net_trs}
-        if len(layers_used) > 1:
-            _, net_vias = _match_net_lists(candidates, vias_by_net, vias_by_norm)
-            cap_a = sum(
-                via_current_count(1.0, drill_mm=max(0.05, _safe_float(v.get('drill_mm'), 0.4)))['single_via_a'] * 0.8
-                for v in net_vias
-            )
-            if len(net_vias) < 2 or cap_a < current_a:
-                sample_drill = _safe_float(net_vias[0].get('drill_mm'), 0.4) if net_vias else 0.4
-                need_vias = via_current_count(current_a, drill_mm=max(0.05, sample_drill))['min_vias_recommended']
-                add(
-                    '必改',
-                    '过孔',
-                    [],
-                    [matched_name],
-                    f'换层大电流网络 {matched_name}({current_a:.0f}A) 仅 {len(net_vias)} 个过孔'
-                    f'（按实际孔径估算载流 {cap_a:.1f}A），建议至少 {need_vias} 个并联',
-                    '单孔载流有限，换层过孔不足易局部过热烧毁',
-                    f'在换层处补足至少 {need_vias} 颗过孔阵列或增大钻孔径',
-                    '脚本判',
-                    'PCB_INSUFFICIENT_VIAS',
-                )
+        for matched_name, net_trs in matched_nets:
+            for tr in net_trs:
+                lay_l = str(tr.get('layer', 'Top')).strip().lower()
+                is_outer = lay_l in ('top', 'bottom', 'f.cu', 'b.cu') or lay_l.startswith(('top', 'bot'))
+                req = req_outer if is_outer else req_inner
+                w_mm = _safe_float(tr.get('width_mm'), 0.0)
+                if w_mm < req['width_mm'] * 0.85:
+                    layer_tag = '外层' if is_outer else '内层'
+                    oz_used = copper_oz if is_outer else inner_oz
+                    add(
+                        '必改',
+                        tr.get('layer', 'Top'),
+                        [],
+                        [matched_name],
+                        f'大电流网络 {matched_name}({current_a:.0f}A) {layer_tag}线宽 {w_mm:.2f}mm '
+                        f'小于 IPC 估算需求 {req["width_mm"]:.2f}mm',
+                        f'{oz_used}oz {layer_tag}铜厚 / 温升 20°C 近似计算',
+                        f'加宽至 >= {req["recommended_mm"]:.2f}mm 或改用多层铺铜并联开窗堆锡',
+                        '脚本判',
+                        'PCB_TRACE_TOO_NARROW',
+                    )
+                    break
+            layers_used = {t.get('layer', 'Top') for t in net_trs}
+            if len(layers_used) > 1:
+                net_vias = vias_by_net.get(matched_name) or vias_by_norm.get(_norm_net_for_match(matched_name), [])
+                cap_a = 0.0
+                for v in net_vias:
+                    via_drill = max(0.05, _safe_float(v.get('drill_mm'), 0.4))
+                    cap_a += via_current_count(1.0, drill_mm=via_drill)['single_via_a'] * 0.8
+                if len(net_vias) < 2 or cap_a < current_a:
+                    sample_drill = _safe_float(net_vias[0].get('drill_mm'), 0.4) if net_vias else 0.4
+                    need_vias = via_current_count(current_a, drill_mm=max(0.05, sample_drill))['min_vias_recommended']
+                    add(
+                        '必改',
+                        '过孔',
+                        [],
+                        [matched_name],
+                        f'换层大电流网络 {matched_name}({current_a:.0f}A) 仅 {len(net_vias)} 个过孔'
+                        f'（按实际孔径估算载流 {cap_a:.1f}A），建议至少 {need_vias} 个并联',
+                        '单孔载流有限，换层过孔不足易局部过热烧毁',
+                        f'在换层处补足至少 {need_vias} 颗过孔阵列或增大钻孔径',
+                        '脚本判',
+                        'PCB_INSUFFICIENT_VIAS',
+                    )
 
     # 5. SiC 驱动距 MOSFET 与栅极驱动环路检查（过滤小信号 SOT-23 管；规范化网名匹配 DRV_*_G / _KS）
     iso_drv_keys_5 = ('UCC21', '1ED', 'ISO58', 'SI82')
@@ -1158,7 +1175,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
             'cap',
             'inductor',
         ):
-            r_ohms = _parse_ohms(sc.get('value') or sc.get('params', {}).get('Value', ''))
+            r_ohms = _parse_ohms(sc.get('value') or (sc.get('params') or {}).get('Value', ''))
             if r_ohms is not None and r_ohms >= 50000.0:
                 for p in sc.get('pins', []):
                     pn = _norm_net_for_match(p.get('net', ''))
@@ -1169,7 +1186,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
     for ur, sc in sch_by_ref.items():
         if not re.match(r'^R(?:\d|$)', ur):
             continue
-        r_ohms = _parse_ohms(sc.get('value') or sc.get('params', {}).get('Value', ''))
+        r_ohms = _parse_ohms(sc.get('value') or (sc.get('params') or {}).get('Value', ''))
         if r_ohms is None or r_ohms < 50000.0:
             continue
         pin_zones = {_zone_of_net(p.get('net', ''), net_zones) for p in sc.get('pins', []) if p.get('net')}

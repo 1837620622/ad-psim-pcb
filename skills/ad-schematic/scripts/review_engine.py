@@ -258,7 +258,7 @@ def _propagation_edges(comp, max_pass_res_ohm=10.0):
         return []
     # 电阻仅在 <= max_pass_res_ohm（如 0Ω/毫欧采样电阻）时传播，高压分压电阻阻断
     if ct == 'res':
-        r_val = parse_si(comp.get('value') or comp.get('params', {}).get('Value', ''))
+        r_val = parse_si(comp.get('value') or (comp.get('params') or {}).get('Value', ''))
         if r_val is not None and r_val <= max_pass_res_ohm:
             return [(pins[0]['net'], pins[1]['net'])]
         return []
@@ -712,12 +712,12 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
         loc = comp.get('location')
         vr = _parse_rating(
             comp.get('voltage_rating')
-            or comp.get('params', {}).get('VoltageRating')
+            or (comp.get('params') or {}).get('VoltageRating')
             or (comp.get('value', '') if '/' in str(comp.get('value', '')) else ''),
             'V',
         )
-        cr = _parse_rating(comp.get('current_rating') or comp.get('params', {}).get('CurrentRating', ''), 'A')
-        pr = _parse_rating(comp.get('power_rating') or comp.get('params', {}).get('PowerRating', ''), 'W')
+        cr = _parse_rating(comp.get('current_rating') or (comp.get('params') or {}).get('CurrentRating', ''), 'A')
+        pr = _parse_rating(comp.get('power_rating') or (comp.get('params') or {}).get('PowerRating', ''), 'W')
         if vr is None:
             add(
                 '建议',
@@ -793,7 +793,7 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                     factor = derating['res_v']
                 req_v = max_v / factor
                 if ctype == 'res' and max_v >= cfg['hv_threshold_v']:
-                    r_ohms = parse_si(comp.get('value') or comp.get('params', {}).get('Value', ''))
+                    r_ohms = parse_si(comp.get('value') or (comp.get('params') or {}).get('Value', ''))
                     if r_ohms is not None and r_ohms < 1.0:
                         continue
                     # 高压电阻：沿中间仅连接电阻的真正串联链核查总降额耐压（并联或单颗直挂必报）
@@ -851,7 +851,7 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                             for cr_ref in chain_refs:
                                 cr_c = comp_by_ref[cr_ref]
                                 cr_vr = _parse_rating(
-                                    cr_c.get('voltage_rating') or cr_c.get('params', {}).get('VoltageRating', ''),
+                                    cr_c.get('voltage_rating') or (cr_c.get('params') or {}).get('VoltageRating', ''),
                                     'V',
                                 )
                                 total_vr_derated += (cr_vr if cr_vr is not None else vr) * factor
@@ -919,7 +919,7 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
     y_cap_refs = []
     for comp in components:
         if _is_y_cap(comp):
-            val = parse_si(comp.get('value') or comp.get('params', {}).get('Value', ''))
+            val = parse_si(comp.get('value') or (comp.get('params') or {}).get('Value', ''))
             if val is not None:
                 y_cap_total_nf += val * 1e9
             y_cap_refs.append(comp['ref'])
@@ -1221,7 +1221,7 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
         for rg_ref in dict.fromkeys(rg_found):
             rc = comp_by_ref.get(rg_ref)
             if rc:
-                rv = parse_si(rc.get('value') or rc.get('params', {}).get('Value', ''))
+                rv = parse_si(rc.get('value') or (rc.get('params') or {}).get('Value', ''))
                 if rv is not None and rv > 200.0:
                     add(
                         '建议',
@@ -1239,7 +1239,7 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
         for rgs_ref in rgs_correct:
             rc = comp_by_ref.get(rgs_ref)
             if rc:
-                rv = parse_si(rc.get('value') or rc.get('params', {}).get('Value', ''))
+                rv = parse_si(rc.get('value') or (rc.get('params') or {}).get('Value', ''))
                 if rv is not None and rv < 1000.0:
                     add(
                         '必改',
@@ -1445,7 +1445,9 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                 # 核查 DESAT 高压二极管耐压与 A/K 极性
                 d_dom_v = net_info(d_net)[1] if d_net else 0.0
                 for dc, des_side_net, drain_side_net in desat_diodes:
-                    d_vr = _parse_rating(dc.get('voltage_rating') or dc.get('params', {}).get('VoltageRating', ''), 'V')
+                    d_vr = _parse_rating(
+                        dc.get('voltage_rating') or (dc.get('params') or {}).get('VoltageRating', ''), 'V'
+                    )
                     req_d_vr = max(600.0, d_dom_v)
                     if d_vr is not None and d_vr < req_d_vr:
                         add(
