@@ -50,8 +50,22 @@ jobs:
                       'docs/images/pcb-7kw-', 'docs/images/psim-sweep-eff-est.png'):
               hits = [p for p in paths if bad in p]
               assert not hits, f'打包中不应包含 {bad}: {hits}'
-          for req in ('bin/cli.mjs', 'skills/ad-schematic/SKILL.md', 'skills/ad-pcb/SKILL.md', 'skills/psim-simulation/SKILL.md'):
+          for req in (
+              'bin/cli.mjs',
+              '.claude-plugin/plugin.json',
+              'THIRD_PARTY_NOTICES.md',
+              'skills/ad-schematic/SKILL.md',
+              'skills/ad-pcb/SKILL.md',
+              'skills/psim-simulation/SKILL.md',
+              'skills/ad-schematic/scripts/font_support.py',
+              'skills/ad-pcb/scripts/font_support.py',
+              'skills/psim-simulation/scripts/font_support.py',
+              'skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf',
+              'skills/ad-schematic/assets/fonts/LICENSE.txt',
+          ):
               assert req in paths, f'打包缺少必要文件: {req}'
+          otfs = [p for p in paths if p.lower().endswith('.otf')]
+          assert otfs == ['skills/ad-schematic/assets/fonts/SourceHanSansSC-Regular.otf'], f'字体文件必须唯一: {otfs}'
           print(f'Pack OK: {len(paths)} files')
           "
       - name: Unit tests
@@ -192,6 +206,8 @@ jobs:
           load = lambda name: json.loads(pathlib.Path(name).read_text(encoding='utf-8'))
           assert pathlib.Path('work/hv.kicad_dru').is_file()
           assert load('rev.json')['summary']['passed'] is True
+          pcb_deliv = sorted(p.relative_to('delivery/PCB').as_posix() for p in pathlib.Path('delivery/PCB').rglob('*') if p.is_file())
+          assert pcb_deliv and not any(p.endswith('.json') for p in pcb_deliv), pcb_deliv
           "
       - name: PSIM guide with the installed skill
         working-directory: ${{ runner.temp }}/work
@@ -238,8 +254,8 @@ jobs:
       - name: Only models, drawings and results are delivered
         working-directory: ${{ runner.temp }}/work
         run: |
-          find ad/delivery psim/delivery -type f | sort
-          bad=$(find ad/delivery psim/delivery -type f \( -name '*.json' -o -name '*.py' -o -name '*.bat' -o -name '*.log' -o -name '*.zip' \))
+          find ad/delivery pcb/delivery psim/delivery -type f | sort
+          bad=$(find ad/delivery pcb/delivery psim/delivery -type f \( -name '*.json' -o -name '*.py' -o -name '*.bat' -o -name '*.log' -o -name '*.zip' \))
           if [ -n "$bad" ]; then echo "过程文件进了交付目录：$bad"; exit 1; fi
       - name: Uninstall
         working-directory: ${{ runner.temp }}/work

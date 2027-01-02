@@ -8,6 +8,7 @@ ad-schematic / ad-pcb / psim-simulation 的同名路径。Pillow 与 resvg 路�
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -24,8 +25,17 @@ _WARNED: set[tuple[str, ...]] = set()
 
 
 def bundled_font_path():
-    """返回内置字体文件的 Path；包内和安装目录都没有时返回 None。"""
-    for base in (SKILL_DIR, *(SKILLS_DIR / name for name in BUNDLED_SEARCH_SKILLS)):
+    """返回内置字体文件的 Path；支持 AD_PSIM_FONT_PATH 覆盖、兄弟技能查找与常见用户级安装目录回退。"""
+    override = os.environ.get('AD_PSIM_FONT_PATH', '').strip()
+    if override:
+        p = Path(override).expanduser()
+        if p.is_file():
+            return p
+    candidates = [SKILL_DIR, *(SKILLS_DIR / name for name in BUNDLED_SEARCH_SKILLS)]
+    home = Path.home()
+    for rel in ('.claude/skills/ad-schematic', '.agents/skills/ad-schematic'):
+        candidates.append(home / rel)
+    for base in candidates:
         path = base / BUNDLED_RELATIVE
         if path.is_file():
             return path
@@ -46,7 +56,7 @@ def _mask_bytes(font, char):
 
 
 def glyph_missing(font, char):
-    """Pillow 字体对象是否缺少某字符的字形（掩码与 .notdef 完全相同）。"""
+    """Pillow 字体对象是否缺少某字符的字形（掩码与 .notdef 完全相同；UnicodeError 视为缺字）。"""
     cache = getattr(font, '_adpsim_glyph_cache', None)
     if cache is None:
         cache = {}
@@ -57,8 +67,15 @@ def glyph_missing(font, char):
     if cache is not None and char in cache:
         return cache[char]
     try:
-        missing = _mask_bytes(font, char) == _mask_bytes(font, NOTDEF_PROBE)
-    except (OSError, ValueError, UnicodeError):
+        notdef = cache.get(NOTDEF_PROBE) if cache is not None else None
+        if notdef is None:
+            notdef = _mask_bytes(font, NOTDEF_PROBE)
+            if cache is not None:
+                cache[NOTDEF_PROBE] = notdef
+        missing = _mask_bytes(font, char) == notdef
+    except UnicodeError:
+        missing = True
+    except (OSError, ValueError):
         missing = False
     if cache is not None:
         cache[char] = missing
@@ -69,7 +86,10 @@ def _unique_chars(text):
     seen = set()
     chars = []
     for char in str(text):
-        if char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F or char in seen:
+        cp = ord(char)
+        if char.isspace() or cp < 0x20 or (0x7F <= cp <= 0x9F) or cp in (0x200B, 0x200C, 0x200D, 0xFE0F, 0xFEFF):
+            continue
+        if char in seen:
             continue
         seen.add(char)
         chars.append(char)
@@ -86,30 +106,44 @@ def missing_chars(font, text):
 _FILES_FONT_CACHE = {}
 
 
-def _file_font(path):
+def _file_fonts(path):
+    """加载字体文件中的全部子字面（.ttc 最多探测 5 个索引）。"""
     key = str(path)
     if key not in _FILES_FONT_CACHE:
         try:
             from PIL import ImageFont
         except ImportError:
-            return None
-        try:
-            _FILES_FONT_CACHE[key] = ImageFont.truetype(key, 24)
-        except OSError:
-            _FILES_FONT_CACHE[key] = None
+            return []
+        loaded = []
+        max_idx = 5 if key.lower().endswith('.ttc') else 1
+        for idx in range(max_idx):
+            try:
+                loaded.append(ImageFont.truetype(key, 24, index=idx))
+            except OSError:
+                break
+        _FILES_FONT_CACHE[key] = loaded
     return _FILES_FONT_CACHE[key]
 
 
-def missing_chars_in_files(files, text):
-    """一组字体文件合起来是否覆盖文本；任一文件有该字形即视为覆盖。"""
-    fonts = [font for font in (_file_font(path) for path in files) if font is not None]
+def missing_chars_in_files(files, text, *, report_unchecked=False):
+    """一组字体文件合起来是否覆盖文本；任一文件/子字面有该字形即视为覆盖。"""
+    fonts = []
+    for path in files:
+        fonts.extend(_file_fonts(path))
     if not fonts:
-        return []
+        return None if report_unchecked else []
     return sorted(char for char in _unique_chars(text) if all(glyph_missing(font, char) for font in fonts))
 
 
+def _fmt_missing_char(char):
+    cp = ord(char)
+    if cp > 0xFFFF or cp < 0x20 or (0x7F <= cp <= 0x9F):
+        return f'{char}(U+{cp:04X})'
+    return char
+
+
 def missing_glyph_message(missing, where: str = '') -> str:
-    shown = ''.join(missing[:30])
+    shown = ''.join(_fmt_missing_char(c) for c in missing[:30])
     tail = f'…（共 {len(missing)} 个）' if len(missing) > 30 else ''
     prefix = f'{where}: ' if where else ''
     return (
@@ -143,6 +177,7 @@ class GlyphAudit:
         self.where = where
         self.missing = set()
         self.sources = set()
+        self.checked = False
 
     def note(self, source: str):
         if source:
@@ -155,18 +190,30 @@ class GlyphAudit:
         return missing
 
     def check(self, font, text, where: str = ''):
-        path = str(getattr(font, 'path', '') or '')
+        raw_path = getattr(font, 'path', None)
         bundled = bundled_font_path()
-        if path:
+        if isinstance(raw_path, (str, Path)) and raw_path:
             try:
-                is_bundled = bundled is not None and Path(path).resolve() == bundled.resolve()
+                p = Path(raw_path)
+                if p.is_file():
+                    is_bundled = bundled is not None and p.resolve() == bundled.resolve()
+                    self.note('bundled' if is_bundled else 'system')
+                else:
+                    self.note('pillow-default')
             except OSError:
-                is_bundled = False
-            self.note('bundled' if is_bundled else 'system')
+                self.note('pillow-default')
+        elif raw_path is not None:
+            self.note('pillow-default')
+        if text and hasattr(font, 'getmask'):
+            self.checked = True
         return self._record(missing_chars(font, text), where)
 
     def check_files(self, files, text, where: str = ''):
-        return self._record(missing_chars_in_files(files, text), where)
+        missing = missing_chars_in_files(files, text, report_unchecked=True)
+        if missing is None:
+            return []
+        self.checked = True
+        return self._record(missing, where)
 
     def report(self, where: str = ''):
         bundled = bundled_font_path()
@@ -174,6 +221,7 @@ class GlyphAudit:
         info = {
             'bundled_font': BUNDLED_RELATIVE if bundled is not None else None,
             'font_source': '+'.join(sources) if sources else None,
+            'checked': bool(self.checked),
             'missing_chars': sorted(self.missing),
             'missing_count': len(self.missing),
         }

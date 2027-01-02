@@ -5,6 +5,7 @@
 """
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -41,8 +42,33 @@ def excluded(relative):
     )
 
 
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(65536), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def skill_sizes(directory):
+    """列出可分发技能文件相对路径与字节大小（避免一次性把 16.5MB 字体整块读入内存）。"""
+    return {
+        p.relative_to(directory).as_posix(): p.stat().st_size
+        for p in directory.rglob('*')
+        if p.is_file() and not excluded(p.relative_to(directory))
+    }
+
+
+def same_skill(source, target):
+    expected = skill_sizes(source)
+    actual = skill_sizes(target)
+    if expected != actual:
+        return False
+    return all(_sha256_file(source / rel) == _sha256_file(target / rel) for rel in expected)
+
+
 def skill_files(directory):
-    """比较整个可分发技能，而不是只比较入口 Markdown。"""
+    """兼容旧调用：比较整个可分发技能（返回 {相对路径: bytes}）。"""
     return {
         p.relative_to(directory).as_posix(): p.read_bytes()
         for p in directory.rglob('*')
@@ -126,26 +152,37 @@ def install(base, mode, check=False, uninstall=False):
             elif check:
                 if not exists:
                     raise FileNotFoundError('未安装')
-                if skill_files(target) != skill_files(source):
+                if not same_skill(source, target):
                     raise RuntimeError('已安装版本与当前仓库不同，重新运行安装即可更新')
                 record['status'] = 'ok'
             else:
-                if exists:
-                    if not ours(target, source):
-                        raise FileExistsError('同名目录不是本安装器创建的，已保留')
-                    remove(target)
+                if exists and not ours(target, source):
+                    raise FileExistsError('同名目录不是本安装器创建的，已保留')
                 base.mkdir(parents=True, exist_ok=True)
                 if mode == 'link':
+                    if exists:
+                        remove(target)
                     link(target, source)
                 else:
-                    shutil.copytree(
-                        source,
-                        target,
-                        ignore=lambda directory, names, source=source: [
-                            n for n in names if excluded((Path(directory) / n).relative_to(source))
-                        ],
-                    )
-                    (target / MARKER).write_text(f'{ROOT}\n', encoding='utf-8')
+                    staging = base / f'.{name}.tmp-{os.getpid()}'
+                    if os.path.lexists(staging):
+                        remove(staging)
+                    try:
+                        shutil.copytree(
+                            source,
+                            staging,
+                            ignore=lambda directory, names, source=source: [
+                                n for n in names if excluded((Path(directory) / n).relative_to(source))
+                            ],
+                        )
+                        (staging / MARKER).write_text(f'{ROOT}\n', encoding='utf-8')
+                        if exists:
+                            remove(target)
+                        os.replace(staging, target)
+                    except BaseException:
+                        if os.path.lexists(staging):
+                            shutil.rmtree(staging, ignore_errors=True)
+                        raise
                 record['status'] = 'installed'
             record['passed'] = True
         except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
@@ -166,7 +203,14 @@ def main():
     parser.add_argument('--check', action='store_true', help='只检查是否已安装且为最新')
     parser.add_argument('--uninstall', action='store_true', help='删除本安装器装过的入口')
     args = parser.parse_args()
-    agents = sorted(AGENTS) if args.all else (args.agent or list(DEFAULT))
+    if args.all:
+        agents = sorted(AGENTS)
+    elif args.agent:
+        agents = list(args.agent)
+    else:
+        agents = list(DEFAULT)
+        if not args.project and os.path.lexists(args.home / '.zcode'):
+            agents.append('zcode')
     root = (args.project or args.home).resolve()
     bases = {}
     for agent in agents:

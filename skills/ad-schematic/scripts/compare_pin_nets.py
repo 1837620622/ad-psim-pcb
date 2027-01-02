@@ -66,9 +66,9 @@ def load_pin_map(path):
 def peers(pin_map):
     nets = {}
     for pin, net in pin_map.items():
-        nets.setdefault(net, set()).add(pin)
+        nets.setdefault(str(net).upper(), set()).add(pin)
     frozen = {net: frozenset(members) for net, members in nets.items()}
-    return {pin: frozen[net] for pin, net in pin_map.items()}
+    return {pin: frozen[str(net).upper()] for pin, net in pin_map.items()}
 
 
 def compare(expected, actual):

@@ -423,9 +423,9 @@
         {
           "rect": [
             60,
-            30,
+            26,
             896,
-            70
+            60
           ],
           "text": "7kW SiC DC Charger (12x SiC MOSFET: PFC 4 + CLLC Pri 4 + CLLC Sec SR 4) - 11-Sheet Hierarchy. Compile 0 error does not replace PCB or safety review."
         }

@@ -177,8 +177,16 @@ def clearance_creepage_ref(
         raise ValueError(f'IEC 60664-1 Table F.2/F.4 仅支持污染等级 1/2/3（收到 {pollution_degree}），严禁静默降级')
     cti = str(cti_group or 'IIIA').upper()
     if cti not in ('I', 'II', 'IIIA', 'IIIB'):
-        cti = 'IIIA'
-    eff_uimp = float(u_imp_kv) if u_imp_kv is not None else _lookup_u_imp_kv(voltage_v, ovc=ovc, reinforced=reinforced)
+        raise ValueError(f'IEC 60664-1 仅支持 CTI 材料组 I/II/IIIA/IIIB（收到 {cti_group}）')
+    ovc_key = str(ovc or 'II').upper()
+    if ovc_key not in ('I', 'II', 'III', 'IV'):
+        raise ValueError(f'IEC 60664-1 仅支持过电压类别 I/II/III/IV（收到 {ovc}）')
+    if u_imp_kv is not None:
+        eff_uimp = float(u_imp_kv)
+        if not math.isfinite(eff_uimp) or eff_uimp <= 0:
+            raise ValueError(f'额定冲击耐压 u_imp_kv 须为有限正数：{u_imp_kv}')
+    else:
+        eff_uimp = _lookup_u_imp_kv(voltage_v, ovc=ovc_key, reinforced=reinforced)
     alt_factor = _interp(float(altitude_m), IEC_60664_1_TABLE_A2)
     base_clr = _interp(eff_uimp, IEC_60664_1_TABLE_F2[pd])
     ref_clr = round(base_clr * alt_factor, 2)
@@ -190,11 +198,13 @@ def clearance_creepage_ref(
         base_crp *= 2.0
     ref_crp = round(max(base_crp, ref_clr), 2)
     out_of_table = []
+    if eff_uimp > 12.0:
+        out_of_table.append(f'额定冲击耐压 {eff_uimp:g}kV 超出 Table F.2 查表上限 12kV，当前仅按 12kV 估算')
     if voltage_v > 1000.0:
         out_of_table.append(f'工作电压 {voltage_v:g}V 超出 Table F.4 查表上限 1000V，当前仅按 1000V 估算')
     if float(altitude_m) > 5000.0:
         out_of_table.append(f'海拔 {altitude_m}m 超出 Table A.2 查表上限 5000m，当前仅按 5000m 系数估算')
-    if reinforced and u_imp_kv is None and eff_uimp >= 12.0 and voltage_v > 600.0 and str(ovc).upper() == 'IV':
+    if reinforced and u_imp_kv is None and eff_uimp >= 12.0 and voltage_v > 600.0 and ovc_key == 'IV':
         out_of_table.append('1000V OVC-IV 加强绝缘超出 _IMPULSE_SERIES_KV 12kV 上限，未继续升档')
     cti_warning = ''
     if pd == 3 and cti == 'IIIB' and voltage_v > 630:
@@ -472,26 +482,47 @@ def export_pcb_calc(calc, folder):
     return {'json': str(json_path), 'xlsx': str(xlsx_path), 'docx': str(docx_path)}
 
 
-def export_kicad_dru(path, *, project_note='7kW SiC DC Charger (KiCad 9+)'):
+def export_kicad_dru(
+    path,
+    *,
+    project_note='7kW SiC DC Charger (KiCad 9+)',
+    pollution_degree=2,
+    altitude_m=2000,
+    cti_group='IIIA',
+    ovc='II',
+):
     """导出 KiCad 9+ 高压安全自定义规则（.kicad_dru），动态遍历 IEC 60664-1 唯一数据源全部边界。
 
     按行业最佳实践：绝不写入无条件的通用 clearance/edge_clearance 规则，
     避免静默覆盖板厂最小间距或高压 Net Class 间距！仅针对 HV Net Class 施加约束，
     且 creepage 约束限定 (layer outer) 仅作用于外层表面爬电。
     """
-    src = default_isolation_spacings()
+    src = default_isolation_spacings(
+        pollution_degree=pollution_degree, altitude_m=altitude_m, cti_group=cti_group, ovc=ovc
+    )
+    drv_ref = clearance_creepage_ref(
+        750,
+        pollution_degree=pollution_degree,
+        altitude_m=altitude_m,
+        cti_group=cti_group,
+        reinforced=True,
+        ovc=ovc,
+    )
+    src_with_drv = dict(src)
+    src_with_drv['DRV_ISO__LV_CTRL'] = drv_ref
     lines = [
         '(version 1)',
         f'# {project_note} — High-Voltage Creepage & Clearance Custom Rules (KiCad 9+ only)',
-        '# Source: IEC 60664-1:2020 Table F.1 / F.2 / F.4 / A.2 (PD2, CTI IIIa, <=2000m).',
+        f'# Source: IEC 60664-1:2020 Table F.1 / F.2 / F.4 / A.2 '
+        f'(PD{pollution_degree}, CTI {str(cti_group).upper()}, OVC {str(ovc).upper()}, {altitude_m:g}m).',
         '# NOTE: No unconditional fab-minimum clearance rule is written here so it never overrides',
         '#       Board Setup -> Constraints or Net Class clearances.',
-        '# Required Net Classes (matching rules.json): AC_IN, PRI_HV, SEC_HV, LV_CTRL, PE',
+        '# Required Net Classes (matching rules.json): AC_IN, PRI_HV, SEC_HV, DRV_ISO, LV_CTRL, PE',
         '# Disclaimer: Starting values only. Final creepage/clearance MUST be verified against',
         '#             IEC 61851 / GB/T 18487 / IEC 60664-1 with actual pollution degree & CTI.',
         '',
     ]
-    for pair_key, info in src.items():
+    for pair_key, info in src_with_drv.items():
         za, zb = pair_key.split('__', 1)
         ins_label = 'reinforced' if info['insulation_type'] == '加强绝缘' else 'basic'
         cond = f"(A.hasNetclass('{za}') && B.hasNetclass('{zb}')) || (A.hasNetclass('{zb}') && B.hasNetclass('{za}'))"

@@ -33,7 +33,7 @@ def _coord_fields(prefix, ticks):
     return fields
 
 
-def _pin_hot_ends(records):
+def _pin_hot_ends(records, port_points=None):
     pins = defaultdict(set)
     sym_map = {
         i: (
@@ -55,12 +55,19 @@ def _pin_hot_ends(records):
             pins[hot].add(PIN_SIDE[direction])
         elif rk == '18':
             px, py = _coord(row, 'LOCATION.X'), _coord(row, 'LOCATION.Y')
-            w = _scaled(row.get('WIDTH', 60))
+            w = _coord(row, 'WIDTH') if row.get('WIDTH') not in (None, '') else _scaled(60)
             style = int(float(row.get('STYLE', 0) or 0))
-            # STYLE 4–7 为纵向端口（与 design_ingest 的 RECORD=18 端点规则一致）
-            end = (px, py + w) if style in (4, 5, 6, 7) else (px + w, py)
-            pins[(px, py)].add('R')
-            pins[end].add('L')
+            # STYLE 4–7 为纵向端口：底端向上连出 ('U')、顶端向下连出 ('D')；横向端口为左 'R'、右 'L'。
+            if style in (4, 5, 6, 7):
+                pins[(px, py)].add('U')
+                pins[(px, py + w)].add('D')
+                if port_points is not None:
+                    port_points.update(((px, py), (px, py + w)))
+            else:
+                pins[(px, py)].add('R')
+                pins[(px + w, py)].add('L')
+                if port_points is not None:
+                    port_points.update(((px, py), (px + w, py)))
         elif rk == '16' and 'OWNERINDEX' in row:
             oi = int(row['OWNERINDEX']) + 1
             if oi in sym_map:
@@ -102,7 +109,8 @@ def tidy(records, warnings=None):
     groups = defaultdict(list)
     segments, vertices, diagonal_rows = [], set(), []
     junctions = set()
-    pins = _pin_hot_ends(records)
+    port_points = set()
+    pins = _pin_hot_ends(records, port_points)
     zero_length = []
     for row in records:
         if row.get('RECORD') == '29':
@@ -139,7 +147,7 @@ def tidy(records, warnings=None):
             # 导线在热端处保持端点，AD 直接按端点连接。
             pin_cuts.add(point)
             found |= pins[point]
-        if len(found) >= 3:
+        if len(found) >= 3 or (point in port_points and len(found) >= 2):
             branch_points.add(point)
 
     kept = [i for i, row in enumerate(records) if row.get('RECORD') not in ('27', '29')]

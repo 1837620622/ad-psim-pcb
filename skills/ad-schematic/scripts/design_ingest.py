@@ -240,10 +240,18 @@ def parse_protel_netlist(path):
                     ref_pin = parts[0]
                     if '-' in ref_pin:
                         ref, _, pin_no = ref_pin.rpartition('-')
-                        nets[net_name].append({'ref': ref, 'pin': pin_no, 'pin_name': '', 'electrical': 'passive'})
+                        _elec_kw = ('PASSIVE', 'IN', 'OUT', 'INPUT', 'OUTPUT', 'BIDIR', 'IO', 'PWR', 'POWER')
+                        pin_name = parts[1] if len(parts) >= 2 and parts[1].upper() not in _elec_kw else ''
+                        elec_raw = (
+                            parts[2]
+                            if len(parts) >= 3
+                            else (parts[1] if len(parts) >= 2 and not pin_name else 'passive')
+                        )
+                        elec = str(elec_raw or 'passive').lower()
+                        nets[net_name].append({'ref': ref, 'pin': pin_no, 'pin_name': pin_name, 'electrical': elec})
                         if ref in components:
                             components[ref]['pins'].append(
-                                {'number': pin_no, 'name': '', 'net': net_name, 'electrical': 'passive'}
+                                {'number': pin_no, 'name': pin_name, 'net': net_name, 'electrical': elec}
                             )
         i += 1
     return components, dict(nets)
@@ -274,11 +282,54 @@ def _norm_comp_params(params):
     }
 
 
+def _infer_kind(comp):
+    """为缺少显式 kind 的二进制/原生导出的器件补写标准 kind（供 review_engine 复用）。"""
+    kind = str(comp.get('kind', '') or '').strip().upper()
+    if kind:
+        return kind
+    lib = str(comp.get('lib_ref', '') or '').strip().upper()
+    if lib in (
+        'R',
+        'C',
+        'L',
+        'D',
+        'Q',
+        'Y',
+        'FUSE',
+        'MOV',
+        'RELAY',
+        'CONTACTOR',
+        'TRANSFORMER',
+        'HALL_SENSOR',
+        'ISO_DRIVER',
+        'OPTOCOUPLER',
+        'SIC_MOSFET',
+        'DIODE',
+    ):
+        return lib
+    val_mpn = f'{comp.get("value", "")} {comp.get("mpn", "")} {lib}'.upper()
+    if any(k in val_mpn for k in ('UCC217', 'ISO58', '1ED3', '1ED0', 'SI82')):
+        return 'ISO_DRIVER'
+    if 'C3M0' in val_mpn or 'SIC_MOSFET' in val_mpn:
+        return 'SIC_MOSFET'
+    if 'TRANSFORMER' in val_mpn:
+        return 'TRANSFORMER'
+    if 'OPTO' in val_mpn or 'TLP' in val_mpn or 'PC817' in val_mpn:
+        return 'OPTOCOUPLER'
+    if 'TMCS' in val_mpn or 'ACS7' in val_mpn or 'HALL' in val_mpn:
+        return 'HALL_SENSOR'
+    return ''
+
+
 def _enrich_component(comp):
     std = _norm_comp_params(comp.get('params'))
     for k, v in std.items():
         if v and not comp.get(k):
             comp[k] = v
+    if not comp.get('kind'):
+        inferred = _infer_kind(comp)
+        if inferred:
+            comp['kind'] = inferred
     return comp
 
 
@@ -303,7 +354,6 @@ def ingest_native_dump(dump_path):
             sheets.append({'index': int(parts[1]), 'path': parts[2], 'name': Path(parts[3]).stem, 'filename': parts[3]})
         elif tag == 'COMP' and len(parts) >= 7:
             _, fname, ref, lib_ref, fp, src_lib, desc = parts[:7]
-            key = (fname, ref)
             comp_obj = {
                 'ref': ref,
                 'sheet': Path(fname).stem,
@@ -316,8 +366,27 @@ def ingest_native_dump(dump_path):
                 'pins': [],
                 'location': None,
             }
-            comp_map[key] = comp_obj
+            comp_map[key := (fname, ref)] = comp_obj
             comp_by_ref.setdefault(ref, []).append(comp_obj)
+        elif tag == 'PIN' and len(parts) >= 5:
+            _, fname, ref, pin_no, pin_name = parts[:5]
+            elec = parts[5] if len(parts) >= 6 else '4'
+            elec_name = ELECTRICAL_NAMES.get(int(elec), 'passive') if elec.isdigit() else elec
+            key = (fname, ref)
+            if key in comp_map:
+                existing_pin = next(
+                    (p for p in comp_map[key]['pins'] if str(p.get('number', '')) == str(pin_no)),
+                    None,
+                )
+                if existing_pin is None:
+                    comp_map[key]['pins'].append(
+                        {'number': pin_no, 'name': pin_name, 'net': '', 'electrical': elec_name}
+                    )
+                else:
+                    if pin_name and not existing_pin.get('name'):
+                        existing_pin['name'] = pin_name
+                    if elec_name and existing_pin.get('electrical') in ('', 'passive'):
+                        existing_pin['electrical'] = elec_name
         elif tag == 'PARAM' and len(parts) >= 5:
             _, fname, ref, pname = parts[:4]
             pval = '|'.join(parts[4:])
@@ -337,7 +406,20 @@ def ingest_native_dump(dump_path):
                     {'ref': ref, 'pin': pin_no, 'pin_name': pin_name, 'electrical': elec_name, 'sheet': sheet_lbl}
                 )
                 for tgt in targets:
-                    tgt['pins'].append({'number': pin_no, 'name': pin_name, 'net': net_name, 'electrical': elec_name})
+                    existing_pin = next(
+                        (p for p in tgt['pins'] if str(p.get('number', '')) == str(pin_no)),
+                        None,
+                    )
+                    if existing_pin is None:
+                        tgt['pins'].append(
+                            {'number': pin_no, 'name': pin_name, 'net': net_name, 'electrical': elec_name}
+                        )
+                    else:
+                        existing_pin['net'] = net_name
+                        if pin_name and not existing_pin.get('name'):
+                            existing_pin['name'] = pin_name
+                        if elec_name and existing_pin.get('electrical') in ('', 'passive'):
+                            existing_pin['electrical'] = elec_name
             else:
                 nets[net_name].append(
                     {
@@ -350,9 +432,20 @@ def ingest_native_dump(dump_path):
                 )
                 key = (fname, ref)
                 if key in comp_map:
-                    comp_map[key]['pins'].append(
-                        {'number': pin_no, 'name': pin_name, 'net': net_name, 'electrical': elec_name}
+                    existing_pin = next(
+                        (p for p in comp_map[key]['pins'] if str(p.get('number', '')) == str(pin_no)),
+                        None,
                     )
+                    if existing_pin is None:
+                        comp_map[key]['pins'].append(
+                            {'number': pin_no, 'name': pin_name, 'net': net_name, 'electrical': elec_name}
+                        )
+                    else:
+                        existing_pin['net'] = net_name
+                        if pin_name and not existing_pin.get('name'):
+                            existing_pin['name'] = pin_name
+                        if elec_name and existing_pin.get('electrical') in ('', 'passive'):
+                            existing_pin['electrical'] = elec_name
         elif tag == 'ERC' and len(parts) >= 4:
             erc.append({'level': parts[1], 'descriptor': parts[2], 'detail': '|'.join(parts[3:])})
 
@@ -550,8 +643,14 @@ def _extract_schdoc_file(path):
             stack.extend(children.get(cidx, []))
         return out
 
-    # 合并同位号多部件器件，并严格按 CURRENTPARTID 与 DISPLAYMODE 过滤引脚
-    comp_by_ref = {}
+    # 仅合并同库且 CURRENTPARTID 互异的多部件实例；普通重复位号保留独立记录供审图告警
+    def _is_multipart_pair(existing, part_count, cur_part, lib_ref):
+        if not lib_ref or existing.get('lib_ref', '').upper() != lib_ref.upper():
+            return False
+        return cur_part not in existing.get('_part_ids', set())
+
+    comp_slots = []
+    comp_candidates_by_ref = defaultdict(list)
     pin_hot_map = defaultdict(list)
     hidden_pins = []
     all_pins = []
@@ -561,6 +660,7 @@ def _extract_schdoc_file(path):
         des_rec = next((r for r in desc if r.get('RECORD') == '34'), None)
         ref = (des_rec or {}).get('TEXT') or f'#{idx}'
         cur_part = _parse_int(rec.get('CURRENTPARTID', 1), 1)
+        part_count = _parse_int(rec.get('PARTCOUNT', 1), 1)
         disp_mode = _parse_int(rec.get('DISPLAYMODE', 0), 0)
         comp_type = str(rec.get('COMPONENTTYPE', '0')).strip()
         lib_ref = rec.get('LIBREFERENCE', '')
@@ -584,8 +684,14 @@ def _extract_schdoc_file(path):
             or 'NET_TIE' in lib_ref.upper()
             or str(params.get('Role', '')).upper() == 'NET_TIE'
         )
-        if ref not in comp_by_ref:
-            comp_by_ref[ref] = {
+        ref_key = ref.upper()
+        target_comp = None
+        for cand in comp_candidates_by_ref.get(ref_key, ()):
+            if _is_multipart_pair(cand, part_count, cur_part, lib_ref):
+                target_comp = cand
+                break
+        if target_comp is None:
+            target_comp = {
                 'ref': ref,
                 'sheet': sheet_name,
                 'lib_ref': lib_ref,
@@ -598,15 +704,21 @@ def _extract_schdoc_file(path):
                 'location': [round(float(rec.get('LOCATION.X', 0))), round(float(rec.get('LOCATION.Y', 0)))],
                 'is_net_tie': is_net_tie,
                 'dnp': _params_mark_dnp(params),
+                '_part_count': part_count,
+                '_part_ids': {cur_part},
             }
+            comp_slots.append(target_comp)
+            comp_candidates_by_ref[ref_key].append(target_comp)
         else:
-            comp_by_ref[ref]['params'].update(params)
-            if footprint and not comp_by_ref[ref]['footprint']:
-                comp_by_ref[ref]['footprint'] = footprint
+            target_comp['params'].update(params)
+            if footprint and not target_comp['footprint']:
+                target_comp['footprint'] = footprint
             if is_net_tie:
-                comp_by_ref[ref]['is_net_tie'] = True
+                target_comp['is_net_tie'] = True
             if _params_mark_dnp(params):
-                comp_by_ref[ref]['dnp'] = True
+                target_comp['dnp'] = True
+            target_comp['_part_count'] = max(target_comp['_part_count'], part_count)
+            target_comp['_part_ids'].add(cur_part)
 
         for r in desc:
             if r.get('RECORD') != '2':
@@ -622,7 +734,7 @@ def _extract_schdoc_file(path):
             elec = ELECTRICAL_NAMES.get(_parse_int(r.get('ELECTRICAL', 4), 4), 'passive')
             pnum = r.get('DESIGNATOR', '')
             # 多部件实例会携带 OWNERPARTID=0 公共引脚副本，同页按 (ref, pin_number) 去重
-            if any(p.get('number') == pnum and p.get('hidden') == is_hidden for p in comp_by_ref[ref]['pins']):
+            if any(p.get('number') == pnum and p.get('hidden') == is_hidden for p in target_comp['pins']):
                 continue
             pin_info = {
                 'number': pnum,
@@ -640,7 +752,7 @@ def _extract_schdoc_file(path):
             pin_idx = len(all_pins)
             pin_info['_idx'] = pin_idx
             all_pins.append(pin_info)
-            comp_by_ref[ref]['pins'].append(pin_info)
+            target_comp['pins'].append(pin_info)
             if is_hidden:
                 hidden_pins.append(pin_info)
             else:
@@ -1030,7 +1142,7 @@ def _extract_schdoc_file(path):
 
     # Net Tie 登记（保持两侧网络独立，绝不短接）
     net_ties = []
-    for comp in comp_by_ref.values():
+    for comp in comp_slots:
         if comp.get('is_net_tie'):
             tie_nets = sorted({p['net'] for p in comp['pins'] if p.get('net')})
             net_ties.append({'ref': comp['ref'], 'sheet': sheet_name, 'nets': tie_nets})
@@ -1042,7 +1154,7 @@ def _extract_schdoc_file(path):
         for node_key in bus_branch_members.get(broot, ()):
             lroot = uf.find(node_key)
             for lbl_name in root_meta.get(lroot, {}).get('labels', ()):
-                if lbl_name in allowed:
+                if lbl_name.upper() in {a.upper() for a in allowed}:
                     for bname_src in (lbl_name,):
                         bus_members_by_name[broot][bname_src].append(lroot)
     bus_port_members = defaultdict(dict)
@@ -1067,7 +1179,7 @@ def _extract_schdoc_file(path):
     local_roots_info = {r: {k: sorted(v) for k, v in info.items()} for r, info in root_meta.items()}
     return {
         'sheet': {'name': sheet_name, 'filename': Path(path).name, 'path': str(path)},
-        'components': [_enrich_component(c) for c in comp_by_ref.values()],
+        'components': [_enrich_component(c) for c in comp_slots],
         'nets': dict(sheet_nets),
         'sheet_symbols': list(sheet_symbols.values()),
         'ports': ports,
@@ -1163,10 +1275,13 @@ def ingest_schdoc_or_prj(target, bom_path=None):
             x_uf.union(members[0], lm)
 
     if effective_scope == 'Global':
+        global_all = defaultdict(list)
         for grp in (global_label_groups, flat_port_groups, offsheet_groups):
-            for members in grp.values():
-                for m in members[1:]:
-                    x_uf.union(members[0], m)
+            for nm_up, members in grp.items():
+                global_all[nm_up].extend(members)
+        for members in global_all.values():
+            for m in members[1:]:
+                x_uf.union(members[0], m)
     elif effective_scope == 'Flat':
         for grp in (flat_port_groups, offsheet_groups):
             for members in grp.values():
@@ -1250,7 +1365,7 @@ def ingest_schdoc_or_prj(target, bom_path=None):
 
     sheets = []
     components = []
-    comp_merged = {}
+    comp_merged = defaultdict(list)
     sheet_symbols = []
     all_ports = []
     all_no_erc = []
@@ -1286,19 +1401,39 @@ def ingest_schdoc_or_prj(target, bom_path=None):
                     }
                 )
             cref = comp.get('ref', '')
-            if cref and cref in comp_merged:
-                existing = comp_merged[cref]
-                seen_p = {p.get('number') for p in existing['pins']}
+            c_key = cref.upper()
+            c_pc = comp.get('_part_count', 1)
+            c_pids = set(comp.get('_part_ids') or ())
+            c_lib = comp.get('lib_ref', '').upper()
+            matched_mp = None
+            if cref:
+                for existing in comp_merged.get(c_key, ()):
+                    if (
+                        c_lib
+                        and existing.get('lib_ref', '').upper() == c_lib
+                        and c_pids
+                        and existing.get('_part_ids', set()).isdisjoint(c_pids)
+                    ):
+                        matched_mp = existing
+                        break
+            if matched_mp is not None:
+                seen_p = {p.get('number') for p in matched_mp['pins']}
                 for pin in comp['pins']:
                     if pin.get('number') not in seen_p:
-                        existing['pins'].append(pin)
+                        matched_mp['pins'].append(pin)
                         seen_p.add(pin.get('number'))
                 for k, v in (comp.get('params') or {}).items():
-                    existing.setdefault('params', {}).setdefault(k, v)
+                    matched_mp.setdefault('params', {}).setdefault(k, v)
+                matched_mp['_part_count'] = max(matched_mp.get('_part_count', 1), c_pc)
+                matched_mp.setdefault('_part_ids', set()).update(c_pids)
             else:
                 if cref:
-                    comp_merged[cref] = comp
+                    comp_merged[c_key].append(comp)
                 components.append(comp)
+
+    for comp in components:
+        comp.pop('_part_count', None)
+        comp.pop('_part_ids', None)
 
     if bom_path:
         bom = parse_bom(bom_path)

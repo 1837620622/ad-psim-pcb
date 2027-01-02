@@ -144,13 +144,27 @@ def ingest_kicad_net(path):
             nm_n = _find_one(f, 'name')
             if nm_n and len(nm_n) >= 2 and len(f) >= 3:
                 params[str(nm_n[1])] = str(f[-1])
+        # 兼容 KiCad 7/8/9 .net (version E) 直接写在 comp 下的 (property (name ...) (value ...)) 与 (dnp)
+        is_dnp = _find_one(c, 'dnp') is not None
+        for prop in _find_all(c, 'property'):
+            pn = _find_one(prop, 'name')
+            pv = _find_one(prop, 'value')
+            if pn and len(pn) >= 2:
+                pkey = str(pn[1])
+                pval = str(pv[1]) if pv and len(pv) >= 2 else ''
+                params.setdefault(pkey, pval)
+                if pkey.lower() in ('dnp', 'dni') and pval.lower() not in ('0', 'false', 'no', 'f'):
+                    is_dnp = True
         sp = _find_one(c, 'sheetpath')
         sheet = ''
         if sp:
             nms = _find_one(sp, 'names')
             if nms and len(nms) >= 2:
                 sheet = str(nms[1]).strip('/') or 'Root'
-        comp_map[ref] = _norm_comp(ref, sheet, lib_id, fp, val, params, [])
+        comp_obj = _norm_comp(ref, sheet, lib_id, fp, val, params, [])
+        if is_dnp:
+            comp_obj['dnp'] = True
+        comp_map[ref] = comp_obj
 
     nets = defaultdict(list)
     nets_node = _find_one(tree, 'nets') or []

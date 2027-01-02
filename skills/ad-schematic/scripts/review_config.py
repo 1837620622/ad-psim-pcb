@@ -150,8 +150,13 @@ def classify_net(net_name, cfg, explicit_domains=None, explicit_iso=None):
     if not name:
         return ('', 0.0, '', '')
     domains = cfg['voltage_domains']
-    dom = (explicit_domains or {}).get(name) or cfg.get('net_domains', {}).get(name)
-    iso = (explicit_iso or {}).get(name) or cfg.get('net_isolation', {}).get(name)
+    name_up = name.upper()
+    exp_dom = {str(k).upper(): v for k, v in (explicit_domains or {}).items()}
+    cfg_dom = {str(k).upper(): v for k, v in (cfg.get('net_domains') or {}).items()}
+    exp_iso = {str(k).upper(): v for k, v in (explicit_iso or {}).items()}
+    cfg_iso = {str(k).upper(): v for k, v in (cfg.get('net_isolation') or {}).items()}
+    dom = exp_dom.get(name_up) or cfg_dom.get(name_up)
+    iso = exp_iso.get(name_up) or cfg_iso.get(name_up)
     if dom and dom in domains:
         info = domains[dom]
         return (dom, float(info['voltage_v']), iso or info['isolation_zone'], info.get('net_class', dom))

@@ -1,6 +1,7 @@
 """AD PCB 命令行：环境检查、IPC-2152 载流/间距计算、规则包生成、审板与原理图一致性检查、预览与交付。"""
 
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -106,12 +107,19 @@ def export_pcb_native(ad_exe, pcb_path, folder, timeout=180.0):
                     raise RuntimeError('AD PCB 原生脚本失败：' + txt.strip())
                 if re.search(r'(?m)^Complete\r?$', txt):
                     break
-            if proc.poll() is not None and not status.exists():
+            if proc.poll() is not None and proc.returncode != 0 and not status.exists():
                 time.sleep(0.5)
                 if not status.exists():
                     raise RuntimeError(f'AD 进程已提前退出（exit={proc.returncode}），未写出 status.txt')
             time.sleep(0.25)
         else:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3.0)
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        proc.kill()
             raise TimeoutError('等待 AD PCB 导出超时')
         dump = folder / 'pcb-dump.txt'
         shutil.copy2(job / 'dump.txt', dump)
@@ -229,7 +237,7 @@ def main():
                 res['warnings'] = ir['warnings']
         elif cmd == 'review':
             from pcb_ingest import ingest_pcb_auto
-            from pcb_render import render_pcb_png, render_pcb_svg
+            from pcb_render import HAS_PIL, render_pcb_png, render_pcb_svg
             from pcb_review import export_pcb_review_reports, review_pcb
 
             ir = ingest_pcb_auto(args.target)
@@ -262,21 +270,26 @@ def main():
             files = export_pcb_review_reports(report, args.folder)
             factor, dpi = _png_options(args)
             svg = render_pcb_svg(ir, args.folder / 'pcb_review_preview.svg', review_report=report)
-            png = render_pcb_png(
-                ir,
-                args.folder / 'pcb_review_preview.png',
-                review_report=report,
-                dpi=dpi,
-                fourk=args.fourk,
-                factor=1.0 if args.fourk else factor,
-            )
             files['svg'] = svg['render']
-            files['png'] = png['render']
+            glyph_coverage = None
+            if HAS_PIL:
+                png = render_pcb_png(
+                    ir,
+                    args.folder / 'pcb_review_preview.png',
+                    review_report=report,
+                    dpi=dpi,
+                    fourk=args.fourk,
+                    factor=1.0 if args.fourk else factor,
+                )
+                files['png'] = png['render']
+                glyph_coverage = png.get('glyph_coverage')
+            else:
+                files['png'] = None
             res = {
                 'summary': report['summary'],
                 'reports': files,
                 'scope_statement': report['meta']['scope_statement'],
-                'glyph_coverage': png.get('glyph_coverage'),
+                'glyph_coverage': glyph_coverage,
             }
             failed = not report['summary']['passed']
         elif cmd == 'render':
@@ -286,7 +299,10 @@ def main():
             ir = ingest_pcb_auto(args.target)
             rev = json.loads(args.review_json.read_text(encoding='utf-8-sig')) if args.review_json else None
             factor, dpi = _png_options(args)
-            if args.output.suffix.lower() == '.svg':
+            out_sfx = args.output.suffix.lower()
+            if out_sfx not in ('.svg', '.png'):
+                raise ValueError(f'PCB 预览输出仅支持 .svg 或 .png（收到 {args.output.suffix or "无扩展名"}）')
+            if out_sfx == '.svg':
                 res = render_pcb_svg(ir, args.output, review_report=rev)
             else:
                 # PNG 默认 5 px/mm（与改动前一致），可按倍率或 --4k 放大
@@ -319,4 +335,5 @@ def main():
 
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8')
     raise SystemExit(main())

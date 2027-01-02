@@ -22,6 +22,17 @@ def build_sweep_cases(
     vac_list=DEFAULT_VAC, vout_list=DEFAULT_VOUT, load_list=DEFAULT_LOAD, p_max_w=7000.0, i_max_a=20.0, max_cases=None
 ):
     """生成完整工况矩阵列表，自动受最大输出电流 20A 限幅（如 200V 时最大 4kW）。"""
+    vac_list = list(vac_list or ())
+    vout_list = list(vout_list or ())
+    load_list = list(load_list or ())
+    if not vac_list or not vout_list or not load_list:
+        raise ValueError('扫参列表 vac_list / vout_list / load_list 均不能为空')
+    if any(float(v) <= 0 for v in vac_list) or any(float(v) <= 0 for v in vout_list):
+        raise ValueError('输入/输出电压工况须全部为正数')
+    if any(float(ld) <= 0 for ld in load_list):
+        raise ValueError('负载系数须全部为正数')
+    if max_cases is not None and int(max_cases) <= 0:
+        raise ValueError(f'max_cases 须为正整数：{max_cases}')
     cases = []
     idx = 1
     for vac in vac_list:
@@ -144,8 +155,12 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0, scale=None, fourk
     y_min = max(0.0, math.floor((min(ys) - 2.0) / 2.0) * 2.0)
     y_max = min(100.0, math.ceil((max(ys) + 1.5) / 1.0) * 1.0)
     if y_max <= y_min:
-        y_max = min(100.0, y_min + 10.0)
+        if y_min >= 90.0:
+            y_min = max(0.0, y_max - 10.0)
+        else:
+            y_max = min(100.0, y_min + 10.0)
     step_y = 2.0 if (y_max - y_min) <= 14 else (5.0 if (y_max - y_min) <= 30 else 10.0)
+    minor_y = 1.0 if step_y <= 5.0 else 2.5
 
     def sx(val):
         return ml + (val - x_min) / (x_max - x_min) * pw
@@ -230,12 +245,27 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0, scale=None, fourk
     xlabel = 'P_out (W) — 实际输出功率'
     ylabel = 'η (%) — 估算效率'
 
-    legend_items = [(vac_colors[vac], f'Vac = {vac:g} Vrms') for vac in vacs] + [(DERATED, '限幅降额点')]
+    has_derated = any(bool(r.get('input_derated')) for _, grp in series for r in grp)
+    legend_items = [(vac_colors[vac], f'Vac = {vac:g} Vrms') for vac, _grp in series]
+    if has_derated:
+        legend_items.append((DERATED, '限幅降额点'))
     leg_fs = 12.0
     leg_sw, leg_gap, leg_space = 22.0, 6.0, 24.0
-    leg_total = sum(leg_sw + leg_gap + _text_width(t, leg_fs) + leg_space for _, t in legend_items) - leg_space
-    leg_x = max(24.0, (w - leg_total) / 2)
-    leg_y = h - 24.0
+    leg_rows = []
+    cur_row, cur_w = [], 0.0
+    max_leg_w = w - 48.0
+    for item in legend_items:
+        iw = leg_sw + leg_gap + _text_width(item[1], leg_fs)
+        needed = iw if not cur_row else (leg_space + iw)
+        if cur_row and cur_w + needed > max_leg_w:
+            leg_rows.append((cur_row, cur_w))
+            cur_row, cur_w = [item], iw
+        else:
+            cur_row.append(item)
+            cur_w += needed
+    if cur_row:
+        leg_rows.append((cur_row, cur_w))
+    leg_y_start = h - 18.0 - (len(leg_rows) - 1) * 20.0
 
     # ---------------------------------------------------------------- SVG
     svg = [
@@ -281,7 +311,7 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0, scale=None, fourk
                 f'<text x="{ml - 9}" y="{py + 4:.1f}" fill="{TICK}" font-family="{SANS}" font-size="11" '
                 f'text-anchor="end">{yv:g}%</text>'
             )
-        yv += 1.0
+        yv += minor_y
     svg.append(
         f'<text x="{ml + pw / 2:.1f}" y="{mt + ph + 52}" fill="{AXIS}" font-family="{SANS}" font-size="13" '
         f'font-weight="bold" text-anchor="middle">{_xml_escape(xlabel)}</text>'
@@ -319,28 +349,30 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0, scale=None, fourk
             f'text-anchor="middle" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round" '
             f'paint-order="stroke">{_xml_escape(txt)}</text>'
         )
-    # 图例
-    item_x = leg_x
-    for col, txt in legend_items:
-        if txt == '限幅降额点':
+    # 图例（支持自动折行，仅显示本图实际系列）
+    for r_idx, (r_items, r_width) in enumerate(leg_rows):
+        item_x = max(24.0, (w - r_width) / 2)
+        leg_y = leg_y_start + r_idx * 20.0
+        for col, txt in r_items:
+            if txt == '限幅降额点':
+                svg.append(
+                    f'<circle cx="{item_x + leg_sw / 2:.1f}" cy="{leg_y:.1f}" r="5.2" fill="{col}" '
+                    f'stroke="{DERATED_EDGE}" stroke-width="1.4"/>'
+                )
+            else:
+                svg.append(
+                    f'<line x1="{item_x:.1f}" y1="{leg_y:.1f}" x2="{item_x + leg_sw:.1f}" y2="{leg_y:.1f}" '
+                    f'stroke="{col}" stroke-width="3"/>'
+                )
+                svg.append(
+                    f'<circle cx="{item_x + leg_sw / 2:.1f}" cy="{leg_y:.1f}" r="3.6" fill="#FFFFFF" '
+                    f'stroke="{col}" stroke-width="2"/>'
+                )
             svg.append(
-                f'<circle cx="{item_x + leg_sw / 2:.1f}" cy="{leg_y:.1f}" r="5.2" fill="{col}" '
-                f'stroke="{DERATED_EDGE}" stroke-width="1.4"/>'
+                f'<text x="{item_x + leg_sw + leg_gap:.1f}" y="{leg_y + 4:.1f}" fill="{INK}" font-family="{SANS}" '
+                f'font-size="{leg_fs:g}">{_xml_escape(txt)}</text>'
             )
-        else:
-            svg.append(
-                f'<line x1="{item_x:.1f}" y1="{leg_y:.1f}" x2="{item_x + leg_sw:.1f}" y2="{leg_y:.1f}" '
-                f'stroke="{col}" stroke-width="3"/>'
-            )
-            svg.append(
-                f'<circle cx="{item_x + leg_sw / 2:.1f}" cy="{leg_y:.1f}" r="3.6" fill="#FFFFFF" '
-                f'stroke="{col}" stroke-width="2"/>'
-            )
-        svg.append(
-            f'<text x="{item_x + leg_sw + leg_gap:.1f}" y="{leg_y + 4:.1f}" fill="{INK}" font-family="{SANS}" '
-            f'font-size="{leg_fs:g}">{_xml_escape(txt)}</text>'
-        )
-        item_x += leg_sw + leg_gap + _text_width(txt, leg_fs) + leg_space
+            item_x += leg_sw + leg_gap + _text_width(txt, leg_fs) + leg_space
     svg.append('</svg>')
     svg_path.write_text('\n'.join(svg), encoding='utf-8')
 
@@ -382,13 +414,14 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0, scale=None, fourk
         if major:
             dr.line([(ml - 5, py), (ml, py)], fill=AXIS, width=1)
             dr.text((ml - 9, py), f'{yv:g}%', fill=TICK, font=font(11), anchor='rm')
-        yv += 1.0
+        yv += minor_y
     dr.text((ml + pw / 2, mt + ph + 52), xlabel, fill=AXIS, font=font(13, xlabel), anchor='mm')
 
     def rotated_text(center, text, size, fill, angle=90, alpha=None):
         f = font(size, text)
-        tw = int((_text_width(text, size) + 12) * factor)
-        th = int((size * 1.5 + 10) * factor)
+        bbox = f.getbbox(text) if hasattr(f, 'getbbox') else (0, 0, int(_text_width(text, size)), int(size * 1.4))
+        tw = max(16, int((bbox[2] - bbox[0]) + 24 * factor))
+        th = max(16, int((bbox[3] - bbox[1]) + 24 * factor))
         layer = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
         ImageDraw.Draw(layer).text((tw / 2, th / 2), text, fill=fill, font=f, anchor='mm')
         turned = layer.rotate(angle, expand=True, resample=Image.BICUBIC)
@@ -431,27 +464,86 @@ def _render_efficiency_plot(results, out_dir, i_in_max_a=32.0, scale=None, fourk
             stroke_width=2,
             stroke_fill='#FFFFFF',
         )
-    item_x = leg_x
-    for col, txt in legend_items:
-        if txt == '限幅降额点':
-            dr.ellipse(
-                [item_x + leg_sw / 2 - 5.2, leg_y - 5.2, item_x + leg_sw / 2 + 5.2, leg_y + 5.2],
-                fill=col,
-                outline=DERATED_EDGE,
-                width=2,
-            )
-        else:
-            dr.line([(item_x, leg_y), (item_x + leg_sw, leg_y)], fill=col, width=3)
-            dr.ellipse(
-                [item_x + leg_sw / 2 - 3.6, leg_y - 3.6, item_x + leg_sw / 2 + 3.6, leg_y + 3.6],
-                fill='#FFFFFF',
-                outline=col,
-                width=2,
-            )
-        dr.text((item_x + leg_sw + leg_gap, leg_y), txt, fill=INK, font=font(leg_fs, txt), anchor='lm')
-        item_x += leg_sw + leg_gap + _text_width(txt, leg_fs) + leg_space
-    img.save(png_path, dpi=(dpi, dpi))
+    for r_idx, (r_items, r_width) in enumerate(leg_rows):
+        item_x = max(24.0, (w - r_width) / 2)
+        leg_y = leg_y_start + r_idx * 20.0
+        for col, txt in r_items:
+            if txt == '限幅降额点':
+                dr.ellipse(
+                    [item_x + leg_sw / 2 - 5.2, leg_y - 5.2, item_x + leg_sw / 2 + 5.2, leg_y + 5.2],
+                    fill=col,
+                    outline=DERATED_EDGE,
+                    width=2,
+                )
+            else:
+                dr.line([(item_x, leg_y), (item_x + leg_sw, leg_y)], fill=col, width=3)
+                dr.ellipse(
+                    [item_x + leg_sw / 2 - 3.6, leg_y - 3.6, item_x + leg_sw / 2 + 3.6, leg_y + 3.6],
+                    fill='#FFFFFF',
+                    outline=col,
+                    width=2,
+                )
+            dr.text((item_x + leg_sw + leg_gap, leg_y), txt, fill=INK, font=font(leg_fs, txt), anchor='lm')
+            item_x += leg_sw + leg_gap + _text_width(txt, leg_fs) + leg_space
+    from PIL import PngImagePlugin
+
+    png_info = PngImagePlugin.PngInfo()
+    png_info.add_text('Source', f'ad-psim-pcb analytical estimate (NOT PSIM simulation), {len(results)} cases')
+    img.save(png_path, pnginfo=png_info, dpi=(dpi, dpi))
     return str(png_path), audit.report('效率图')
+
+
+def _normalize_sweep_loss_params(raw_params):
+    """兼容扁平 loss_params 与 params-7kw.json 嵌套结构；未知顶层键记录到 warnings。"""
+    if not isinstance(raw_params, dict):
+        return None, []
+    flat_known = {
+        'pf_est',
+        'p_aux_w',
+        'p_fan_w',
+        'p_drv_w',
+        'p_sense_w',
+        'r_emi_ohm',
+        'r_lf_ohm',
+        'esr_bus_ohm',
+        'rds_on_pfc_hf_ohm',
+        'rds_on_cllc_pri_ohm',
+        'rds_on_cllc_sec_sr_ohm',
+        'fsw_pfc_hz',
+        'fsw_cllc_hz',
+        't_ambient_c',
+        'r_th_jc',
+        'r_th_cs',
+        'r_th_sa',
+        'q_g_nc',
+        'v_drv_span',
+        'c_oss_pf',
+    }
+    nested_keys = {'spec', 'pfc', 'cllc', 'loss_params', 'losses', 'thermal', 'meta', 'name', 'notes', 'description'}
+    extracted = {}
+    warnings = []
+    if isinstance(raw_params.get('loss_params'), dict):
+        extracted.update(raw_params['loss_params'])
+    if isinstance(raw_params.get('losses'), dict):
+        extracted.update(raw_params['losses'])
+    if isinstance(raw_params.get('pfc'), dict):
+        pfc = raw_params['pfc']
+        if 'fsw_hz' in pfc:
+            extracted.setdefault('fsw_pfc_hz', pfc['fsw_hz'])
+        if 'fsw_min_hz' in pfc and 'fsw_pfc_hz' not in extracted:
+            extracted.setdefault('fsw_pfc_hz', pfc['fsw_min_hz'])
+    if isinstance(raw_params.get('cllc'), dict):
+        cllc = raw_params['cllc']
+        if 'f_r_hz' in cllc:
+            extracted.setdefault('fsw_cllc_hz', cllc['f_r_hz'])
+        if 'fr_hz' in cllc:
+            extracted.setdefault('fsw_cllc_hz', cllc['fr_hz'])
+    for k, v in raw_params.items():
+        if k in flat_known:
+            extracted[k] = v
+        elif k not in nested_keys:
+            warnings.append(f'未识别的扫参参数键：{k}')
+    return (extracted or None), warnings
 
 
 def run_sweep_matrix(
@@ -473,6 +565,7 @@ def run_sweep_matrix(
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     cases = build_sweep_cases(vac_list, vout_list, load_list, max_cases=max_cases)
+    norm_loss_params, param_warnings = _normalize_sweep_loss_params(loss_params)
 
     native_mode = False
     sim_api = None
@@ -487,7 +580,7 @@ def run_sweep_matrix(
             native_mode = False
 
     results = []
-    pf_est = float((loss_params or {}).get('pf_est', 0.99))
+    pf_est = float((norm_loss_params or {}).get('pf_est', 0.99))
     for c in cases:
         row = dict(c)
         p_req = float(c['p_out_w'])
@@ -496,7 +589,7 @@ def run_sweep_matrix(
         # 单相输入电流限幅（默认 32A）：固定点迭代至 Iin <= i_in_max_a
         for _ in range(4):
             loss = summarize_charger_7kw_losses(
-                p_out_w=p_actual, v_ac_rms=c['vac_rms'], v_bus=450.0, v_out=c['vout_v'], loss_params=loss_params
+                p_out_w=p_actual, v_ac_rms=c['vac_rms'], v_bus=450.0, v_out=c['vout_v'], loss_params=norm_loss_params
             )
             p_in_est = p_actual + loss['totals_w']['total_loss_est']
             i_in_rms = p_in_est / max(c['vac_rms'] * pf_est, 1.0)
@@ -507,7 +600,7 @@ def run_sweep_matrix(
             else:
                 break
         loss = summarize_charger_7kw_losses(
-            p_out_w=p_actual, v_ac_rms=c['vac_rms'], v_bus=450.0, v_out=c['vout_v'], loss_params=loss_params
+            p_out_w=p_actual, v_ac_rms=c['vac_rms'], v_bus=450.0, v_out=c['vout_v'], loss_params=norm_loss_params
         )
         i_in_rms = (p_actual + loss['totals_w']['total_loss_est']) / max(c['vac_rms'] * pf_est, 1.0)
         i_in_rms = min(i_in_rms, i_in_max_a)
@@ -640,6 +733,7 @@ def run_sweep_matrix(
         'xlsx': str(xlsx_path),
         'efficiency_plot': eff_plot,
         'glyph_coverage': glyph_coverage,
+        'warnings': param_warnings,
         'results': results,
     }
     json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

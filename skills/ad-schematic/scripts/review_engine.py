@@ -31,7 +31,10 @@ def _parse_rating(text, unit_char):
             return float(mf.group(1)) / float(mf.group(2))
     unit_pat = f'[{unit_char.lower()}{unit_char.upper()}]'
     m = re.search(
-        rf'(\d+(?:\.\d+)?)\s*([uµμmkKM]?)\s*{unit_pat}(?:[dD][cC]|[aA][cC]|[rR][mM][sS]|[pP][kK]|[wW])?(?![A-Za-z])', s
+        rf'(\d+(?:\.\d+)?)\s*([uµμmkKM]?)\s*{unit_pat}'
+        rf'(?:[dD][cC]|[aA][cC]|[rR][mM][sS]|[pP][kK]|[dD][sS]|[rR][rR][mM]|[cC][eE][sS]|[mM][aA][xX]|[nN][oO][mM]|[wW])?'
+        rf'(?![A-Za-z])',
+        s,
     )
     if not m:
         m2 = re.fullmatch(r'(\d+(?:\.\d+)?)', s)
@@ -213,16 +216,31 @@ def _is_power_pin(comp, pin):
     return False
 
 
-def _propagation_edges(comp, max_pass_res_ohm=10.0):
-    """返回单个器件内部允许电压域传播的引脚对（分压电阻/变压器/隔离器件/电容处阻断）。"""
-    ct = _comp_type(comp)
+def _is_iso_driver(comp):
+    """统一识别隔离栅极驱动芯片（兼容 kind / lib_ref / role / mpn / value）。"""
     kind = str(comp.get('kind', '')).upper()
+    lib = str(comp.get('lib_ref', '')).upper()
+    role = str(comp.get('role', '')).upper()
+    mpn = str(comp.get('mpn', '')).upper()
+    val = str(comp.get('value', '')).upper()
+    ref = str(comp.get('ref', '')).upper()
+    if kind == 'ISO_DRIVER' or lib == 'ISO_DRIVER' or role in ('ISO_DRIVER', 'DRIVER'):
+        return True
+    if 'DRV' in lib or bool(re.match(r'^DRV', ref)):
+        return True
+    return any(k in mpn or k in val for k in ('UCC217', 'UCC21', 'ISO58', '1ED3', '1ED0', 'SI82'))
+
+
+def _propagation_edges(comp, max_pass_res_ohm=10.0):
+    """返回单个器件内部允许电压域传播的引脚对（分压电阻/变压器/隔离器件/电容/DESAT二极管处阻断）。"""
+    ct = _comp_type(comp)
+    kind = str(comp.get('kind', '') or comp.get('lib_ref', '')).upper()
     role = str(comp.get('role', '')).upper()
     pins = [p for p in comp.get('pins', []) if p.get('net')]
     if len(pins) < 2:
         return []
-    # 隔离器件、变压器、Y 电容、普通电容处阻断
-    if role in ('Y_CAP', 'ISOLATOR', 'TRANSFORMER', 'ISO_PSU', 'NEG_SUPPLY') or kind in (
+    # 隔离器件、变压器、Y 电容、普通电容与 DESAT 高压阻塞二极管处阻断反向域传播
+    if role in ('Y_CAP', 'ISOLATOR', 'TRANSFORMER', 'ISO_PSU', 'NEG_SUPPLY', 'DESAT_DIODE') or kind in (
         'TRANSFORMER',
         'ISO_DRIVER',
         'OPTOCOUPLER',
@@ -781,15 +799,29 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                     # 高压电阻：沿中间仅连接电阻的真正串联链核查总降额耐压（并联或单颗直挂必报）
                     if vr * factor < max_v:
 
-                        def _has_power_tap(n_name):
-                            return any(
-                                m['ref'] in comp_by_ref
-                                and _comp_type(comp_by_ref[m['ref']]) in ('mosfet', 'diode', 'source', 'inductor')
-                                for m in nets.get(n_name, [])
+                        def _is_series_node(n_name):
+                            members_n = nets.get(n_name, [])
+                            res_cnt = 0
+                            for mn in members_n:
+                                mc_n = comp_by_ref.get(mn['ref'])
+                                if not mc_n:
+                                    continue
+                                mct = _comp_type(mc_n)
+                                if mct == 'res':
+                                    res_cnt += 1
+                                elif mct in ('mosfet', 'diode', 'ind', 'cap', 'transformer', 'relay', 'fuse', 'conn'):
+                                    return False
+                            # 串联中间节点必须恰好连接 2 颗电阻（允许额外挂高阻 ADC/运放/隔离放大器感测脚）
+                            if res_cnt != 2:
+                                return False
+                            _bad_mid = (
+                                r'(?:^|_)(?:GND|PGND|DGND|AGND|HV_BUS|VOUT_P|VOUT_N|'
+                                r'VOUT_INT|AC_L|AC_N|PFC_SW|PRI_SW|SEC_SW|VCC|VDD)(?:$|_)'
                             )
+                            return not re.search(_bad_mid, n_name.upper())
 
                         chain_refs = {ref}
-                        frontier_r = [pn for pn in pin_nets if not _has_power_tap(pn)]
+                        frontier_r = [pn for pn in pin_nets if _is_series_node(pn)]
                         chain_ok = False
                         seen_r_nets = set()
                         while frontier_r:
@@ -797,7 +829,7 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                             if rn in seen_r_nets:
                                 continue
                             seen_r_nets.add(rn)
-                            if _has_power_tap(rn):
+                            if not _is_series_node(rn):
                                 continue
                             members_r = nets.get(rn, [])
                             for m in members_r:
@@ -808,12 +840,11 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                                 if _comp_type(mc) != 'res':
                                     continue
                                 m_nets = {p.get('net', '') for p in mc.get('pins', []) if p.get('net')}
-                                # 若另一颗电阻的两脚网络与当前电阻完全相同，说明是并联而非串联
                                 if m_nets == set(pin_nets):
                                     continue
                                 chain_refs.add(mr)
                                 for mn in m_nets:
-                                    if mn != rn and mn not in seen_r_nets and not _has_power_tap(mn):
+                                    if mn != rn and mn not in seen_r_nets and _is_series_node(mn):
                                         frontier_r.append(mn)
                         if len(chain_refs) >= 2:
                             total_vr_derated = 0.0
@@ -1095,14 +1126,7 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
                     if not c or c is q:
                         continue
                     ct = _comp_type(c)
-                    is_drv = (
-                        str(c.get('kind', '')).upper() == 'ISO_DRIVER'
-                        or 'DRV' in str(c.get('lib_ref', '')).upper()
-                        or bool(re.match(r'^DRV', str(c.get('ref', '')).upper()))
-                        or 'UCC217' in str(c.get('mpn', '')).upper()
-                        or 'ISO58' in str(c.get('mpn', '')).upper()
-                        or '1ED' in str(c.get('mpn', '')).upper()
-                    )
+                    is_drv = _is_iso_driver(c)
                     if is_drv:
                         drv_comp = c
                     elif ct == 'res':
@@ -1128,11 +1152,7 @@ def review_design(design_ir, *, config_path=None, params_doc=None):
         if drv_comp is None and ks_net:
             for m in nets.get(ks_net, []):
                 c = comp_by_ref.get(m['ref'])
-                if c and (
-                    str(c.get('kind', '')).upper() == 'ISO_DRIVER'
-                    or 'UCC217' in str(c.get('mpn', '')).upper()
-                    or 'ISO58' in str(c.get('mpn', '')).upper()
-                ):
+                if c and _is_iso_driver(c):
                     drv_comp = c
                     break
 

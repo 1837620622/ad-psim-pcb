@@ -70,7 +70,7 @@ def nets(plan):
             if t == 'GROUND':
                 grounds.append(p)
         if t == 'LABEL' and element.get('name') and pts:
-            nm = element['name']
+            nm = str(element['name']).upper()
             if nm in labels:
                 union(labels[nm], pts[0])
             else:

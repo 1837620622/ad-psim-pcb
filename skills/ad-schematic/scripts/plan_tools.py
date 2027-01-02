@@ -316,9 +316,11 @@ def _rename_refs(plan, old, new):
         return value
 
     plan['wires'] = [[swap(p) for p in wire] for wire in plan.get('wires', [])]
-    for key in ('labels', 'power_ports'):
+    for key in ('labels', 'power_ports', 'ports'):
         for item in plan.get(key, []):
             item['at'] = swap(item['at'])
+    if 'junctions' in plan:
+        plan['junctions'] = [swap(p) for p in plan['junctions']]
     if 'pin_map' in plan:
         plan['pin_map'] = {swap(k): v for k, v in plan['pin_map'].items()}
 
@@ -353,7 +355,7 @@ def apply_edits(plan, operations):
             plan['wires'] = [
                 w for w in plan.get('wires', []) if not any(isinstance(p, str) and p.startswith(prefix) for p in w)
             ]
-            for key in ('labels', 'power_ports'):
+            for key in ('labels', 'power_ports', 'ports'):
                 if key in plan:
                     plan[key] = [i for i in plan[key] if not (isinstance(i['at'], str) and i['at'].startswith(prefix))]
             if 'pin_map' in plan:
@@ -522,11 +524,20 @@ def _shift_all(plan, dx, dy):
     for part in plan.get('parts', []):
         _move_part(part, dx, dy)
     plan['wires'] = [[_shift(p, dx, dy) for p in wire] for wire in plan.get('wires', [])]
-    for key in ('labels', 'power_ports', 'texts'):
+    for key in ('labels', 'power_ports', 'ports', 'texts'):
         for item in plan.get(key, []):
-            item['at'] = _shift(item['at'], dx, dy)
+            if isinstance(item.get('at'), (list, tuple)):
+                item['at'] = _shift(item['at'], dx, dy)
+    for sym in plan.get('sheet_symbols', []):
+        if isinstance(sym.get('rect'), (list, tuple)) and len(sym['rect']) == 4:
+            x1, y1, x2, y2 = sym['rect']
+            sym['rect'] = [x1 + dx, y1 + dy, x2 + dx, y2 + dy]
+    for note in plan.get('notes', []):
+        if isinstance(note.get('rect'), (list, tuple)) and len(note['rect']) == 4:
+            x1, y1, x2, y2 = note['rect']
+            note['rect'] = [x1 + dx, y1 + dy, x2 + dx, y2 + dy]
     if 'junctions' in plan:
-        plan['junctions'] = [_shift(p, dx, dy) for p in plan['junctions']]
+        plan['junctions'] = [_shift(p, dx, dy) if isinstance(p, (list, tuple)) else p for p in plan['junctions']]
 
 
 def _fit_canvas(plan, margin):

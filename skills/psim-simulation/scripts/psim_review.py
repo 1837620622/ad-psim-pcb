@@ -198,12 +198,19 @@ def review_psim_plan(plan, *, waveform_csv=None, max_fsw_hz=120000.0):
                 '脚本判',
                 'PSIM_FLOATING_PIN',
             )
-    # 孤立同名 LABEL 检查（仅出现一次且只挂接一个引脚）
+    # 孤立同名 LABEL 检查（按 .upper() 归并与 psim_plan.port_nets 对齐）
+    label_name_counts = {}
+    for el in elements:
+        if kind(el) == 'LABEL' and el.get('name'):
+            uk = str(el['name']).upper()
+            label_name_counts[uk] = label_name_counts.get(uk, 0) + 1
+    seen_orphan_labels = set()
     for el in elements:
         if kind(el) == 'LABEL' and el.get('name'):
             nm = el['name']
-            same_name = sum(1 for x in elements if kind(x) == 'LABEL' and x.get('name') == nm)
-            if same_name < 2:
+            uk = str(nm).upper()
+            if label_name_counts.get(uk, 0) < 2 and uk not in seen_orphan_labels:
+                seen_orphan_labels.add(uk)
                 add(
                     '建议',
                     '1.连接',
@@ -214,18 +221,21 @@ def review_psim_plan(plan, *, waveform_csv=None, max_fsw_hz=120000.0):
                     '脚本判',
                     'PSIM_ORPHAN_LABEL',
                 )
-    # 二端无源/电源元件自身短接检查
-    pin_to_net_id = {}
-    for _nid, members in nets.items():
-        for m in members:
-            pin_to_net_id[m] = _nid
+    # 二端无源/电源元件自身短接检查（对齐 psim_plan.port_nets 的 f'{t}:{nm}#{idx}.{port}' 键格式）
+    elem_counts = {}
     for el in elements:
         t = kind(el)
-        if t in ('R', 'C', 'L', 'VDC', 'VSIN', 'DIODE') and el.get('name'):
-            nm = el['name']
-            n0 = pin_to_net_id.get(f'{nm}:0')
-            n1 = pin_to_net_id.get(f'{nm}:1')
-            if n0 and n1 and n0 == n1:
+        if t == 'WIRE':
+            continue
+        nm = el.get('name', '')
+        prefix = f'{t}:{nm}'
+        elem_counts[prefix] = elem_counts.get(prefix, 0) + 1
+        idx = elem_counts[prefix]
+        if t in ('R', 'C', 'L', 'VDC', 'VSIN', 'DIODE') and nm:
+            p1_key = f'{prefix}#{idx}.1'
+            p2_key = f'{prefix}#{idx}.2'
+            m1 = nets.get(p1_key)
+            if m1 and p2_key in m1:
                 add(
                     '必改',
                     '1.连接',

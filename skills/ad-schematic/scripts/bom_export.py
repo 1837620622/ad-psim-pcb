@@ -63,7 +63,7 @@ def check_bom_completeness(parts):
                 }
             )
             continue
-        refs[ref].append(part.get('sheet', ''))
+        refs[ref.upper()].append(part.get('sheet', ''))
         if _is_dnp(part):
             continue
         missing = []

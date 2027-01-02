@@ -14,10 +14,11 @@ Var
     Param : IParameter;
     Net : INet;
     NetPin : INetItem;
+    CompPin : INetItem;
     Violation : IViolation;
     Inputs, OutLines, TraceLog, FailLines : TStringList;
     Requested, LevelText, FpText, SrcLibText, DescText : String;
-    I, J, K, L : Integer;
+    I, J, K, L, PinCnt : Integer;
     Ok, Found : Boolean;
     Cancelled : LongBool;
     ServerDoc : IServerDocument;
@@ -118,6 +119,20 @@ Begin
                                         CleanField(Comp.DM_PhysicalDesignator) + '|' +
                                         CleanField(Param.DM_Name) + '|' +
                                         CleanField(Param.DM_Value)
+                                    );
+                                End;
+                                PinCnt := 0;
+                                Try PinCnt := Comp.DM_PinCount; Except End;
+                                For L := 0 To PinCnt - 1 Do
+                                Begin
+                                    CompPin := Nil;
+                                    Try CompPin := Comp.DM_Pins(L); Except End;
+                                    If CompPin = Nil Then Continue;
+                                    OutLines.Add(
+                                        'PIN|' + CleanField(NativeDoc.DM_FileName) + '|' +
+                                        CleanField(Comp.DM_PhysicalDesignator) + '|' +
+                                        CleanField(CompPin.DM_PinNumber) + '|' +
+                                        CleanField(CompPin.DM_PinName) + '|4|'
                                     );
                                 End;
                             End;

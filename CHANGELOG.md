@@ -1,5 +1,40 @@
 # 更新记录 / Changelog
 
+## [2.7.0] - 2027-01-02
+
+### 全仓第六轮深度审计修复（字体 / 渲染 / AD / PCB / PSIM / 交付 / CLI / CI）
+
+- **交付与参数同步（共享脚本）**：
+  - `deliver.py`：补禁 `.7z`/`.rar`/`.tar`/`.gz`/`.tgz`/`.bz2`/`.xz` 压缩包；将 `PROCESS_DIRS`、`PROCESS_MARKS` 与草图/未定稿报告（`DRAFT_MARKS`）提前到 `--include` 之前拦截；`REPORT_DOCS` 排除草稿；默认名称将 `.` 规范化为 `_` 并拒绝 Windows 保留设备名；校验交付目标非软链/联接点且非普通文件。
+  - `params_sync.py`：`parse_si()` 统一 `\u2126` → `Ω`、支持 `meg`/`MEG`、空白合并支持大小写无关 `DC`/`AC`/`RMS`/`PK` 与 `W`/`s`/`C` 及 `± ; %` 分隔；`compare_params_with_design()` 匝比优先 `n=` 与冒号 `a:b` 并排除电气单位斜杠误判。
+- **内置字体、缺字审计与渲染安全（共享脚本）**：
+  - `font_support.py`：`bundled_font_path()` 支持 `AD_PSIM_FONT_PATH` 与用户级回退；`glyph_missing()` 捕获 `UnicodeError` 并缓存 `NOTDEF_PROBE`；`_unique_chars()` 过滤 C1/零宽控制符并在报警中附 `U+XXXX`；`_file_fonts()` 探测 `.ttc` 前 5 个子字面；`GlyphAudit` 区分 `BytesIO` 为 `pillow-default` 并新增 `checked` 字段（保留 `bundled_font`）。
+  - `canvas.py`：`SVG_FAMILIES['serif'/'mono']` 补 `'Source Han Sans SC'` 与简体回退，`FACES['sans']` 补 `DejaVu Sans`；新增 `_prefer_bundled_if_missing()`；`Resvg` 修复 `skip_system_fonts=True` 记为 `explicit` 且始终缓存并校验字体路径；`Raster`/`Gdi` 规范化 `rotation %= 4`、`Gdi` 保存 `background`；新增 `MAX_PNG_SIDE_PX=16384`、`MAX_PNG_PIXELS=64_000_000` 与 `out_w < 64` 校验防 OOM/除零。
+- **AD 原理图与 7kW 样例资产**：
+  - `schdoc.py`：`read_compound` 小于 512 字节报 `ValueError`；`encode()` 改为逐字段字节编码（普通字段恒 GBK，仅 `%UTF8%` 按 UTF-8 消除混合乱码）；`Sheet.save()` 读回失败删除半成品。
+  - `tidy_wires.py`：竖向 Port `STYLE 4-7` 读 `WIDTH_FRAC` 并按 `'U'`/`'D'` 计算方向；直通导线穿过 Port 端点时正常补打连接点。
+  - `render.py` / `native_ad.py` / `check_layout.py` / `kicad_ingest.py` / `compare_pin_nets.py` / `bom_export.py` / `review_config.py` / `plan_tools.py`：中文字体归类 `'sans'`、竖向 Port 绘制、标题栏钳位、`--scale` 有限正数校验、KiCad 7/8/9 `.net` 属性与 `(dnp)` 支持、大小写无关位号/域/对端检查、重命名/删除/平移覆盖全部记录类型。
+  - `design_ingest.py` / `review_engine.py`：`ingest_native_dump` 解析 `PIN|` 行并兼容 6/7 列 `NETPIN`；二进制与跨页合并仅合并同库且 `CURRENTPARTID` 互异的多部件实例，普通重复位号保留独立记录供 `DUPLICATE_DESIGNATOR` 告警；Protel 网表解析引脚名与电气类型；`_is_series_node` 严格限定节点电阻数 `==2` 并允许高阻感测脚、排除功率/储能/端子元件；新增 `_is_iso_driver` 与 `DESAT_DIODE` 阻断高压反传。
+  - `VerifyProject.pas` / `ExportSchematic.pas` / `ExportProject.pas`：补齐 `Try..Except`（无异常变量名），跳过非 `SCH` 文档并判空；`ExportProject.pas` 增补安全的 `PIN|` 行导出（AD 26.4.1 真机 11 秒导出 579/579 引脚；实测 `DM_PartId` 与 `DM_ElectricalType` 触发模态阻塞已移除，`NETPIN` 保持真机实证 6 列，`design_ingest.py` 兼容解析 6/7 列）。
+  - 7kW 样例：`good-plan.json` Top 页 `NOTE` 顶边由 `70` 降至 `60` 避开 `RECORD=33` 文件名；`faulty-plan.json` 清理 12 条指向缺失器件（`CD23`/`CD34`/`U8`/`C12`）的死导线锚点。
+- **AD / KiCad PCB 审板与渲染**：
+  - `kicad_pcb_ingest.py`：覆铜 `(zone ...)` 独立写入 `ir['copper_zones']`（过滤 `keepout`、遍历全部 `filled_polygon` 保留真实层名与 `polygons`），避免 `pcb_render.py` `KeyError: 'rect_mm'`；去网络名前导 `/`；封装尺寸下限由 `4.0mm` 改为 `0.4mm` 并补 `fp_poly`/`fp_circle`/`fp_arc` CrtYd；支持封装内 `Edge.Cuts`、圆弧离散闭合环路、斜槽/跑道槽/短槽（`>=4mm`）与 NPTH 椭圆槽孔，去外板框 `1.1` 魔数；`(arc ...)` 走线细分为多段并标 `from_arc: True`；小封装二极管不标功率 `diode`，隔离驱动标 `driver`。
+  - `pcb_review.py`：非法 `fab_preset` 抛 `ValueError`；统一 `_norm_net_for_match()`（去 `/` 取末段大写）；维度 2 支持覆铜内部 0mm 测距、最小槽宽门槛（PD2 `>=1.0mm` / PD3 `>=1.5mm`）与走线入槽检测，绕槽端距改用真实 `_point_to_seg_dist`；维度 3 纳入 `iso_psu` 与 `copper_zones`；维度 6 `_parse_ohms` 先保大小写识别 `'10mΩ 1% 3W'`/`'4m7'` 并沿电阻串联链传播整条分压链；维度 9 补覆铜板边距；维度 11 跳过圆弧离散段并调阈值 `<44.9°`；`_obb_overlap` 零面积返 `False`。
+  - `pcb_calc.py`：非法 `ovc`/`cti_group`/`u_imp_kv<=0` 抛 `ValueError`；`>12kV` 写超表告警；`export_kicad_dru()` 透传工况并补充 `DRV_ISO` 规则。
+  - `pcb_render.py` / `native_pcb.py` / `ExportPcb.pas` / `pcb_ingest.py`：渲染 `copper_zones`、PNG 旋转 Keepout 半透明合成、虚线圆环真实弧段、`bold + halo` 缩放修正、`fourk=True` 保持 `hidden_labels` 一致、散热带按实际 MOSFET 数量动态显示、斜槽标签旋转；`ExportPcb.pas` 增 `BBOX_ROTATED`、`INNER_COPPER`、`Comment.Text` 与 `Try..Finally BoardIterator_Destroy`；`pcb-good.json` 对齐 `AC_L_IN`。
+- **PSIM 仿真、审阅、波形与扫参**：
+  - `render.py`：按 `y_up=False` 修正 `_title_block()` 基线并钳位宽度，`_bounds()` 计入 `LABEL`，校验 `--scale`。
+  - `psim_review.py` / `presim.py`：按 `f'{t}:{nm}#{idx}.{port}'` 修复 `PSIM_SHORTED_ELEMENT` 死代码；`LABEL` 统一 `.upper()` 归并。
+  - `analyze_waveform.py`：`n_cycles < 1` 返回 `None` 拒报假 THD；恒零 `Vds` 返回 `zero_vds_signal`；单信号模式支持 `--gate`。
+  - `waveforms.py` / `sweep.py` / `native_psim.py`：无系统字体时西文与缺字回退内置 OTF、`columns=max(2, ...)`、Fortran `D`/`d` 指数按文本原文写入 Excel 防崩溃；扫参校验空/非正输入、水印按 `getbbox` 防裁、图例按实际系列折行、支持 `params-7kw.json` 嵌套结构并写 PNG `Source`；`sync-params` 补 `--ad-in`/`--ad-out`。
+- **CLI、安装器、MCP、CI 与文档**：
+  - `bin/cli.mjs` & `scripts/install_skills.py`：原子临时目录复制写 `MARKER` 后替换、`check` 改大小 + 流式 SHA-256；`mcp()` 拒多 `*-only`；`setup()` 输出 `kicad_cli`；默认分支自动检测 `~/.zcode`。
+  - 3 份 `mcp_tools.py`：保持 **48** 工具数不变，补齐 `scale`/`fourk`/`dpi`（`ad_preflight`/`pcb_review`/`pcb_render`/`psim_waveforms`/`psim_sweep`）与 `dry_run`（3 个 `*_deliver`）。
+  - `.github/workflows/checks.yml` & `release.yml`：补 `pcb/delivery` 检查、唯一 OTF/`LICENSE.txt`/3 份 `font_support.py`/`.claude-plugin/plugin.json`/`THIRD_PARTY_NOTICES.md`、`SKILL.md` `#v<version>`、`node bin/cli.mjs --version` 与 `markdownlint-cli2` 校验。
+  - 版本统一升 **`2.7.0`**（`package.json`、`.claude-plugin/plugin.json`、3 份 `mcp_server.py`、3 份 `SKILL.md`）；更新 `docs/preview-backends.md` 内置字体说明；新增 `tests/test_audit_fixes_v270.py`；`tests/test_tools.py` `SHARED` 补 `'font_support.py'`。
+
+- **工程红线声明**：保留全部 `LICENSE`、`THIRD_PARTY_NOTICES.md` 与历史章节；预检、审图、审板与离线估算通过均不等于可直接下单制板、投产或通过安规认证。
+
 ## [2.6.3] - 2027-01-02
 
 ### 打包体积改用约数表述

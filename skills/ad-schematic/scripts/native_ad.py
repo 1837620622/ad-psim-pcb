@@ -359,7 +359,7 @@ def _preview_options(target, records, scale, fourk, dpi):
     from render import NATIVE_LOOK
 
     if Path(target).suffix.lower() != '.png':
-        png_output_options(scale, fourk, dpi)
+        png_output_options(scale, False, dpi)
         return None, {}
     base_scale, options = pick_renderer(target, None, {}, NATIVE_LOOK)
     sx = base_scale[0] if isinstance(base_scale, (tuple, list)) else base_scale
@@ -375,11 +375,18 @@ def _preview_options(target, records, scale, fourk, dpi):
     return scaled, options
 
 
-def _render_preview(records, target, scale, fourk, dpi):
+def _render_preview(records, target, scale, fourk, dpi, title_info=None):
     from render import render_records
 
     png_scale, options = _preview_options(target, records, scale, fourk, dpi)
-    return render_records(records, target, png_scale, **options)
+    return render_records(
+        records,
+        target,
+        png_scale,
+        title_block=bool(title_info),
+        title_info=title_info,
+        **options,
+    )
 
 
 def preflight(plan, folder, require_bom=False, scale=None, fourk=False, dpi=96):
@@ -408,7 +415,8 @@ def preflight(plan, folder, require_bom=False, scale=None, fourk=False, dpi=96):
         blocking += [f'{e["code"]}: {e["message"]}' for e in bom_errors]
         total_errors = hier['errors'] + len(bom_errors)
         total_warnings = hier['warnings']
-        for s in plan['sheets']:
+        total_sheets = len(plan['sheets'])
+        for idx, s in enumerate(plan['sheets'], 1):
             one = dict(
                 s,
                 units=s.get('units', plan.get('units', '10mil')),
@@ -423,10 +431,16 @@ def preflight(plan, folder, require_bom=False, scale=None, fourk=False, dpi=96):
                 f'{s["name"]}/{f["code"]}: {f["message"]}' for f in lay['findings'] if f['severity'] == 'error'
             ]
             tp = folder / f'{s["name"]}.preview.png'
+            tinfo = {
+                'title': str(s.get('name', f'Sheet{idx}')),
+                'page': f'{idx} / {total_sheets}',
+                'design': str(name),
+                'rev': str(plan.get('revision', 'A')),
+            }
             try:
-                pv = _render_preview(sh.records, tp, scale, fourk, dpi)
+                pv = _render_preview(sh.records, tp, scale, fourk, dpi, title_info=tinfo)
             except (ImportError, RuntimeError):
-                pv = render_records(sh.records, tp.with_suffix('.svg'))
+                pv = render_records(sh.records, tp.with_suffix('.svg'), title_block=True, title_info=tinfo)
             previews.append(pv['render'])
             coverage_reports.append(pv.get('glyph_coverage'))
         return {
@@ -451,10 +465,16 @@ def preflight(plan, folder, require_bom=False, scale=None, fourk=False, dpi=96):
         if not part.get('footprint')
     ]
     target = folder / f'{name}.preview.png'
+    tinfo = {
+        'title': str(name),
+        'page': '1 / 1',
+        'design': str(name),
+        'rev': str(plan.get('revision', 'A')),
+    }
     try:
-        preview = _render_preview(sheet.records, target, scale, fourk, dpi)
+        preview = _render_preview(sheet.records, target, scale, fourk, dpi, title_info=tinfo)
     except (ImportError, RuntimeError):
-        preview = render_records(sheet.records, target.with_suffix('.svg'))
+        preview = render_records(sheet.records, target.with_suffix('.svg'), title_block=True, title_info=tinfo)
     counts = layout['summary']
     topology = not any(f['code'] == 'TOPOLOGY_MISMATCH' for f in layout['findings'])
     blocking = [f'{f["code"]}: {f["message"]}' for f in layout['findings'] if f['severity'] in ('error', 'warning')]
@@ -792,6 +812,8 @@ def export_project(ad_exe, project, folder, timeout):
     def stage_document(match):
         source = (project.parent / match.group(1).strip()).resolve()
         if not source.is_file():
+            if source.suffix.lower() != '.schdoc':
+                return match.group(0)
             raise FileNotFoundError(source)
         try:
             relative = source.relative_to(project.parent)
@@ -1186,6 +1208,8 @@ def main():
             from canvas import renderer_arguments
             from render import render_file
 
+            if args.scale is not None and (not math.isfinite(args.scale) or args.scale <= 0):
+                raise ValueError('--scale 须为有限正数')
             result = render_file(args.source, args.target, args.scale, **renderer_arguments(args))
         elif command == 'open':
             result = open_project(args.source, args.ad_exe)

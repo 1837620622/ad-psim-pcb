@@ -30,6 +30,7 @@ SHARED = (
     'canvas.py',
     'capture.py',
     'deliver.py',
+    'font_support.py',
     'mcp_server.py',
     'review_emf_text.py',
     'compare_results.py',

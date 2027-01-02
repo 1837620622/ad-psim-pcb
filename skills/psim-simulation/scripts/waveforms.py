@@ -189,8 +189,11 @@ def _as_cell(text, line):
     if len(text) > MAX_TEXT or CONTROL.search(text):
         raise ValueError(f'CSV 第 {line} 行有超过 Excel 字数上限或 XML 不允许的字符，无法原样写进 Excel')
     literal = text.strip()
-    if NUMBER.fullmatch(literal) and math.isfinite(float(literal)):
-        return 'n', literal.removeprefix('+')
+    if NUMBER.fullmatch(literal):
+        if 'd' in literal or 'D' in literal:
+            return 's', text
+        if math.isfinite(float(literal)):
+            return 'n', literal.removeprefix('+')
     return 's', text
 
 
@@ -511,6 +514,15 @@ def _fonts(size):
         except OSError:
             continue
     if 'sans' not in fonts:
+        for fallback in ('DejaVuSans.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'):
+            try:
+                fonts['sans'] = ImageFont.truetype(fallback, size)
+                break
+            except OSError:
+                continue
+    if 'sans' not in fonts and 'cjk' in fonts:
+        fonts['sans'] = fonts['cjk']
+    if 'sans' not in fonts:
         try:
             fonts['sans'] = ImageFont.load_default(size)
         except TypeError as error:  # Pillow 10.1 以前没有可缩放的默认字体，改画 SVG
@@ -520,7 +532,12 @@ def _fonts(size):
 
 
 def _pick(fonts, text):
-    return fonts['cjk'] if any(ord(ch) > 0x2E80 for ch in text) else fonts['sans']
+    s = str(text)
+    if any(ord(ch) > 0x2E80 for ch in s):
+        return fonts['cjk']
+    if fonts['cjk'] is not fonts['sans'] and font_support.glyph_missing(fonts['sans'], s):
+        return fonts['cjk']
+    return fonts['sans']
 
 
 def _draw_png(path, panels, axis, footer, factor=1.0, dpi=96):
@@ -679,22 +696,21 @@ def waveforms(
         old.unlink(missing_ok=True)
     footer = f'Data: {source.name}, {samples} samples. Each pixel column shows the min-max of its samples.'
     t_axis = _time_axis(first, last)
+    for signal in plotted:
+        if summary[signal]['min'] is None:
+            warnings.append(f'{signal} 在时间窗内没有数值')
     plot = None
     glyph_coverage = None
     for kind in ('png', 'svg'):
         if kind == 'png' and (svg or not _png_available()):
             continue
-        columns = round((WIDTH - LEFT - RIGHT) * SCALE * factor) if kind == 'png' else (WIDTH - LEFT - RIGHT)
+        columns = max(2, round((WIDTH - LEFT - RIGHT) * SCALE * factor)) if kind == 'png' else (WIDTH - LEFT - RIGHT)
         bins = _envelope(source, time, chosen[: len(plotted)], start, end, t_axis[0], t_axis[1], columns, encoding)
         _, boxes = _layout(len(plotted))
         panels = []
         for signal, cells, box in zip(plotted, bins, boxes):
             stat = summary[signal]
-            if stat['min'] is None:
-                warnings.append(f'{signal} 在时间窗内没有数值')
-                axis = _value_axis(0.0, 0.0)
-            else:
-                axis = _value_axis(stat['min'], stat['max'])
+            axis = _value_axis(0.0, 0.0) if stat['min'] is None else _value_axis(stat['min'], stat['max'])
             panels.append((signal, axis, _segments(cells, box, axis[0], axis[1])))
         plot = folder / f'{name}.{kind}'
         try:

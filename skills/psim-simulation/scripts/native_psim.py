@@ -921,8 +921,10 @@ def main():
     item = sub.add_parser('calc', help='生成 7kW 图腾柱 PFC + CLLC 设计计算书')
     item.add_argument('output', type=Path)
     item.add_argument('--spec', type=Path)
-    item = sub.add_parser('sync-params', help='从单一参数源 params.json 同步 PSIM / Simulink 参数文件')
+    item = sub.add_parser('sync-params', help='从单一参数源 params.json 同步 AD / PSIM / Simulink 参数文件')
     item.add_argument('params', type=Path)
+    item.add_argument('--ad-in', type=Path)
+    item.add_argument('--ad-out', type=Path)
     item.add_argument('--psim-out', type=Path)
     item.add_argument('--simulink-out', type=Path)
     sub.add_parser('version', help='原生 API 版本')
@@ -998,6 +1000,8 @@ def main():
             from canvas import renderer_arguments
             from render import render_file
 
+            if args.scale is not None and (not math.isfinite(args.scale) or args.scale <= 0):
+                raise ValueError(f'--scale 须为有限正数：{args.scale}')
             data = render_file(args.plan, args.target, args.scale, **renderer_arguments(args))
         elif command == 'preflight':
             data = preflight(read_json(args.plan), args.folder)
@@ -1095,6 +1099,8 @@ def main():
 
             data = sync_params(
                 read_json(args.params),
+                ad_plan_in=args.ad_in,
+                ad_plan_out=args.ad_out,
                 psim_txt_out=args.psim_out,
                 simulink_m_out=args.simulink_out,
             )

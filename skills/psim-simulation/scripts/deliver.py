@@ -61,6 +61,21 @@ PROCESS_SUFFIXES = {
     '.pas',
     '.log',
     '.zip',
+    '.7z',
+    '.rar',
+    '.tar',
+    '.gz',
+    '.tgz',
+    '.bz2',
+    '.xz',
+}
+_WIN_RESERVED_NAMES = {
+    'CON',
+    'PRN',
+    'AUX',
+    'NUL',
+    *(f'COM{i}' for i in range(1, 10)),
+    *(f'LPT{i}' for i in range(1, 10)),
 }
 # 调试草图与仿原生预览不交付。
 DRAFT_MARKS = ('draft', '.render', 'preview')
@@ -111,17 +126,29 @@ def _is_link_or_reparse(path):
     return False
 
 
+def _is_forbidden_process(path):
+    name = path.name.lower()
+    suffix = path.suffix.lower()
+    if suffix in PROCESS_SUFFIXES:
+        return True
+    if any(part.lower() in PROCESS_DIRS for part in path.parts[:-1]) or any(m in name for m in PROCESS_MARKS):
+        return True
+    return bool(
+        suffix in (DRAWINGS | set(REPORT_DOCS))
+        and name not in ALLOWED_DRAWING_NAMES
+        and any(mark in name for mark in DRAFT_MARKS)
+    )
+
+
 def classify(path, include=()):
     name = path.name.lower()
     if any(fnmatch.fnmatch(name, pattern) for pattern in SKIP_FILES):
         return 'skip'
-    suffix = path.suffix.lower()
-    if suffix in PROCESS_SUFFIXES:
+    if _is_forbidden_process(path):
         return 'archive'
     if _included(path, include):
         return 'deliver'
-    if any(part.lower() in PROCESS_DIRS for part in path.parts[:-1]) or any(m in name for m in PROCESS_MARKS):
-        return 'archive'
+    suffix = path.suffix.lower()
     if suffix in PROJECT or suffix in RESULTS:
         return 'deliver'
     if suffix in REPORT_DOCS and any(mark in name for mark in REPORT_DOC_MARKS):
@@ -163,19 +190,28 @@ def deliver(work, output, name=None, include=(), dry_run=False, archive=False, c
     work, output = Path(work).resolve(), Path(output).resolve()
     if not work.is_dir():
         raise ValueError(f'工作目录不存在：{work}')
-    name = name or work.name
-    if not re.fullmatch(r'[\w -]+', name) or name.strip(' .') != name or name in ('.', '..'):
-        raise ValueError('交付名称只能含字母、数字、中文、空格、下划线或短横线，不能含路径')
+    explicit_name = name is not None
+    if not explicit_name:
+        name = re.sub(r'[^\w -]+', '_', work.name).strip(' ._') or 'delivery'
+    if (
+        not re.fullmatch(r'[\w -]+', name)
+        or name.strip(' .') != name
+        or name in ('.', '..')
+        or name.split('.', 1)[0].upper() in _WIN_RESERVED_NAMES
+    ):
+        raise ValueError('交付名称只能含字母、数字、中文、空格、下划线或短横线，且不能为保留设备名或含路径')
     target, archive_folder = output / name, output / f'{name}-archive'
     folders = (target, archive_folder) if archive else (target,)
     for folder in folders:
+        if _is_link_or_reparse(folder):
+            raise ValueError(f'交付目标不能为软链接或目录联接：{folder}')
         if folder.resolve().parent != output or folder.resolve() == work or work in folder.resolve().parents:
             raise ValueError('交付目录必须位于指定输出目录内，且不能写回工作目录')
     if output == work or work in output.parents:
         raise ValueError('交付目录不能放在工作目录内部')
     for folder in folders:
-        if folder.exists() and any(folder.iterdir()):
-            raise FileExistsError(f'目录已存在且非空：{folder}')
+        if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+            raise FileExistsError(f'目录已存在且非空或为同名文件：{folder}')
     plan = {'deliver': [], 'archive': [], 'skip': []}
     warnings = []
     for folder_str, dirs, files in os.walk(work, followlinks=False):
@@ -192,12 +228,15 @@ def deliver(work, output, name=None, include=(), dry_run=False, archive=False, c
                 continue
             relative = path.relative_to(work)
             plan[classify(relative, include)].append(relative)
-    refused = [p.as_posix() for p in plan['archive'] if p.suffix.lower() in PROCESS_SUFFIXES and _included(p, include)]
+    refused = [p.as_posix() for p in plan['archive'] if _is_forbidden_process(p) and _included(p, include)]
     if refused:
-        warnings.append('过程文件不进客户目录（JSON、脚本、批处理、日志、压缩包）：' + '、'.join(refused))
+        warnings.append('过程/草图/参考/压缩包文件不进客户目录：' + '、'.join(refused))
     if not any(p.suffix.lower() in PROJECT for p in plan['deliver']):
         has_report = any(
-            p.suffix.lower() in REPORT_DOCS and any(mark in p.name.lower() for mark in REPORT_DOC_MARKS)
+            p.suffix.lower() in REPORT_DOCS
+            and any(mark in p.name.lower() for mark in REPORT_DOC_MARKS)
+            and not any(mark in p.name.lower() for mark in DRAFT_MARKS)
+            and not _is_forbidden_process(p)
             for p in plan['deliver']
         )
         if not has_report:

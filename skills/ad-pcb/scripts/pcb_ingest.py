@@ -53,7 +53,7 @@ def ingest_pcb_dump(path):
     meta = {'source': 'ad_native_pcb_export', 'dump_path': str(path)}
     board = {'width_mm': 200.0, 'height_mm': 120.0, 'layers': 4}
     components, tracks, vias, slots, drc, warnings = [], [], [], [], [], []
-    copper_um, origin_um = None, None
+    copper_um, inner_copper_um, origin_um = None, None, None
     for raw in text.splitlines():
         line = raw.strip()
         if not line or '|' not in line:
@@ -70,21 +70,29 @@ def ingest_pcb_dump(path):
                 board['copper_oz'] = float(p[4])
         elif tag == 'COPPER' and len(p) >= 2 and p[1].strip():
             copper_um = float(p[1])
+        elif tag == 'INNER_COPPER' and len(p) >= 2 and p[1].strip():
+            inner_copper_um = float(p[1])
         elif tag == 'ORIGIN' and len(p) >= 3:
             origin_um = (float(p[1]), float(p[2]))
         elif tag == 'COMP' and len(p) >= 7:
             cw = float(p[7]) if len(p) > 7 and p[7].strip() else 5.0
             ch = float(p[8]) if len(p) > 8 and p[8].strip() else 5.0
+            rot = float(p[6])
+            val = '|'.join(p[9:]) if len(p) > 9 else ''
+            from kicad_pcb_ingest import _fp_role
+
             components.append(
                 {
                     'ref': p[1],
                     'footprint': p[2],
+                    'value': val,
                     'layer': _norm_pcb_layer(p[3]),
                     'x_mm': float(p[4]),
                     'y_mm': float(p[5]),
-                    'rotation': float(p[6]),
+                    'rotation': rot,
                     'width_mm': cw if cw > 0 else 5.0,
                     'height_mm': ch if ch > 0 else 5.0,
+                    'role': _fp_role(p[1], p[2], val),
                 }
             )
         elif tag == 'TRACK' and len(p) >= 8:
@@ -121,12 +129,20 @@ def ingest_pcb_dump(path):
             slots.append(slot_obj)
         elif tag == 'DRC' and len(p) >= 4:
             drc.append({'rule': p[1], 'level': p[2], 'detail': '|'.join(p[3:])})
+    if meta.get('bbox_rotated') == '1':
+        # ExportPcb.pas 的 BoundingRectangleNoNameComment 已含旋转；90°/270° 换回本体宽高防下游二次旋转
+        for comp in components:
+            rot_mod = abs(comp.get('rotation', 0.0) % 180.0)
+            if abs(rot_mod - 90.0) < 1.0:
+                comp['width_mm'], comp['height_mm'] = comp['height_mm'], comp['width_mm']
     if copper_um is not None and copper_um > 0:
         board['copper_oz'] = round(copper_um / 35.0, 2)
     elif 'copper_oz' not in board:
         board['copper_oz'] = 2.0
         board['copper_oz_assumed'] = True
         warnings.append('dump 未提供铜厚（缺少 COPPER 行）：载流按默认 2oz 估算，1oz 等薄铜板可能低估所需线宽')
+    if inner_copper_um is not None and inner_copper_um > 0:
+        board['inner_copper_oz'] = round(inner_copper_um / 35.0, 2)
     if origin_um is not None:
         ox, oy = origin_um[0] / 1000.0, origin_um[1] / 1000.0
         if ox or oy:

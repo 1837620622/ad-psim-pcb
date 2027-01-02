@@ -249,6 +249,8 @@ def parse(records):
             parts[index] = {
                 'index': index,
                 'lib': r.get('LIBREFERENCE', ''),
+                'part_id': str(r.get('CURRENTPARTID', '1')),
+                'display_mode': str(r.get('DISPLAYMODE', '0')),
                 'ref': None,
                 'rects': [],
                 'lines': [],
@@ -353,12 +355,14 @@ def parse(records):
         elif kind == '29':
             junctions.append(location)
         elif kind == '18':
-            w = num(r, 'WIDTH', 60)
+            w = coord(r, 'WIDTH') if r.get('WIDTH') not in (None, '') else 60.0
+            style = int(num(r, 'STYLE', 0))
+            end = (location[0], location[1] + w) if style in (4, 5, 6, 7) else (location[0] + w, location[1])
             sch_ports.append(
                 {
                     'name': r.get('NAME', ''),
                     'at': location,
-                    'end': (location[0] + w, location[1]),
+                    'end': end,
                     'io_type': int(num(r, 'IOTYPE', 3)),
                 }
             )
@@ -635,12 +639,16 @@ def check_records(records, pin_map=None, grid=10):
                     finder.union(('p', k), ('p', m))
                     attached.add(k)
     names = defaultdict(list)
+    display_names = {}
     for kind, items in (('label', labels), ('port', ports)):
         for n, item in enumerate(items):
             key = (kind, n)
             finder.find(key)
-            # AD 同类网络标号/端口名大小写不敏感（与 design_ingest 一致）
-            names[item['name'].upper()].append(key)
+            raw_name = str(item.get('name', '')).strip()
+            if raw_name:
+                up = raw_name.upper()
+                names[up].append(key)
+                display_names.setdefault(up, raw_name)
             hits = segments_at(item['at'])
             for j in hits:
                 finder.union(key, ('w', j))
@@ -659,7 +667,11 @@ def check_records(records, pin_map=None, grid=10):
     for n, sp in enumerate(model.get('sch_ports', [])):
         key = ('schport', n)
         finder.find(key)
-        names[sp['name'].upper()].append(key)
+        raw_name = str(sp.get('name', '')).strip()
+        if raw_name:
+            up = raw_name.upper()
+            names[up].append(key)
+            display_names.setdefault(up, raw_name)
         for anc in (sp['at'], sp['end']):
             for j in segments_at(anc):
                 finder.union(key, ('w', j))
@@ -716,7 +728,7 @@ def check_records(records, pin_map=None, grid=10):
         groups[finder.find(('p', k))].append(k)
     group_names = {}
     for nm, members in sorted(names.items()):
-        group_names.setdefault(finder.find(members[0]), nm)
+        group_names.setdefault(finder.find(members[0]), display_names.get(nm, nm))
     predicted = {}
     netlist = []
     for n, (root, members) in enumerate(sorted(groups.items(), key=lambda kv: min(name(pins[k]) for k in kv[1])), 1):

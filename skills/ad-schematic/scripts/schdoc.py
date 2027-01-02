@@ -72,6 +72,8 @@ def read_compound(source):
     sector_size = 1 << struct.unpack_from('<H', raw, 30)[0]
     mini_size = 1 << struct.unpack_from('<H', raw, 32)[0]
     major_version = struct.unpack_from('<H', raw, 26)[0]
+    if len(raw) < 512:
+        raise ValueError(f'复合文档过短（仅 {len(raw)} 字节），文件可能已损坏或截断')
     fat_count, dir_start = struct.unpack_from('<II', raw, 44)[0], struct.unpack_from('<I', raw, 48)[0]
     cutoff, minifat_start, minifat_count = struct.unpack_from('<III', raw, 56)
     difat_start, difat_count = struct.unpack_from('<II', raw, 68)
@@ -259,20 +261,19 @@ def write_compound(path, streams):
 
 
 def encode(record):
-    """把一条属性记录编码为文本记录（长度前缀 + GBK 文本 + 结尾 0）；非 GBK 字符写入 %UTF8% 双字段。"""
-    fields = []
+    """把一条属性记录编码为文本记录：普通字段始终 GBK，非 GBK 字符另写 %UTF8% 字段按 UTF-8 编码。"""
+    encoded_fields = []
     for k, v in record.items():
         s = str(v).replace('|', '/')
         try:
-            s.encode('gbk')
+            gbk_bytes = s.encode('gbk')
         except UnicodeEncodeError:
-            fields.append(f'{k}={s.encode("gbk", errors="replace").decode("gbk")}')
-            fields.append(f'%UTF8%{k}={s}')
+            fallback = s.encode('gbk', errors='replace')
+            encoded_fields.append(f'{k}='.encode('ascii') + fallback)
+            encoded_fields.append(f'%UTF8%{k}={s}'.encode())
         else:
-            fields.append(f'{k}={s}')
-    text = '|' + '|'.join(fields)
-    use_utf8 = any(f.startswith('%UTF8%') for f in fields)
-    raw = text.encode('utf-8') + b'\x00' if use_utf8 else text.encode('gbk') + b'\x00'
+            encoded_fields.append(f'{k}='.encode('ascii') + gbk_bytes)
+    raw = b'|' + b'|'.join(encoded_fields) + b'\x00'
     return struct.pack('<I', len(raw)) + raw
 
 
@@ -930,5 +931,6 @@ class Sheet:
             },
         )
         if read(path) != self.records:
+            Path(path).unlink(missing_ok=True)
             raise RuntimeError('保存后读回的记录与写入不一致')
         return Path(path)

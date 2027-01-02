@@ -69,7 +69,7 @@
     }
   ],
   "net_zones": {
-    "AC_L": "AC_IN",
+    "AC_L_IN": "AC_IN",
     "AC_N": "AC_IN",
     "HV_BUS_P": "PRI_HV",
     "PGND_PFC": "PRI_HV",
@@ -1983,7 +1983,7 @@
   ],
   "tracks": [
     {
-      "net": "AC_L",
+      "net": "AC_L_IN",
       "layer": "Top",
       "x1_mm": 14,
       "y1_mm": 128,
@@ -2067,9 +2067,9 @@
       "net": "VOUT_P",
       "layer": "Top",
       "x1_mm": 210,
-      "y1_mm": 108,
+      "y1_mm": 98,
       "x2_mm": 266,
-      "y2_mm": 108,
+      "y2_mm": 98,
       "width_mm": 7.5
     },
     {

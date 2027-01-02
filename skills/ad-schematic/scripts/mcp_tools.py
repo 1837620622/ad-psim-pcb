@@ -125,12 +125,25 @@ TOOLS = [
         'description': 'Any OS, no Altium needed: predict the native result before going to Windows. Runs the layout '
         'check, predicts the netlist and the compile warnings AD will report (for example missing footprints), and '
         'renders a Windows-look preview. ready_for_windows=true means no known blocker remains.',
-        'schema': _schema({'plan': PLAN, 'folder': PATH, 'require_bom': {'type': 'boolean'}}, ['plan', 'folder']),
+        'schema': _schema(
+            {
+                'plan': PLAN,
+                'folder': PATH,
+                'require_bom': {'type': 'boolean'},
+                'scale': {'type': 'number'},
+                'fourk': {'type': 'boolean'},
+                'dpi': {'type': 'integer'},
+            },
+            ['plan', 'folder'],
+        ),
         'args': lambda a, m: [
             'preflight',
             m(a['plan']),
             a['folder'],
             *(['--require-bom'] if a.get('require_bom') else []),
+            *_optional(a, '--scale', 'scale'),
+            *(['--4k'] if a.get('fourk') else []),
+            *_optional(a, '--dpi', 'dpi'),
         ],
     },
     {
@@ -292,6 +305,7 @@ TOOLS = [
                 'include': {'type': 'array', 'items': {'type': 'string'}},
                 'archive': {'type': 'boolean'},
                 'clean': {'type': 'boolean'},
+                'dry_run': {'type': 'boolean'},
             },
             ['work', 'output'],
         ),
@@ -303,6 +317,7 @@ TOOLS = [
             *_repeat(a, '--include', 'include'),
             *(['--archive'] if a.get('archive') else []),
             *(['--clean'] if a.get('clean') else []),
+            *(['--dry-run'] if a.get('dry_run') else []),
         ],
     },
 ]

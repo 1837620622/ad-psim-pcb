@@ -497,6 +497,8 @@ def _build_scene(pcb_ir, review_report, scale):
 
     # ---------------- 功能分区 ----------------
     for z in zones:
+        if 'rect_mm' not in z:
+            continue
         x1, y1, x2, y2 = z['rect_mm']
         px1, py1 = pt(min(x1, x2), max(y1, y2))
         px2, py2 = pt(max(x1, x2), min(y1, y2))
@@ -514,11 +516,32 @@ def _build_scene(pcb_ir, review_report, scale):
             )
         )
 
+    # ---------------- 覆铜区域（KiCad / AD filled_polygon 浅色半透明渲染） ----------------
+    for cz in pcb_ir.get('copper_zones') or []:
+        lay_l = str(cz.get('layer', 'Top')).lower()
+        fill_c = '#FCA5A5' if lay_l.startswith('top') else ('#93C5FD' if lay_l.startswith('bot') else '#CBD5E1')
+        stroke_c = '#DC2626' if lay_l.startswith('top') else ('#2563EB' if lay_l.startswith('bot') else '#64748B')
+        polys = cz.get('polygons') or []
+        if polys:
+            for pl in polys:
+                if len(pl) >= 3:
+                    wpts = [pt(px, py) for px, py in pl]
+                    items.append(('poly', wpts, {'fill': fill_c, 'opacity': 0.16, 'stroke': stroke_c, 'sw': 0.6 * k}))
+        elif isinstance(cz.get('bbox_mm'), (list, tuple)) and len(cz['bbox_mm']) == 4:
+            zx1, zy1, zx2, zy2 = cz['bbox_mm']
+            px1, py1 = pt(min(zx1, zx2), max(zy1, zy2))
+            px2, py2 = pt(max(zx1, zx2), min(zy1, zy2))
+            items.append(
+                ('rect', px1, py1, px2, py2, {'fill': fill_c, 'opacity': 0.16, 'stroke': stroke_c, 'sw': 0.6 * k})
+            )
+
     # ---------------- 顶边散热冷板安装带示意（仅显式声明或含大功率 MOSFET 的 >=200mm 功率板显示） ----------------
-    has_power_mos = any(str(c.get('role', '')).lower() == 'mosfet' for c in comps)
-    if board.get('heatsink_edge') or (bw >= 200 and bh >= 80 and has_power_mos):
-        hx1, hy1 = pt(origin_x + 60, origin_y + bh)
-        hx2, hy2 = pt(origin_x + min(232.0, bw - 8.0), origin_y + bh - 4.5)
+    mos_count = sum(1 for c in comps if str(c.get('role', '')).lower() == 'mosfet')
+    if board.get('heatsink_edge') or (bw >= 200 and bh >= 80 and mos_count > 0):
+        x_start = min(60.0, bw * 0.15)
+        x_end = max(x_start + 20.0, min(232.0, bw - 8.0))
+        hx1, hy1 = pt(origin_x + x_start, origin_y + bh)
+        hx2, hy2 = pt(origin_x + x_end, origin_y + bh - 4.5)
         items.append(
             (
                 'rect',
@@ -529,7 +552,7 @@ def _build_scene(pcb_ir, review_report, scale):
                 {'fill': '#CBD5E1', 'opacity': 0.55, 'stroke': '#64748B', 'sw': 1.0 * k, 'dash': (4 * k, 3 * k)},
             )
         )
-        hs_text = 'HEATSINK / COLD PLATE EDGE (12x SiC MOSFET)' if bw > 250 else 'HEATSINK / COLD PLATE EDGE'
+        hs_text = f'HEATSINK / COLD PLATE EDGE ({mos_count}x SiC MOSFET)' if bw > 250 else 'HEATSINK / COLD PLATE EDGE'
         items.append(
             (
                 'text',
@@ -590,6 +613,7 @@ def _build_scene(pcb_ir, review_report, scale):
                 'x2': x2,
                 'y2': y2,
                 'vertical': abs(sdx) < abs(sdy) * 0.25,
+                'angle': ang_deg,
             }
         )
 
@@ -767,6 +791,22 @@ def _build_scene(pcb_ir, review_report, scale):
                     cy,
                     label,
                     {'size': slot_fs, 'fill': '#FDE68A', 'bold': True, 'angle': -90, 'halo_dark': True},
+                )
+            )
+        elif abs(spec.get('angle', 0.0)) > 10.0:
+            items.append(
+                (
+                    'rottext',
+                    cx,
+                    cy,
+                    label,
+                    {
+                        'size': slot_fs,
+                        'fill': '#FDE68A',
+                        'bold': True,
+                        'angle': round(spec['angle'], 1),
+                        'halo_dark': True,
+                    },
                 )
             )
         else:
@@ -1254,13 +1294,25 @@ def _render_scene_png(scene, target, dpi=None):
             if st.get('dash'):
                 if fill:
                     dr.ellipse(box, fill=fill)
-                ring = []
-                steps = max(12, int(r))
-                for i in range(steps + 1):
-                    ang = 2 * math.pi * i / steps
-                    ring.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
-                for a, b in zip(ring, ring[1:]):
-                    _dashed_line(dr, a, b, st.get('stroke') or INK, max(1, round(st.get('sw', 1))), st['dash'])
+                on_len, off_len = st['dash']
+                period = max(1e-3, on_len + off_len)
+                circ = 2.0 * math.pi * max(r, 1.0)
+                steps = max(24, int(circ / 2.0))
+                sw_c = max(1, round(st.get('sw', 1)))
+                stroke_c = st.get('stroke') or INK
+                for i in range(steps):
+                    arc_pos = (circ * i / steps) % period
+                    if arc_pos < on_len:
+                        a0 = 2.0 * math.pi * i / steps
+                        a1 = 2.0 * math.pi * (i + 1) / steps
+                        dr.line(
+                            [
+                                (cx + r * math.cos(a0), cy + r * math.sin(a0)),
+                                (cx + r * math.cos(a1), cy + r * math.sin(a1)),
+                            ],
+                            fill=stroke_c,
+                            width=sw_c,
+                        )
             else:
                 dr.ellipse(
                     box,
@@ -1270,7 +1322,10 @@ def _render_scene_png(scene, target, dpi=None):
                 )
         elif kind == 'poly':
             _, pts, st = prim
-            if st.get('fill'):
+            if st.get('fill') and st.get('opacity') is not None:
+                img = _composite_poly(img, pts, st['fill'], st['opacity'], st.get('stroke'), st.get('sw', 1))
+                dr = ImageDraw.Draw(img)
+            elif st.get('fill'):
                 dr.polygon(pts, fill=st['fill'], outline=st.get('stroke'))
             elif st.get('stroke'):
                 dr.line(pts + pts[:1], fill=st['stroke'], width=max(1, round(st.get('sw', 1))))
@@ -1280,14 +1335,15 @@ def _render_scene_png(scene, target, dpi=None):
             fnt = get_font(size, text)
             audit.check(fnt, str(text), 'PCB 预览')
             anchor = {'start': 'l', 'middle': 'm', 'end': 'r'}.get(st.get('anchor', 'start'), 'l') + 'm'
+            halo_sw = max(2, round(2 * scene.get('unit', 1.0)))
             kwargs = {}
             if st.get('halo'):
-                kwargs = {'stroke_width': 2, 'stroke_fill': '#FFFFFF'}
+                kwargs = {'stroke_width': halo_sw, 'stroke_fill': '#FFFFFF'}
             elif st.get('halo_dark'):
-                kwargs = {'stroke_width': 2, 'stroke_fill': '#111827'}
+                kwargs = {'stroke_width': halo_sw, 'stroke_fill': '#111827'}
             dr.text((x, y), str(text), fill=st.get('fill', INK), font=fnt, anchor=anchor, **kwargs)
             if st.get('bold'):
-                dr.text((x + 0.5, y), str(text), fill=st.get('fill', INK), font=fnt, anchor=anchor, **kwargs)
+                dr.text((x + 0.5, y), str(text), fill=st.get('fill', INK), font=fnt, anchor=anchor)
         elif kind == 'rottext':
             _, cx, cy, text, st = prim
             size = st.get('size', 10)
@@ -1297,12 +1353,13 @@ def _render_scene_png(scene, target, dpi=None):
             th = int(size * 1.6) + 12
             layer = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
             ld = ImageDraw.Draw(layer)
+            halo_sw = max(2, round(2 * scene.get('unit', 1.0)))
             kwargs = {}
             if st.get('halo_dark'):
-                kwargs = {'stroke_width': 2, 'stroke_fill': '#111827'}
+                kwargs = {'stroke_width': halo_sw, 'stroke_fill': '#111827'}
             ld.text((tw / 2, th / 2), str(text), fill=st.get('fill', INK), font=fnt, anchor='mm', **kwargs)
             if st.get('bold'):
-                ld.text((tw / 2 + 0.5, th / 2), str(text), fill=st.get('fill', INK), font=fnt, anchor='mm', **kwargs)
+                ld.text((tw / 2 + 0.5, th / 2), str(text), fill=st.get('fill', INK), font=fnt, anchor='mm')
             angle = float(st.get('angle', -90))
             transpose = getattr(Image, 'Transpose', Image)  # 兼容 Pillow < 9.1
             if abs(angle + 90.0) < 1e-6:
@@ -1324,6 +1381,31 @@ def _render_scene_png(scene, target, dpi=None):
     else:
         img.save(target, 'PNG')
     return audit.report('PCB 预览')
+
+
+def _composite_poly(img, pts, fill, opacity, stroke=None, sw=1):
+    from PIL import Image as _Image
+    from PIL import ImageDraw as _Draw
+
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    x1c = max(0, int(math.floor(min(xs))) - 2)
+    y1c = max(0, int(math.floor(min(ys))) - 2)
+    x2c = min(img.width, int(math.ceil(max(xs))) + 2)
+    y2c = min(img.height, int(math.ceil(max(ys))) + 2)
+    if x2c <= x1c or y2c <= y1c:
+        return img
+    rgb = tuple(int(fill[i : i + 2], 16) for i in (1, 3, 5))
+    layer = _Image.new('RGBA', (x2c - x1c, y2c - y1c), (0, 0, 0, 0))
+    ld = _Draw.Draw(layer)
+    local_pts = [(px - x1c, py - y1c) for px, py in pts]
+    ld.polygon(local_pts, fill=(*rgb, round(opacity * 255)))
+    if stroke:
+        srgb = tuple(int(stroke[i : i + 2], 16) for i in (1, 3, 5))
+        ld.line(local_pts + local_pts[:1], fill=(*srgb, 255), width=max(1, round(sw)))
+    base = img.convert('RGBA')
+    base.alpha_composite(layer, (x1c, y1c))
+    return base.convert('RGB')
 
 
 def _composite_rect(img, box, fill, opacity):
@@ -1378,7 +1460,9 @@ def render_pcb_png(pcb_ir, target, review_report=None, scale=6.0, dpi=PNG_DPI_DE
         return render_pcb_svg(pcb_ir, svg_path, review_report=review_report, scale=scale)
     scene = _build_scene(pcb_ir, review_report, scale)
     if fourk:
-        scene = _fourk_scene(pcb_ir, review_report, scale)
+        width, height = scene['size']
+        f4k = FOURK_WIDTH / width
+        scene = _rescale_scene(scene, f4k, (FOURK_WIDTH, max(1, round(height * f4k))))
     elif factor != 1.0:
         width, height = scene['size']
         scene = _rescale_scene(scene, factor, (max(1, round(width * factor)), max(1, round(height * factor))))

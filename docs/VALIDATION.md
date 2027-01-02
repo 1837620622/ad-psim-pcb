@@ -8,7 +8,7 @@ This records the checks actually performed; it is not a guarantee for every desi
 
 | 项目 | 环境 | 结果 |
 | --- | --- | --- |
-| AD `ExportProject.pas`（RC 单页 & 7kW 11 页 172 器件） | Altium Designer Enterprise 26.4.1，Windows | v2.2.0 实机跑通并读取 `DM_DocumentFlattened` 跨页总网表：7kW 导出 **11 页 / 172 器件 / 141 展平网 / 0 ERC**，`native_verified: true` |
+| AD `ExportProject.pas`（RC 单页 & 7kW 11 页 172 器件） | Altium Designer Enterprise 26.4.1，Windows | v2.2.0–v2.7.0 实机跑通（v2.7.0 11 秒完成）并读取 `DM_DocumentFlattened` 跨页总网表及 `PIN` 逐脚记录：7kW 导出 **11 页 / 172 器件 / 141 展平网 / 579 `PIN` 行 / 0 ERC**，`native_verified: true` |
 | AD 7kW 12 管 11 页层次工程编译与单次会话批量出图 | Altium Designer Enterprise 26.4.1，Windows | `verify --expected`：**`passed: True, errors: 0, warnings: 0, compile_return_true: True`**，`topology.match: True`（**579/579 引脚 0 漏/0 多/0 差异**）；`export Charger_7kW_Module.PrjPcb --dpi 35` 单次会话批量导出全部 11 张 `.SchDoc`：**`11/11 text_review: passed`**（0 重叠 / 0 越界 / 0 压线，`coverage_complete: True`），并逐张目视复核迭代定稿 |
 | 离线解析 vs AD26 展平网表逐引脚比对 | AD 26.4.1 `verify/nets.txt`（`DM_DocumentFlattened`）& `export-project` `native-dump.txt` vs `design_ingest.py` | **v2.2.0 实现 7kW 11 页 579/579 引脚 100% 完全一致（`match: True`, 0 漏脚, 0 多脚, 0 差异）**；另多部件运放+层次图实测所有可见脚（`C1.1/2`, `U1.1↔U1.5`, `U1.3`, `U1.7`）100% 匹配，隐藏脚在 AD26 二进制/文本属性兼容仍建议优先以 AD 原生网表或明确 `PowerPort` 为准；合成离线 vs Protel `.NET` 回归测试 100% `match: True` |
 | PSIM 7kW 谐振级（带 `textlinks`）原生建模、求解与出图 | PSIM 2026.0.0.7209 原生 API，Windows | `check_layout --strict` 0 error/0 warning；原生 `create` + `export`（140 dpi）通过，`text_review: passed`（21 段文字、0 重叠、0 越界、0 压线）；原生 `simulate` 0–5ms 共 **25000 点**（`xlsx_check` 75003 格逐格一致），**3.5–5ms 稳态（7501 点）`V_OUT = 547.02~550.24V`（均值 `548.55V`，纹波 `3.22V / 0.59%`）、`V_SW = -1.21~451.21V`** |
@@ -124,6 +124,19 @@ MCP 1.2.0 已在 Windows 上完成 29 工具枚举（1.3.0 增加到 33 个，�
 - **PSIM `DEVICE_MOSFET1` 原生热模块**：尚未在 PSIM 原生环境中跑通热网表损耗仿真；当前 `thermal_loss.py` 为基于器件手册参数的解析损耗估算。
 - **`kicad-cli`**：当前验证宿主机未安装 KiCad，`env` 的 `kicad-cli` 探测与离线 S-expr 解析已验证，但原生 `kicad-cli` 批处理 ERC/DRC 尚未实机调用。
 - **重申底线**：编译 0 error、预检 0 error、审图 `must_fix: 0` 或 PCB 审板/DRC 通过**均不等于**可直接投板制造或通过安规认证。
+
+## v2.7.0 第六轮全仓深度审计修复与 AD 26.4.1 真机复验（2027-01-02，Windows）
+
+- **改动概要**：完成四路红队审计发现的字体/缺字审计、渲染安全、交付与参数同步、AD 原理图/7kW 资产/DelphiScript、AD/KiCad PCB 审板与渲染、PSIM 审阅/波形/扫参、CLI/安装器/48 MCP 工具及 CI 发布校验全部修复（详见 [CHANGELOG.md](../CHANGELOG.md)）。
+- **本地门禁全绿（Windows 11，Python 3.13，Node，ruff）**：`ruff format --check skills scripts tests`（123 文件）、`ruff check skills scripts tests`（0 告警）、`node --check bin/cli.mjs`、**`336` 项单元测试全部通过**（含新增 `tests/test_audit_fixes_v270.py` 16 项，0 失败）、5 条 CI 预检全部通过、`RC_Filter.SchDoc` SHA-256 严格一致（`bd8a32b1df5075a3ebedfcc4c89ce5359bd79a0842b54bbfa27505f85180cedc`）、`npm pack --dry-run` 约 `150` 个成员（压缩后约 14.99 MB、解压后约 19.94 MB，仅含一份内置字体）、12 个共享脚本三目录与 `kicad_ingest.py` 两目录逐字节一致、`markdownlint-cli2`（34 文件 0 问题）。
+- **Altium Designer Enterprise 26.4.1 真机复验（7kW 11 页 / 172 器件）**：
+  - `create`：生成 11 页 / 172 器件 / 47 行唯一 BOM，`hierarchy_check` **0 error / 0 warning**；
+  - `verify --expected`：**`passed: true`, `errors: 0`, `warnings: 0`, `compile_return_true: true`, `579/579` 引脚 100% 一致**；
+  - 独立进程 `export --dpi 35`：单次会话批量导出全部 11 张 `.SchDoc`，**`11/11 text_review: passed`**（0 重叠 / 0 越界 / 0 压线）；
+  - 独立进程 `export-project`（11 秒完成）：实测初版新增的 `Comp.DM_PartId` 与 `DM_ElectricalType` 会在 AD 26.4.1 触发模态阻塞弹窗（`Try..Except` 无法拦截）；移除这两处非法属性调用并保留安全的 `Comp.DM_PinCount` / `Comp.DM_Pins(L)` 后成功导出 **11 页 / 172 器件 / 141 展平网 / 579 行 `PIN|` / 0 ERC**（`native_verified: true`）。`design_ingest.py` 对 `PIN|` 及 7 列 `NETPIN` 的解析兼容性仍保留并由单元测试覆盖。
+  - 注意：`review --dump` 面对未附带 `net_domains`/`net_isolation` 的 AD 原生自动网名导出（如 `NetC5_2`、`VCC_5V_ISO`、`AUX_SW`）会严格报出未归类功率网络/相近网名/隔离域提示；需传入配置文件明确种子电压域后方可得到完整电气审查结论。
+  - 连跑 `verify` 后紧接启动第二个 `X2.EXE` 执行 `export` 时曾遇残留进程干扰导致未写 `Complete`；建议每轮原生批处理间确保前一个 `X2.EXE` 退出。
+- **仍明确未在本轮真机复验的边界**：PSIM 2026 原生求解、`ExportPcb.pas` 原生 `.PcbDoc` 导出、`DEVICE_MOSFET1` 原生热模块与 `kicad-cli` 原生 ERC/DRC 本轮未重新实机运行；预检、审图、审板与离线估算通过均不代表可直接下单制板、投产或通过安规认证。
 
 ## v2.6.3 打包体积改用约数（2027-01-02，Linux 本地门禁）
 

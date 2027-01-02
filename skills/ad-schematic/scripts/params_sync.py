@@ -107,27 +107,44 @@ UNIT_SCALE = {
 
 
 def parse_si(text):
-    """解析工程值字符串（如 '220uH', '4.7k', '4R7', '0R', '470μF/450V', '2.2nF Y1'）为 SI 数值。"""
+    """解析工程值字符串（如 '220uH', '4.7k', '4R7', '0R', '470μF/450V', '100 kVdc', '4.7 kΩ±1%', '7 kW'）为 SI 数值。"""
     if isinstance(text, (int, float)) and not isinstance(text, bool):
         return float(text)
     s = str(text or '').strip()
     if not s:
         return None
-    # 去掉斜杠后的耐压描述及括号/空格后的精度、材质、安规后缀
+    # 统一 Unicode Ohm Sign (U+2126) -> Greek Omega (U+03A9)
+    s = s.replace('\u2126', 'Ω')
+    # 去掉斜杠后的耐压描述（如 '470uF/450V'）
     s = s.split('/', 1)[0].strip()
-    # 合并数值与 SI 词头/单位之间的空白（如 '4.7 kΩ'、'100 nF'、'470 μF'、'100 kVDC'），避免在空白处误截断
-    s = re.sub(r'(?<=[0-9])\s+(?=[pnuµμmRrKkMG](?:Hz|HZ|hz|Ohm|OHM|ohm|[FHΩfhrRVA](?:DC|AC)?)?(?:$|[\s,(]))', '', s)
-    s = re.split(r'[\s,(]', s, maxsplit=1)[0].strip()
     if not s:
         return None
+    # 优先处理 SPICE/工程 'meg'/'MEG'（兆，1e6）
+    m_meg = re.match(
+        r'^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*(?i:meg)(?:ohm|Ω|r)?(?=$|[\s,(;±%+/])',
+        s,
+    )
+    if m_meg:
+        return float(m_meg.group(1)) * 1e6
+    # 合并数值与 SI 词头/单位之间的空白（支持 ± ; % 紧邻精度后缀与大小写无关 DC/AC/RMS/PK）
+    unit_tail = r'(?:[Hh][Zz]|[Oo][Hh][Mm]|[FfHhΩRrVvAaWwSsCc](?:[Dd][Cc]|[Aa][Cc]|[Rr][Mm][Ss]|[Pp][Kk])?)?'
+    s = re.sub(
+        rf'(?<=[0-9])\s+(?=[pnuµμmRrKkMG]{unit_tail}(?=$|[\s,(;±%+]))',
+        '',
+        s,
+    )
+    # 提取首个完整 token（截断 ±1%、;、空格、逗号、左括号后的说明）
+    token = re.split(r'[\s,(;±%]', s, maxsplit=1)[0].strip()
+    if not token:
+        return None
     # 处理 4k7、2u2、4R7、0R01、1m5 这种缩写写法
-    m2 = re.fullmatch(r'(\d+)([pnuµμmRrKkMG])(\d+)(?:Hz|HZ|Ohm|OHM|ohm|[FHΩΩVA])?', s)
+    m2 = re.fullmatch(rf'(\d+)([pnuµμmRrKkMG])(\d+){unit_tail}', token)
     if m2:
         val = float(f'{m2.group(1)}.{m2.group(3)}')
         return val * UNIT_SCALE[m2.group(2)]
     match = re.fullmatch(
-        r'([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*([pnuµμmRrKkMG]?)\s*(?:Hz|HZ|hz|Ohm|OHM|ohm|[FHΩfhrRVA](?:DC|AC)?)?',
-        s,
+        rf'([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*([pnuµμmRrKkMG]?)\s*{unit_tail}',
+        token,
     )
     if not match:
         return None
@@ -751,14 +768,20 @@ def compare_params_with_design(params_doc, components, tol_pct=5.0):
     for comp in _match_refs(components, binding.get('L_m', []), 'L_m'):
         ref = comp['ref']
         text = str(comp.get('value', '')) + ' ' + str(comp.get('params', {}).get('TurnsRatio', ''))
-        m = re.search(r'(?:n\s*=\s*)?(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)', text)
-        m_n = None if m else re.search(r'\bn\s*=\s*(\d+(?:\.\d+)?)', text, re.I)
+        m_n = re.search(r'\bn\s*=\s*(\d+(?:\.\d+)?)(?![:\d])', text, re.I)
+        m_colon = re.search(r'(?:n\s*=\s*)?(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)', text)
+        m_slash = re.search(
+            r'(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)(?!\s*(?:[kKmM]?[VvAaWwHhFfΩΩ]|[Hh][Zz]))',
+            text,
+        )
         expected_n = params.get('n_turn')
         actual_n = None
-        if m:
-            actual_n = float(m.group(1)) / max(float(m.group(2)), 1e-9)
-        elif m_n:
+        if m_n:
             actual_n = float(m_n.group(1))
+        elif m_colon:
+            actual_n = float(m_colon.group(1)) / max(float(m_colon.group(2)), 1e-9)
+        elif m_slash:
+            actual_n = float(m_slash.group(1)) / max(float(m_slash.group(2)), 1e-9)
         if actual_n is not None and expected_n:
             err = abs(actual_n - expected_n) / expected_n * 100.0
             if err > tol_pct:

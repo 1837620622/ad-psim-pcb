@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // AD-PSIM-PCB 的 npx 入口：安装三项技能、启动 MCP 服务器、检查运行环境。只用 Node 内置模块。
 import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -141,13 +142,26 @@ function excluded(relative) {
     || (parts[0] === 'references' && ['images', 'professional'].includes(parts[1]));
 }
 
+function fileDigest(file) {
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(64 * 1024);
+    let n = 0;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) hash.update(buf.subarray(0, n));
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
 function skillFiles(root, directory = root, result = new Map()) {
   for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, item.name);
     const relative = path.relative(root, file);
     if (excluded(relative)) continue;
     if (item.isDirectory()) skillFiles(root, file, result);
-    else if (item.isFile()) result.set(relative, fs.readFileSync(file));
+    else if (item.isFile()) result.set(relative, fs.statSync(file).size);
   }
   return result;
 }
@@ -155,7 +169,12 @@ function skillFiles(root, directory = root, result = new Map()) {
 function sameSkill(source, target) {
   const expected = skillFiles(source);
   const actual = skillFiles(target);
-  return expected.size === actual.size && [...expected].every(([name, bytes]) => actual.get(name)?.equals(bytes));
+  if (expected.size !== actual.size) return false;
+  for (const [name, size] of expected) {
+    if (actual.get(name) !== size) return false;
+    if (fileDigest(path.join(source, name)) !== fileDigest(path.join(target, name))) return false;
+  }
+  return true;
 }
 
 function applySkills(action, options) {
@@ -178,19 +197,29 @@ function applySkills(action, options) {
           if (!same) throw new Error('已安装版本与当前包不同，重新运行 install 即可更新');
           record.status = 'ok';
         } else {
-          if (present) {
-            if (!isOurs(target, source)) throw new Error('同名目录不是本安装器创建的，已保留');
-            remove(target);
+          if (present && !isOurs(target, source)) {
+            throw new Error('同名目录不是本安装器创建的，已保留');
           }
           fs.mkdirSync(dir, { recursive: true });
           if (options.link) {
+            if (present) remove(target);
             fs.symlinkSync(source, target, process.platform === 'win32' ? 'junction' : 'dir');
           } else {
-            fs.cpSync(source, target, {
-              recursive: true,
-              filter: (item) => !excluded(path.relative(source, item)),
-            });
-            fs.writeFileSync(path.join(target, MARKER), `${ROOT}\n`);
+            const staging = path.join(dir, `.${name}.tmp-${process.pid}-${Date.now()}`);
+            try {
+              fs.cpSync(source, staging, {
+                recursive: true,
+                filter: (item) => !excluded(path.relative(source, item)),
+              });
+              fs.writeFileSync(path.join(staging, MARKER), `${ROOT}\n`);
+              if (present) remove(target);
+              fs.renameSync(staging, target);
+            } catch (copyErr) {
+              try {
+                fs.rmSync(staging, { recursive: true, force: true });
+              } catch { /* ignore cleanup error */ }
+              throw copyErr;
+            }
           }
           record.status = 'installed';
         }
@@ -289,6 +318,8 @@ function mcp(rest) {
   const allowed = new Set(['--ad-only', '--pcb-only', '--psim-only']);
   const unknown = rest.filter((item) => !allowed.has(item));
   if (unknown.length) throw new Error(`mcp 存在未知参数：${unknown.join(', ')}`);
+  const onlyFlags = [...new Set(rest.filter((item) => allowed.has(item)))];
+  if (onlyFlags.length > 1) throw new Error(`mcp 互斥参数不能同时指定：${onlyFlags.join(', ')}`);
   const [command, prefix] = requirePython();
   const ad = path.join(ROOT, 'skills', 'ad-schematic', 'scripts');
   const pcb = path.join(ROOT, 'skills', 'ad-pcb', 'scripts');
@@ -454,6 +485,8 @@ function setup(options) {
       say(`  ${mark.warn} 本机没有 PSIM：可以排版检查、出图、离线预仿真和生成建模包；`);
       say('    .psimsch 模型和原生仿真在装有 PSIM 的 Windows 上完成（建模包双击 build.bat）');
     }
+    if (native.pcb?.kicad_cli) say(`  ${mark.ok} KiCad CLI：${native.pcb.kicad_cli}`);
+    else say(`  ${mark.warn} 未检测到 kicad-cli：KiCad 6-9 原理图与 PCB 离线解析/审图/渲染仍可用`);
   }
 
   report.passed = skills.passed && Boolean(info);

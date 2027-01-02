@@ -40,7 +40,11 @@ def _bounds(plan):
             continue
         box = symbol_box(element)
         start = origin(element)
-        if box is None and start is not None:
+        if kind(element) == 'LABEL' and start is not None:
+            lname = str(element.get('name', ''))
+            lw = sum(6.0 * (1.0 if ord(ch) > 0x2E80 else 0.6) for ch in lname)
+            box = (start[0] - 4, start[1] - 6, start[0] + 6 + lw, start[1] + 6)
+        elif box is None and start is not None:
             box = (start[0] - 10, start[1] - 10, start[0] + 10, start[1] + 10)
         if box:
             boxes.append(box)
@@ -224,32 +228,31 @@ def _fit_em(value, base, max_w):
 
 
 def _title_block(canvas, width, height, margin, info, band):
-    """底部预留带内的右下角紧凑图签，完全不与电路内容重叠。"""
+    """底部预留带内的右下角紧凑图签（y_up=False，y 向下递增），完全不与电路内容重叠。"""
     ink = '#000000'
-    tb_w = min(180.0, max(120.0, round(width * 0.28)))
+    tb_w = min(180.0, max(90.0, min(round(width * 0.28), width - 2 * margin)))
     tb_h = 22.0
     x2 = width - margin
     y2 = height - margin - 3.0
     y1 = y2 - tb_h
     x1 = x2 - tb_w
     split = y1 + tb_h * 0.5
-    page_w = 34.0
+    page_w = min(34.0, tb_w * 0.3)
     canvas.rect(x1, y1, x2, y2, ink, 0.6, '#ffffff')
     canvas.lines([(x1, split), (x2, split)], ink, 0.35)
-    canvas.lines([(x2 - page_w, split), (x2 - page_w, y2)], ink, 0.35)
-    canvas.lines([(x2 - page_w, y1), (x2 - page_w, split)], ink, 0.35)
+    canvas.lines([(x2 - page_w, y1), (x2 - page_w, y2)], ink, 0.35)
     title = str(info.get('title') or 'Schematic')
     design = str(info.get('design') or title)
     page = str(info.get('page') or '1 / 1')
     rev = str(info.get('rev') or 'A')
     pad = 3.0
     title_em = _fit_em(title, 6.4, tb_w - page_w - 2 * pad)
-    canvas.text(x1 + pad, y2 - 3.2, title, title_em, ink, 'sans', bold=True)
-    canvas.text(x2 - page_w / 2, y2 - 3.2, page, _fit_em(page, 6.0, page_w - 2 * pad), ink, 'sans', anchor='middle')
-    canvas.text(x1 + pad, y1 + 3.4, design, _fit_em(design, 5.4, tb_w - page_w - 2 * pad), ink, 'sans')
+    canvas.text(x1 + pad, y1 + 8.5, title, title_em, ink, 'sans', bold=True)
+    canvas.text(x2 - page_w / 2, y1 + 8.5, page, _fit_em(page, 6.0, page_w - 2 * pad), ink, 'sans', anchor='middle')
+    canvas.text(x1 + pad, split + 8.5, design, _fit_em(design, 5.4, tb_w - page_w - 2 * pad), ink, 'sans')
     canvas.text(
         x2 - page_w / 2,
-        y1 + 3.4,
+        split + 8.5,
         f'REV {rev}',
         _fit_em(f'REV {rev}', 5.6, page_w - 2 * pad),
         ink,
@@ -260,6 +263,10 @@ def _title_block(canvas, width, height, margin, info, band):
 
 def render_plan(plan, target, scale=None, margin=20, title_block=False, title_info=None, **canvas_options):
     """渲染为 .svg 或 .png；PNG 默认仿原生（gdi，需要 Pillow），否则用 resvg-py 或 Pillow。"""
+    if scale is not None:
+        scale = float(scale)
+        if not math.isfinite(scale) or scale <= 0:
+            raise ValueError(f'scale 须为有限正数：{scale}')
     scale, canvas_options = pick_renderer(target, scale, canvas_options, NATIVE_LOOK)
     x1, y1, x2, y2 = _bounds(plan)
     # 平移量取整到像素：计划坐标到像素的小数部分与取景无关，栅格对齐只取决于坐标本身（和原生一致）。

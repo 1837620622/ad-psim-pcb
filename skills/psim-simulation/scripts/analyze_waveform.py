@@ -289,15 +289,13 @@ def compute_dft_harmonics(times, values, fundamental_hz, max_harmonic=40):
     # 截断至最大整数个基波周期（不足 1 周期时返回 None，拒绝频谱泄漏）
     period = 1.0 / fundamental_hz
     n_cycles = int(math.floor(full_dur / period + 1e-6))
-    if n_cycles >= 1:
-        t_start = max(times[-1] - n_cycles * period, times[0])
-        t_end = min(t_start + n_cycles * period, times[-1])
-        wt, wv = clip(times, {'s': values}, t_start, t_end)
-        times_use, vals_use = wt, wv['s']
-        duration = times_use[-1] - times_use[0]
-    else:
-        times_use, vals_use = times, values
-        duration = full_dur
+    if n_cycles < 1:
+        return None
+    t_start = max(times[-1] - n_cycles * period, times[0])
+    t_end = min(t_start + n_cycles * period, times[-1])
+    wt, wv = clip(times, {'s': values}, t_start, t_end)
+    times_use, vals_use = wt, wv['s']
+    duration = times_use[-1] - times_use[0]
     if duration <= 0 or len(times_use) < 8:
         return None
     # 限制谐波上限低于原始采样率 Nyquist，避免开关纹波/高频折叠混叠
@@ -351,6 +349,8 @@ def detect_zvs(times, gate_vals, vds_vals, id_vals=None, threshold=0.5, vds_zvs_
     """判定逐开关开通前（死区末期 idx-1，沟道未开启）的 ZVS 软开关状态，避免跨步线性插值误判硬开关。"""
     edges = []
     vds_pk = max((abs(v) for v in vds_vals), default=0.0)
+    if vds_pk < 1.0:
+        return {'status': 'zero_vds_signal', 'edge_count': 0, 'zvs_achieved': False, 'vds_peak_v': round(vds_pk, 4)}
     vds_lim = min(max(2.0, vds_pk * vds_zvs_ratio), 30.0)
     for idx in range(1, len(times)):
         if gate_vals[idx - 1] < threshold <= gate_vals[idx]:
@@ -528,6 +528,10 @@ def main():
                     vst = result['signals'][first_sig]
                     result['primary_signal_pp'] = round(vst['peak_to_peak'], 4)
                     result['primary_signal_pct'] = round(abs(vst['peak_to_peak'] / vst['mean']) * 100.0, 3)
+            if args.gate:
+                if not math.isfinite(args.threshold) or args.gate not in w_d:
+                    raise ValueError('门极信号与有限阈值必须有效')
+                result['gate_frequency'] = gate_frequency(w_t, w_d[args.gate], args.threshold)
         # 扩展指标：输出纹波、THDi / DPF、逐开关 ZVS
         if args.vout and args.vout in result.get('signals', {}):
             vst = result['signals'][args.vout]

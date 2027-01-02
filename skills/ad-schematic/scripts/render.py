@@ -21,7 +21,20 @@ NATIVE_LOOK = {'scale': (2.161, 2.1576), 'offset': (0.45, 0.45)}
 def _font(sheet, font_id):
     font_id = int(float(font_id or sheet.get('SYSTEMFONT', 1)))
     name = sheet.get(f'FONTNAME{font_id}', 'Times New Roman')
-    family = 'sans' if any(k in name.lower() for k in ('arial', 'sans', 'helvetica', 'calibri')) else 'serif'
+    nl = name.lower()
+    sans_keys = (
+        'arial',
+        'sans',
+        'helvetica',
+        'calibri',
+        'yahei',
+        '微软雅黑',
+        'simhei',
+        '黑体',
+        'pingfang',
+        'source han',
+    )
+    family = 'sans' if any(k in nl for k in sans_keys) else 'serif'
     return (
         float(sheet.get(f'SIZE{font_id}', 10)),
         family,
@@ -46,7 +59,9 @@ def _zones(canvas, sheet, width, height):
     xs, ys = int(sheet.get('CUSTOMXZONES', 6)), int(sheet.get('CUSTOMYZONES', 4))
     ink = color(sheet.get('BORDERCOLOR', 0))
     canvas.rect(margin, margin, width - margin, height - margin, ink, 0.5)
-    # AD 按整张图纸等分参考分区，分区线只画在边框带内。
+    # AD 按整张图纸等分参考分区，分区线只画在边框带内；关闭分区（<=0）时跳过避免除零。
+    if xs <= 0 or ys <= 0:
+        return
     step_x, step_y = width / xs, height / ys
     size = EM_PER_PT * 8
     for i in range(xs):
@@ -244,6 +259,7 @@ def _title_block(canvas, sheet, width, height, info):
     margin = float(sheet.get('CUSTOMMARGINWIDTH', 20))
     ink = color(sheet.get('BORDERCOLOR', 0))
     tb_w, tb_h = _title_block_size(width, height)
+    tb_w = min(tb_w, max(60.0, width - 2 * margin))
     x2, y1 = width - margin, margin
     x1, y2 = x2 - tb_w, y1 + tb_h
     top_h = 26.0 if tb_h >= 46 else 24.0
@@ -406,9 +422,17 @@ def render_records(records, target, scale=None, zones=True, title_block=False, t
         elif kind == '18':
             x, y = point(record)
             w, h = float(record.get('WIDTH', 60)), float(record.get('HEIGHT', 10))
-            pts = [(x, y - h / 2), (x + w - 5, y - h / 2), (x + w, y), (x + w - 5, y + h / 2), (x, y + h / 2)]
-            canvas.lines(pts, ink, 0.8, True, color(record.get('AREACOLOR', 8454143)))
-            canvas.text(x + 4, y - 2.5, record.get('NAME', ''), EM_PER_PT * 8, ink, 'serif', anchor='start')
+            style = int(float(record.get('STYLE', 0) or 0))
+            if style in (4, 5, 6, 7):
+                pts = [(x - h / 2, y), (x - h / 2, y + w - 5), (x, y + w), (x + h / 2, y + w - 5), (x + h / 2, y)]
+                canvas.lines(pts, ink, 0.8, True, color(record.get('AREACOLOR', 8454143)))
+                canvas.text(
+                    x + 2.5, y + 4, record.get('NAME', ''), EM_PER_PT * 8, ink, 'serif', rotation=1, anchor='start'
+                )
+            else:
+                pts = [(x, y - h / 2), (x + w - 5, y - h / 2), (x + w, y), (x + w - 5, y + h / 2), (x, y + h / 2)]
+                canvas.lines(pts, ink, 0.8, True, color(record.get('AREACOLOR', 8454143)))
+                canvas.text(x + 4, y - 2.5, record.get('NAME', ''), EM_PER_PT * 8, ink, 'serif', anchor='start')
         elif kind == '209':
             (x1, y1), (x2, y2) = point(record), point(record, 'CORNER')
             canvas.rect(
@@ -505,8 +529,9 @@ def render_file(source, target, scale=None, **canvas_options):
         records = read(source)
         sheet_name = source.stem
         page_info.update(design=source.stem)
+    use_title_block = source.suffix.lower() == '.json'
     page_info.setdefault('title', sheet_name)
-    result = render_records(records, target, scale, title_block=True, title_info=page_info, **canvas_options)
+    result = render_records(records, target, scale, title_block=use_title_block, title_info=page_info, **canvas_options)
     if sheet_count:
         result['sheet'] = sheet_name
         result['sheet_count'] = sheet_count

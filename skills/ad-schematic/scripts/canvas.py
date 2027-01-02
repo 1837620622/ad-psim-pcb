@@ -67,8 +67,8 @@ FONT_FILES = {
 # SVG 字族回退链：西文字体在前、CJK 字体在后，缺字时由查看器按字形逐字回退，避免豆腐块。
 SVG_FAMILIES = {
     'serif': (
-        "'Times New Roman', Times, 'Liberation Serif', 'Noto Serif CJK SC', 'Noto Serif CJK KR', 'Songti SC', "
-        "'WenQuanYi Zen Hei', SimSun, serif"
+        "'Times New Roman', Times, 'Liberation Serif', 'Source Han Sans SC', 'Noto Serif CJK SC', 'Noto Serif CJK KR', "
+        "'Songti SC', 'WenQuanYi Zen Hei', SimSun, serif"
     ),
     'sans': (
         "Arial, 'Liberation Sans', Helvetica, 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB', "
@@ -78,12 +78,36 @@ SVG_FAMILIES = {
         "'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', 'Noto Sans CJK KR', 'Source Han Sans SC', "
         "'WenQuanYi Zen Hei', SimSun, sans-serif"
     ),
-    'mono': "Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono CJK KR', monospace",
+    'mono': (
+        "Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Source Han Sans SC', 'Microsoft YaHei', 'PingFang SC', "
+        "'Noto Sans CJK SC', 'Noto Sans Mono CJK KR', monospace"
+    ),
 }
 
 
+def _prefer_bundled_if_missing(chosen, text, size):
+    """若当前西文字体对工程符号（如 µ、℃、✓ 等）缺字，且内置思源黑体覆盖更多字符，则回退至内置字体。"""
+    if not text or not hasattr(chosen, 'getmask'):
+        return chosen
+    cur_miss = font_support.missing_chars(chosen, text)
+    if not cur_miss:
+        return chosen
+    bundled = font_support.bundled_font_path()
+    if bundled is None:
+        return chosen
+    try:
+        from PIL import ImageFont
+
+        alt = ImageFont.truetype(str(bundled), size)
+    except OSError:
+        return chosen
+    if len(font_support.missing_chars(alt, text)) < len(cur_miss):
+        return alt
+    return chosen
+
+
 def pil_font(size, family='sans', text=''):
-    """按文本选字体：含 CJK 时优先内置思源黑体，其次 cjk 字族；西文/符号用 sans/serif 并带 cjk 回退。"""
+    """按文本选字体：含 CJK 或所选西文字体缺工程符号时优先内置思源黑体；其次走系统字体回退链。"""
     from PIL import ImageFont
 
     if _cjk(text):
@@ -96,26 +120,40 @@ def pil_font(size, family='sans', text=''):
     want = 'cjk' if _cjk(text) else family
     faces = _font_faces()
     tried = set()
+    chosen = None
     for fam in (want, 'sans', 'cjk', 'serif'):
         face = faces.get(fam)
         if not face or face['path'] in tried:
             continue
         tried.add(face['path'])
         try:
-            return ImageFont.truetype(face['path'], size, index=face.get('index', 0))
+            chosen = ImageFont.truetype(face['path'], size, index=face.get('index', 0))
+            break
         except OSError:
             continue
-    seen = set()
-    for fam in (want, 'sans', 'serif', 'cjk'):
-        for candidate in FONT_FILES.get(fam, ()):
-            if candidate in seen:
-                continue
-            seen.add(candidate)
+    if chosen is None:
+        seen = set()
+        for fam in (want, 'sans', 'serif', 'cjk'):
+            for candidate in FONT_FILES.get(fam, ()):
+                if candidate in seen:
+                    continue
+                seen.add(candidate)
+                try:
+                    chosen = ImageFont.truetype(candidate, size)
+                    break
+                except OSError:
+                    continue
+            if chosen is not None:
+                break
+    if chosen is None:
+        bundled = font_support.bundled_font_path()
+        if bundled is not None:
             try:
-                return ImageFont.truetype(candidate, size)
+                return ImageFont.truetype(str(bundled), size)
             except OSError:
-                continue
-    return ImageFont.load_default()
+                pass
+        chosen = ImageFont.load_default()
+    return _prefer_bundled_if_missing(chosen, text, size)
 
 
 def color(value, default=0):
@@ -204,21 +242,33 @@ class Resvg(Svg):
         bundled = None if skip_system_fonts else font_support.bundled_font_path()
         if bundled is not None and str(bundled.resolve()) not in self.font_files:
             self.font_files.append(str(bundled.resolve()))
+        self._audit_files = list(self.font_files)
+        for directory in self.font_dirs:
+            self._audit_files.extend(
+                str(p) for p in sorted(Path(directory).rglob('*')) if p.suffix.lower() in ('.ttf', '.ttc', '.otf')
+            )
+        if not skip_system_fonts:
+            for candidates in (FONT_FILES['cjk'], FONT_FILES['sans'], FONT_FILES['serif']):
+                self._audit_files.extend(str(p) for p in candidates if Path(p).is_file())
         self.font_profile = {
             'uses_system_fonts': not skip_system_fonts,
             'font_files_sha256': {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in self.font_files},
             'font_directories': self.font_dirs,
         }
         self.glyph_audit = font_support.GlyphAudit('resvg 渲染')
-        self.glyph_audit.note('bundled' if bundled is not None else 'system')
+        if skip_system_fonts:
+            bundled_ref = font_support.bundled_font_path()
+            uses_bundled = bundled_ref is not None and any(
+                Path(p).resolve() == bundled_ref.resolve() for p in self._audit_files
+            )
+            self.glyph_audit.note('bundled' if uses_bundled else 'explicit')
+        else:
+            self.glyph_audit.note('bundled' if bundled is not None else 'system')
 
     def text(self, x, y, value, size, fill, family='serif', rotation=0, anchor='start', bold=False, italic=False):
         super().text(x, y, value, size, fill, family, rotation, anchor, bold, italic)
-        if value and not self.skip_system_fonts:
-            files = list(self.font_files)
-            for candidates in (FONT_FILES['cjk'], FONT_FILES['sans'], FONT_FILES['serif']):
-                files.extend(str(p) for p in candidates if Path(p).is_file())
-            self.glyph_audit.check_files(files, value, 'resvg 渲染')
+        if value:
+            self.glyph_audit.check_files(self._audit_files, value, 'resvg 渲染')
 
     def save(self, path, background):
         try:
@@ -252,6 +302,7 @@ class Raster(Svg):
         from PIL import Image, ImageDraw
 
         super().__init__(width, height, scale * supersample, flip, y_up)
+        _check_canvas_pixels(*self.size)
         self.final = (math.ceil(width * scale), math.ceil(height * scale))
         self.image = Image.new('RGB', self.size, background)
         self.draw = ImageDraw.Draw(self.image)
@@ -262,19 +313,25 @@ class Raster(Svg):
     def font(self, family, size, value):
         from PIL import ImageFont
 
-        key = ('cjk' if _cjk(value) else family, max(4, round(size)))
+        base_fam = 'cjk' if _cjk(value) else (family if family in FONT_FILES else 'sans')
+        sz = max(4, round(size))
+        key = (base_fam, sz)
         if key not in self.fonts:
             self.fonts[key] = ImageFont.load_default()
             fallbacks = FONT_FILES['serif'] + FONT_FILES['cjk'] if key[0] != 'cjk' else ()
-            bundled = font_support.bundled_font_path() if key[0] == 'cjk' else None
-            candidates = ([str(bundled)] if bundled is not None else []) + list(FONT_FILES[key[0]] + fallbacks)
+            bundled = font_support.bundled_font_path()
+            candidates = (
+                ([str(bundled)] if key[0] == 'cjk' and bundled is not None else [])
+                + list(FONT_FILES[key[0]] + fallbacks)
+                + ([str(bundled)] if key[0] != 'cjk' and bundled is not None else [])
+            )
             for candidate in candidates:
                 try:
-                    self.fonts[key] = ImageFont.truetype(candidate, key[1])
+                    self.fonts[key] = ImageFont.truetype(candidate, sz)
                     break
                 except OSError:
                     continue
-        return self.fonts[key]
+        return _prefer_bundled_if_missing(self.fonts[key], value, sz)
 
     def lines(self, points, stroke, width, closed=False, fill=None):
         coords = [self.p(*q) for q in points]
@@ -296,6 +353,7 @@ class Raster(Svg):
         self.glyph_audit.check(face, value, 'Pillow 渲染')
         px, py = self.p(x, y)
         horizontal = {'start': 'l', 'middle': 'm', 'end': 'r'}[anchor]
+        rotation = int(rotation) % 4
         if not rotation:
             self.draw.text((px, py), value, fill=fill, font=face, anchor=horizontal + 's')
             return
@@ -305,7 +363,7 @@ class Raster(Svg):
         turned = layer.rotate(90 * rotation, expand=True)
         ox, oy = -left + 2, -top + 2
         w, h = layer.size
-        offset = {1: (oy, w - ox), 2: (w - ox, h - oy), 3: (h - oy, ox)}[rotation % 4]
+        offset = {1: (oy, w - ox), 2: (w - ox, h - oy), 3: (h - oy, ox)}[rotation]
         self.image.paste(turned, (int(px - offset[0]), int(py - offset[1])), turned)
 
     def save(self, path, background):
@@ -334,6 +392,8 @@ class Gdi(Svg):
         self.ox, self.oy = offset
         super().__init__(width, height, (self.sx + self.sy) / 2, flip, y_up)
         self.size = (math.ceil(width * self.sx), math.ceil(height * self.sy))
+        _check_canvas_pixels(*self.size)
+        self.background = background
         self.image = Image.new('RGB', self.size, background)
         self.draw = ImageDraw.Draw(self.image)
         self.renderer = 'gdi'
@@ -396,7 +456,18 @@ class Gdi(Svg):
 
     def face(self, family, value):
         key = 'cjk' if _cjk(value) and 'cjk' in self.faces else family
-        return self.faces.get(key) or self.faces.get('serif')
+        chosen = self.faces.get(key) or self.faces.get('serif') or self.faces.get('cjk')
+        if chosen is not None and 'cjk' in self.faces and key != 'cjk' and value:
+            try:
+                f_cur = self.font(chosen, 24)
+                cur_miss = font_support.missing_chars(f_cur, value)
+                if cur_miss:
+                    f_cjk = self.font(self.faces['cjk'], 24)
+                    if len(font_support.missing_chars(f_cjk, value)) < len(cur_miss):
+                        return self.faces['cjk']
+            except OSError:
+                pass
+        return chosen
 
     def font(self, face, pixels):
         from PIL import ImageFont
@@ -442,20 +513,20 @@ class Gdi(Svg):
         # GDI 把文字原点（基线）对齐到整像素。
         x0, y0 = math.floor(px + 0.5), math.floor(py + 0.5)
         ax, ay = ax // 3, ay // 3
+        rotation = int(rotation) % 4
         if rotation:
             gray = coverage.convert('L')
             coverage = Image.merge('RGB', [gray] * 3).rotate(90 * rotation, expand=True)
             w, h = width3 // 3, height3 // 3
-            ax, ay = {1: (ay, w - ax), 2: (w - ax, h - ay), 3: (h - ay, ax)}[rotation % 4]
+            ax, ay = {1: (ay, w - ax), 2: (w - ax, h - ay), 3: (h - ay, ax)}[rotation]
         _blend(self.image, coverage, (x0 - ax, y0 - ay), fill)
 
     def crop_to_ink(self, margin):
         """按墨迹范围外加 margin 像素裁切（PSIM 原生导出的取景方式）。"""
         from PIL import Image, ImageChops
 
-        box = ImageChops.difference(
-            self.image, Image.new('RGB', self.image.size, self.image.getpixel((0, 0)))
-        ).getbbox()
+        bg = getattr(self, 'background', None) or self.image.getpixel((0, 0))
+        box = ImageChops.difference(self.image, Image.new('RGB', self.image.size, bg)).getbbox()
         if box:
             left, top, right, bottom = box
             w, h = self.image.size
@@ -511,6 +582,11 @@ FACES = {
             ),
         ),
         ('Arimo', False, ('/usr/share/fonts/truetype/croscore/Arimo-Regular.ttf', 'Arimo-Regular.ttf')),
+        (
+            'DejaVu Sans',
+            False,
+            ('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 'DejaVuSans.ttf'),
+        ),
     ),
     'cjk': (
         ('Microsoft YaHei', True, ('C:/Windows/Fonts/msyh.ttc', 'msyh.ttc')),
@@ -562,7 +638,29 @@ FACES = {
         ),
     ),
 }
-FAMILY_OF = {'Times New Roman': 'serif', 'Arial': 'sans', 'SimSun': 'cjk', 'NSimSun': 'cjk'}
+FAMILY_OF = {
+    'Times New Roman': 'serif',
+    'Liberation Serif': 'serif',
+    'Arial': 'sans',
+    'Liberation Sans': 'sans',
+    'SimSun': 'cjk',
+    'NSimSun': 'cjk',
+    'Microsoft YaHei': 'cjk',
+    'Source Han Sans SC': 'cjk',
+    'Noto Sans CJK SC': 'cjk',
+}
+MAX_PNG_SIDE_PX = 16384
+MAX_PNG_PIXELS = 64_000_000
+
+
+def _check_canvas_pixels(width_px, height_px):
+    if width_px <= 0 or height_px <= 0:
+        raise ValueError(f'画布尺寸必须为正整数（当前 {width_px}x{height_px}）')
+    if width_px > MAX_PNG_SIDE_PX or height_px > MAX_PNG_SIDE_PX or width_px * height_px > MAX_PNG_PIXELS:
+        raise ValueError(
+            f'PNG 渲染尺寸过大（{width_px}x{height_px}），超过安全上限'
+            f'（单边 <= {MAX_PNG_SIDE_PX}px 且总像素 <= {MAX_PNG_PIXELS}）'
+        )
 
 
 _FACES_CACHE = {}
@@ -808,8 +906,14 @@ def png_output_options(scale=None, fourk=False, dpi=PNG_DPI_DEFAULT, base_width=
             raise ValueError('--4k 需要已知的默认输出宽度')
         return FOURK_WIDTH / float(base_width), dpi
     factor = 1.0 if scale is None else float(scale)
-    if not 0 < factor <= 20:
+    if not math.isfinite(factor) or not 0 < factor <= 20:
         raise ValueError('--scale 须大于 0 且不超过 20')
+    if base_width is not None and base_width > 0:
+        out_w = base_width * factor
+        if out_w < 64:
+            raise ValueError(f'--scale 过小，输出宽度仅 {out_w:.1f}px（至少 64px）')
+        if out_w > MAX_PNG_SIDE_PX:
+            raise ValueError(f'--scale 过大，输出宽度 {out_w:.0f}px 超过上限 {MAX_PNG_SIDE_PX}px')
     return factor, dpi
 
 
