@@ -144,6 +144,68 @@ def version_info():
     return {'name': SERVER['name'], 'version': SERVER['version']}
 
 
+_SCH_DOMAIN_TO_PCB_ZONE = {
+    'AC_IN': 'AC_IN',
+    'PFC_BUS': 'PRI_HV',
+    'SEC_OUT': 'SEC_HV',
+    'LV_CTRL': 'LV_CTRL',
+    'PE': 'PE',
+}
+_PCB_ZONES = ('AC_IN', 'PRI_HV', 'SEC_HV', 'LV_CTRL', 'PE')
+
+
+def merge_sch_net_zones(pcb_ir, sch_data):
+    """从原理图计划 JSON 的 net_domains/net_isolation（含 meta 与 sheets[]）回填 PCB net_zones。
+
+    域映射 AC_IN→AC_IN / PFC_BUS→PRI_HV / SEC_OUT→SEC_HV / LV_CTRL→LV_CTRL / PE→PE；
+    net_isolation 覆盖优先；PCB 已有 net_zones 键优先，不覆盖。
+    """
+    if not isinstance(sch_data, dict):
+        return pcb_ir
+    tables = [sch_data]
+    if isinstance(sch_data.get('meta'), dict):
+        tables.append(sch_data['meta'])
+    tables.extend(s for s in (sch_data.get('sheets') or []) if isinstance(s, dict))
+    derived = {}
+    for table in tables:
+        for net, dom in (table.get('net_domains') or {}).items():
+            if isinstance(dom, str) and dom in _SCH_DOMAIN_TO_PCB_ZONE:
+                derived[str(net)] = _SCH_DOMAIN_TO_PCB_ZONE[dom]
+    for table in tables:
+        for net, iso in (table.get('net_isolation') or {}).items():
+            if isinstance(iso, str) and iso in _PCB_ZONES:
+                derived[str(net)] = iso
+    # 驱动网络 DRV_<ref>_* 未列入域表时，若受控器件 <ref> 的其余引脚在域表中恰好只属同一 PCB 域，
+    # 则驱动网络按该域回填（跨多个域时不猜，保持未分类）。
+    explicit = dict(derived)
+    ref_nets = {}
+    for table in tables:
+        pin_map = table.get('pin_map')
+        if not isinstance(pin_map, dict):
+            continue
+        for pin_key, net in pin_map.items():
+            if isinstance(pin_key, str) and '.' in pin_key and isinstance(net, str) and net:
+                ref_nets.setdefault(pin_key.split('.', 1)[0], set()).add(net)
+    all_nets = {n for nets in ref_nets.values() for n in nets}
+    for ref, nets in ref_nets.items():
+        zones = {explicit[n] for n in nets if n in explicit}
+        if len(zones) != 1:
+            continue
+        prefix = f'DRV_{ref.upper()}_'
+        for net in all_nets:
+            if net.upper().startswith(prefix):
+                derived.setdefault(net, next(iter(zones)))
+    if not derived:
+        return pcb_ir
+    zones = pcb_ir.get('net_zones')
+    if not isinstance(zones, dict):
+        zones = {}
+        pcb_ir['net_zones'] = zones
+    for net, zone in derived.items():
+        zones.setdefault(net, zone)
+    return pcb_ir
+
+
 def _png_options(args):
     """校验 --scale/--4k/--dpi，返回 (倍率, dpi)；--4k 的目标宽度由 pcb_render 自行求解。"""
     from canvas import png_output_options
@@ -260,6 +322,8 @@ def main():
                             sch_data = ingest_auto(args.sch_ir)
                 else:
                     sch_data = json.loads(args.sch_ir.read_text(encoding='utf-8-sig'))
+                if isinstance(sch_data, dict):
+                    merge_sch_net_zones(ir, sch_data)
                 if 'components' in sch_data:
                     sch_comps = sch_data['components']
                 elif 'sheets' in sch_data:

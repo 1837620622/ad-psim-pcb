@@ -109,12 +109,15 @@ UNIT_SCALE = {
 def parse_si(text):
     """解析工程值字符串（如 '220uH', '4.7k', '4R7', '0R', '470μF/450V', '100 kVdc', '4.7 kΩ±1%', '7 kW'）为 SI 数值。"""
     if isinstance(text, (int, float)) and not isinstance(text, bool):
-        return float(text)
+        value = float(text)
+        return value if math.isfinite(value) else None
     s = str(text or '').strip()
     if not s:
         return None
     # 统一 Unicode Ohm Sign (U+2126) -> Greek Omega (U+03A9)
     s = s.replace('\u2126', 'Ω')
+    # 剥离前导 AC/DC、AC、DC 前缀 token（如 'AC/DC 100V' → '100V'），再取斜杠前的耐压段
+    s = re.sub(r'^(?:AC|DC)(?:\s*/\s*(?:AC|DC))?\s+', '', s, flags=re.I)
     # 去掉斜杠后的耐压描述（如 '470uF/450V'）
     s = s.split('/', 1)[0].strip()
     if not s:
@@ -730,7 +733,7 @@ def compare_params_with_design(params_doc, components, tol_pct=5.0):
         if not found:
             continue
         if mode == 'sum':
-            vals = [parse_si(c.get('value') or c.get('params', {}).get('Value', '')) for c in found]
+            vals = [parse_si(c.get('value') or (c.get('params') or {}).get('Value', '')) for c in found]
             valid = [v for v in vals if v is not None]
             if not valid:
                 continue
@@ -749,7 +752,7 @@ def compare_params_with_design(params_doc, components, tol_pct=5.0):
                 )
         else:
             for c in found:
-                actual = parse_si(c.get('value') or c.get('params', {}).get('Value', ''))
+                actual = parse_si(c.get('value') or (c.get('params') or {}).get('Value', ''))
                 if actual is None:
                     continue
                 err = abs(actual - expected) / expected * 100.0
@@ -767,7 +770,7 @@ def compare_params_with_design(params_doc, components, tol_pct=5.0):
     # 变压器匝比对比
     for comp in _match_refs(components, binding.get('L_m', []), 'L_m'):
         ref = comp['ref']
-        text = str(comp.get('value', '')) + ' ' + str(comp.get('params', {}).get('TurnsRatio', ''))
+        text = str(comp.get('value', '')) + ' ' + str((comp.get('params') or {}).get('TurnsRatio', ''))
         m_n = re.search(r'\bn\s*=\s*(\d+(?:\.\d+)?)(?![:\d])', text, re.I)
         m_colon = re.search(r'(?:n\s*=\s*)?(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)', text)
         m_slash = re.search(

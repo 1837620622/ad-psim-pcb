@@ -27,11 +27,14 @@ except ImportError:
     HAS_PIL = False
 
 try:
-    from canvas import FOURK_WIDTH, PNG_DPI_DEFAULT, SVG_FAMILIES, pil_font
+    from canvas import FOURK_WIDTH, PNG_DPI_DEFAULT, SVG_FAMILIES, _check_canvas_pixels, pil_font
 except ImportError:  # pragma: no cover - canvas 与 pcb_render 同目录
     SVG_FAMILIES = {'sans': 'Arial, Helvetica, sans-serif'}
     PNG_DPI_DEFAULT = 96
     FOURK_WIDTH = 3840
+
+    def _check_canvas_pixels(width_px, height_px):
+        return None
 
     def pil_font(size, family='sans', text=''):
         from PIL import ImageFont
@@ -256,26 +259,6 @@ def _rescale_scene(scene, factor, size):
     out = dict(scene)
     out.update(size=size, items=items, unit=scene.get('unit', 1.0) * factor, scale=scene.get('scale', 1.0) * factor)
     return out
-
-
-def _fourk_scene(pcb_ir, review_report, base_scale, target_width=FOURK_WIDTH):
-    """--4k：先按比例迭代求出接近 3840 宽的图纸尺寸，再整体线性归一，宽度严格等于 target_width。"""
-    scale = float(base_scale)
-    scene = _build_scene(pcb_ir, review_report, scale)
-    width, height = scene['size']
-    for _ in range(4):
-        if width == target_width or width <= 0:
-            break
-        scale = scale * target_width / width
-        rebuilt = _build_scene(pcb_ir, review_report, scale)
-        if rebuilt['size'][0] == width:
-            break
-        scene = rebuilt
-        width, height = scene['size']
-    if width == target_width:
-        return scene
-    factor = target_width / width
-    return _rescale_scene(scene, factor, (target_width, max(1, round(height * factor))))
 
 
 def _build_scene(pcb_ir, review_report, scale):
@@ -1466,6 +1449,7 @@ def render_pcb_png(pcb_ir, target, review_report=None, scale=6.0, dpi=PNG_DPI_DE
     elif factor != 1.0:
         width, height = scene['size']
         scene = _rescale_scene(scene, factor, (max(1, round(width * factor)), max(1, round(height * factor))))
+    _check_canvas_pixels(*scene['size'])
     target.parent.mkdir(parents=True, exist_ok=True)
     coverage = _render_scene_png(scene, target, dpi=dpi)
     return {

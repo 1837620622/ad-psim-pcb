@@ -17,6 +17,7 @@
 底线：审板通过与 DRC 0 error 都不等于可直接投板或通过安规认证。
 """
 
+from bisect import bisect_right
 from collections import defaultdict
 import json
 import math
@@ -76,6 +77,7 @@ DEFAULT_PCB_CONFIG = {
         'VOUT_P': 20.0,
         'VOUT_N': 20.0,
     },
+    'high_current_net_aliases': {'AC_L': ['AC_L_IN', 'AC_L_FUSED']},
     'max_driver_to_mosfet_mm': 25.0,
     'max_gate_loop_mm': 25.0,
     'max_decouple_dist_mm': 12.0,
@@ -440,6 +442,28 @@ def _zone_of_net(net, net_zones):
     return ''
 
 
+def _isolation_consider(state, o1, o2, edge_dist, use_slot_clr, order, clr_mm, need):
+    """隔离间距候选对比较：保留 edge_dist 最小、同值取原遍历顺序在前的一对。"""
+    min_mm = float(clr_mm) if use_slot_clr else need
+    if edge_dist >= min_mm:
+        return
+    worst, worst_order = state
+    if worst is not None and (
+        edge_dist > worst['edge_dist'] or (edge_dist == worst['edge_dist'] and order >= worst_order)
+    ):
+        return
+    p_m, q_m = _closest_points_between_segs(o1['a'], o1['b'], o2['a'], o2['b'])
+    state[0] = {
+        'edge_dist': edge_dist,
+        'o1': o1,
+        'o2': o2,
+        'min_mm': min_mm,
+        'use_slot_clr': use_slot_clr,
+        'loc': [(p_m[0] + q_m[0]) / 2, (p_m[1] + q_m[1]) / 2],
+    }
+    state[1] = order
+
+
 def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-industrial-2oz'):
     cfg = dict(DEFAULT_PCB_CONFIG)
     if fab_preset:
@@ -624,7 +648,9 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                 }
             )
     all_copper_zones = list(pcb_ir.get('copper_zones') or []) + [
-        zn for zn in (pcb_ir.get('zones') or []) if isinstance(zn.get('bbox_mm'), (list, tuple))
+        zn
+        for zn in (pcb_ir.get('zones') or [])
+        if isinstance(zn.get('bbox_mm'), (list, tuple)) or (zn.get('polygons') or [])
     ]
     for zn in all_copper_zones:
         z = _zone_of_net(zn.get('net', ''), net_zones)
@@ -670,6 +696,54 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                         }
                     )
 
+    # 每个隔离对象预存含线宽的外包 bbox，覆铜 zoneref 另存整体多边形 bbox，供隔离间距检查空间剪枝
+    zone_ref_bbox = {}
+    for objs in zone_objs.values():
+        for obj in objs:
+            ax, ay = obj['a']
+            bx, by = obj['b']
+            half = obj['half']
+            obj['bbox'] = (min(ax, bx) - half, min(ay, by) - half, max(ax, bx) + half, max(ay, by) + half)
+            zr = obj.get('zone_ref')
+            if zr is None or id(zr) in zone_ref_bbox:
+                continue
+            xs, ys = [], []
+            for pl in zr.get('polygons') or []:
+                for pt in pl:
+                    if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                        xs.append(float(pt[0]))
+                        ys.append(float(pt[1]))
+            if xs and ys:
+                zone_ref_bbox[id(zr)] = (min(xs), min(ys), max(xs), max(ys))
+                continue
+            bb = zr.get('bbox_mm')
+            if isinstance(bb, (list, tuple)) and len(bb) == 4:
+                x1, y1, x2, y2 = map(float, bb)
+                zone_ref_bbox[id(zr)] = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+            else:
+                zone_ref_bbox[id(zr)] = None
+    inside_cache = {}
+
+    def _bbox_gap(b1, b2):
+        dx = max(0.0, b2[0] - b1[2], b1[0] - b2[2])
+        dy = max(0.0, b2[1] - b1[3], b1[1] - b2[3])
+        return math.hypot(dx, dy)
+
+    def _obj_in_zone_ref(obj, zr):
+        """对象任一端点是否落在覆铜多边形/bbox 内；按 (id(zone_ref), id(obj)) 缓存。"""
+        key = (id(zr), id(obj))
+        cached = inside_cache.get(key)
+        if cached is not None:
+            return cached
+        ob = obj['bbox']
+        zb = zone_ref_bbox.get(id(zr))
+        if zb is not None and (ob[0] > zb[2] or ob[2] < zb[0] or ob[1] > zb[3] or ob[3] < zb[1]):
+            inside_cache[key] = False
+            return False
+        hit = _point_in_zone_obj(obj['a'], zr) or _point_in_zone_obj(obj['b'], zr)
+        inside_cache[key] = hit
+        return hit
+
     pd_cfg = int(cfg.get('pollution_degree', 2))
     min_slot_w = float(cfg.get('min_slot_width_mm', 0.25 if pd_cfg <= 1 else (1.0 if pd_cfg == 2 else 1.5)))
     has_pri_sec = bool(zone_objs.get('PRI_HV') and zone_objs.get('SEC_HV'))
@@ -691,45 +765,83 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
     for pair_key, clr_mm in cfg['isolation_clearance_mm'].items():
         z1, z2 = pair_key.split('__', 1)
         crp_mm = float(creep_cfg.get(pair_key, clr_mm))
-        worst = None
-        for o1 in zone_objs.get(z1, []):
-            for o2 in zone_objs.get(z2, []):
-                a, b = o1['a'], o1['b']
-                c, d = o2['a'], o2['b']
-                inside_overlap = (
-                    o2.get('zone_ref') is not None
-                    and (_point_in_zone_obj(a, o2['zone_ref']) or _point_in_zone_obj(b, o2['zone_ref']))
-                ) or (
-                    o1.get('zone_ref') is not None
-                    and (_point_in_zone_obj(c, o1['zone_ref']) or _point_in_zone_obj(d, o1['zone_ref']))
+        need = max(float(clr_mm), crp_mm)
+        objs1 = zone_objs.get(z1, [])
+        objs2 = zone_objs.get(z2, [])
+        if not objs1 or not objs2:
+            continue
+        state = [None, None]
+        first_ref1 = {}
+        for idx, o in enumerate(objs1):
+            zr = o.get('zone_ref')
+            if zr is not None and id(zr) not in first_ref1:
+                first_ref1[id(zr)] = (idx, o, zr)
+        first_ref2 = {}
+        for idx, o in enumerate(objs2):
+            zr = o.get('zone_ref')
+            if zr is not None and id(zr) not in first_ref2:
+                first_ref2[id(zr)] = (idx, o, zr)
+
+        # 覆铜内部重叠（0mm）按 zone_ref 级判断，避免远处的覆铜边被 bbox 剪枝漏报
+        for i1, o1 in enumerate(objs1):
+            b1 = o1['bbox']
+            for idx2, first2, zr2 in first_ref2.values():
+                zb = zone_ref_bbox.get(id(zr2))
+                if zb is not None and (b1[0] > zb[2] or b1[2] < zb[0] or b1[1] > zb[3] or b1[3] < zb[1]):
+                    continue
+                if _obj_in_zone_ref(o1, zr2):
+                    _isolation_consider(state, o1, first2, 0.0, False, (i1, idx2), clr_mm, need)
+        for idx1, first1, zr1 in first_ref1.values():
+            zb = zone_ref_bbox.get(id(zr1))
+            for i2, o2 in enumerate(objs2):
+                b2 = o2['bbox']
+                if zb is not None and (b2[0] > zb[2] or b2[2] < zb[0] or b2[1] > zb[3] or b2[3] < zb[1]):
+                    continue
+                if _obj_in_zone_ref(o2, zr1):
+                    _isolation_consider(state, first1, o2, 0.0, False, (idx1, i2), clr_mm, need)
+
+        # 一维扫描线：按 minx 排序，只枚举 minx <= o1.maxx+need 且 maxx >= o1.minx-need、bbox 间距 <= need 的对
+        order2 = sorted(range(len(objs2)), key=lambda k: objs2[k]['bbox'][0])
+        mins2 = [objs2[k]['bbox'][0] for k in order2]
+        prefix_max = []
+        running = -math.inf
+        for k in order2:
+            running = max(running, objs2[k]['bbox'][2])
+            prefix_max.append(running)
+        for i1, o1 in enumerate(objs1):
+            b1 = o1['bbox']
+            low = b1[0] - need
+            hi = bisect_right(mins2, b1[2] + need)
+            k = hi - 1
+            while k >= 0 and prefix_max[k] >= low:
+                pos = order2[k]
+                o2 = objs2[pos]
+                k -= 1
+                b2 = o2['bbox']
+                if b2[2] < low or _bbox_gap(b1, b2) > need:
+                    continue
+                zr2 = o2.get('zone_ref')
+                if zr2 is not None and _obj_in_zone_ref(o1, zr2):
+                    continue
+                zr1 = o1.get('zone_ref')
+                if zr1 is not None and _obj_in_zone_ref(o2, zr1):
+                    continue
+                edge_dist = _seg_dist(o1['a'], o1['b'], o2['a'], o2['b']) - (o1['half'] + o2['half'])
+                if edge_dist >= need:
+                    continue
+                use_slot_clr = _slot_separates(
+                    o1['a'],
+                    o1['b'],
+                    o2['a'],
+                    o2['b'],
+                    slots,
+                    o1['half'] * 2.0,
+                    o2['half'] * 2.0,
+                    min_creepage_mm=crp_mm,
+                    min_slot_width_mm=min_slot_w,
                 )
-                if inside_overlap:
-                    edge_dist = 0.0
-                    use_slot_clr = False
-                else:
-                    use_slot_clr = _slot_separates(
-                        a,
-                        b,
-                        c,
-                        d,
-                        slots,
-                        o1['half'] * 2.0,
-                        o2['half'] * 2.0,
-                        min_creepage_mm=crp_mm,
-                        min_slot_width_mm=min_slot_w,
-                    )
-                    edge_dist = _seg_dist(a, b, c, d) - (o1['half'] + o2['half'])
-                min_mm = float(clr_mm) if use_slot_clr else max(float(clr_mm), crp_mm)
-                if edge_dist < min_mm and (worst is None or edge_dist < worst['edge_dist']):
-                    p_m, q_m = _closest_points_between_segs(a, b, c, d)
-                    worst = {
-                        'edge_dist': edge_dist,
-                        'o1': o1,
-                        'o2': o2,
-                        'min_mm': min_mm,
-                        'use_slot_clr': use_slot_clr,
-                        'loc': [(p_m[0] + q_m[0]) / 2, (p_m[1] + q_m[1]) / 2],
-                    }
+                _isolation_consider(state, o1, o2, edge_dist, use_slot_clr, (i1, pos), clr_mm, need)
+        worst = state[0]
         if worst is not None:
             o1, o2 = worst['o1'], worst['o2']
             req_kind = (
@@ -871,9 +983,35 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
         tracks_by_norm[_norm_net_for_match(nm)].append(tr)
 
     inner_oz = _safe_float(board.get('inner_copper_oz'), copper_oz)
+    aliases_cfg = cfg.get('high_current_net_aliases') or {}
+    board_nets = [n for n in tracks_by_net if str(n or '').strip()]
+
+    def _match_net_lists(candidates, by_net, by_norm):
+        for cand in candidates:
+            trs = by_net.get(cand) or by_norm.get(_norm_net_for_match(cand), [])
+            if trs:
+                return cand, trs
+        return candidates[0], []
+
     for net_name, current_a in cfg['high_current_nets'].items():
-        net_trs = tracks_by_net.get(net_name) or tracks_by_norm.get(_norm_net_for_match(net_name), [])
+        candidates = [net_name, *(aliases_cfg.get(net_name) or [])]
+        matched_name, net_trs = _match_net_lists(candidates, tracks_by_net, tracks_by_norm)
         if not net_trs:
+            key_up = str(net_name).upper()
+            similar = sorted(n for n in board_nets if n != net_name and n.upper().startswith(key_up))
+            if similar:
+                add(
+                    '提示',
+                    '大电流网络',
+                    [],
+                    [net_name],
+                    f'大电流配置网络 {net_name}({current_a:.0f}A) 在板上未找到匹配走线，'
+                    f'但存在相近网络 {", ".join(similar[:3])}，载流线宽检查已跳过',
+                    '网络改名或层级前缀会导致载流检查静默跳过',
+                    f'在配置 high_current_nets / high_current_net_aliases 中登记 {similar[0]} 或统一网名',
+                    '脚本判',
+                    'PCB_HIGH_CURRENT_NET_UNMATCHED',
+                )
             continue
         req_outer = ipc2152_trace_width_mm(current_a, copper_oz=copper_oz, delta_t_c=20.0, internal=False)
         req_inner = ipc2152_trace_width_mm(current_a, copper_oz=inner_oz, delta_t_c=20.0, internal=True)
@@ -889,8 +1027,8 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                     '必改',
                     tr.get('layer', 'Top'),
                     [],
-                    [net_name],
-                    f'大电流网络 {net_name}({current_a:.0f}A) {layer_tag}线宽 {w_mm:.2f}mm '
+                    [matched_name],
+                    f'大电流网络 {matched_name}({current_a:.0f}A) {layer_tag}线宽 {w_mm:.2f}mm '
                     f'小于 IPC 估算需求 {req["width_mm"]:.2f}mm',
                     f'{oz_used}oz {layer_tag}铜厚 / 温升 20°C 近似计算',
                     f'加宽至 >= {req["recommended_mm"]:.2f}mm 或改用多层铺铜并联开窗堆锡',
@@ -900,7 +1038,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                 break
         layers_used = {t.get('layer', 'Top') for t in net_trs}
         if len(layers_used) > 1:
-            net_vias = vias_by_net.get(net_name) or vias_by_norm.get(_norm_net_for_match(net_name), [])
+            _, net_vias = _match_net_lists(candidates, vias_by_net, vias_by_norm)
             cap_a = sum(
                 via_current_count(1.0, drill_mm=max(0.05, _safe_float(v.get('drill_mm'), 0.4)))['single_via_a'] * 0.8
                 for v in net_vias
@@ -912,8 +1050,8 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                     '必改',
                     '过孔',
                     [],
-                    [net_name],
-                    f'换层大电流网络 {net_name}({current_a:.0f}A) 仅 {len(net_vias)} 个过孔'
+                    [matched_name],
+                    f'换层大电流网络 {matched_name}({current_a:.0f}A) 仅 {len(net_vias)} 个过孔'
                     f'（按实际孔径估算载流 {cap_a:.1f}A），建议至少 {need_vias} 个并联',
                     '单孔载流有限，换层过孔不足易局部过热烧毁',
                     f'在换层处补足至少 {need_vias} 颗过孔阵列或增大钻孔径',
@@ -1237,14 +1375,27 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
             )
 
     for zn in all_copper_zones:
-        bb = zn.get('bbox_mm')
-        if not (isinstance(bb, (list, tuple)) and len(bb) == 4):
-            continue
-        zx1, zy1, zx2, zy2 = map(float, bb)
         z = _zone_of_net(zn.get('net', ''), net_zones)
         is_hv = z in ('AC_IN', 'PRI_HV', 'SEC_HV')
         min_edge = cfg['edge_clearance_hv_mm'] if is_hv else cfg['edge_clearance_lv_mm']
-        d_edge = min(zx1 - origin_x, origin_x + bw - zx2, zy1 - origin_y, origin_y + bh - zy2)
+        pts = []
+        for pl in zn.get('polygons') or []:
+            for pt in pl:
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    pts.append((float(pt[0]), float(pt[1])))
+        if pts:
+            # 有真实多边形时按全部顶点求最小板边距（凹形/多岛精确），loc 取最近顶点
+            d_edge, loc_x, loc_y = min(
+                ((min(px - origin_x, origin_x + bw - px, py - origin_y, origin_y + bh - py), px, py) for px, py in pts),
+                key=lambda item: item[0],
+            )
+        else:
+            bb = zn.get('bbox_mm')
+            if not (isinstance(bb, (list, tuple)) and len(bb) == 4):
+                continue
+            zx1, zy1, zx2, zy2 = map(float, bb)
+            d_edge = min(zx1 - origin_x, origin_x + bw - zx2, zy1 - origin_y, origin_y + bh - zy2)
+            loc_x, loc_y = (zx1 + zx2) / 2, (zy1 + zy2) / 2
         if d_edge < min_edge:
             sev = '必改' if (d_edge < 0.0 or (is_hv and d_edge < 0.8)) else '建议'
             add(
@@ -1257,7 +1408,7 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                 f'将覆铜向板内内缩至少至 >= {min_edge:.2f}mm',
                 '脚本判',
                 'PCB_COPPER_TO_EDGE',
-                [(zx1 + zx2) / 2, (zy1 + zy2) / 2],
+                [loc_x, loc_y],
             )
 
     # 10. DFM 线宽 / 钻孔 / 过孔焊环检查（<=0 异常值直接报必改）
@@ -1331,60 +1482,99 @@ def review_pcb(pcb_ir, *, sch_components=None, config_path=None, fab_preset='hv-
                 [v.get('x_mm', 0), v.get('y_mm', 0)],
             )
 
-    # 11. 相邻同网走线锐角（<45°）酸蚀陷阱检查（跳过空网络，含 T/Y 型中段分支）
+    # 11. 相邻同网走线锐角（<45°）酸蚀陷阱检查（0.5mm 网格索引，跳过空网络，含 T/Y 型中段分支）
+    acute_cell = 0.5
+
+    def _bucket_cells(x1, y1, x2, y2):
+        """线段触及的 0.5mm 网格（bbox 扩 0.05mm 铺满；跨格过多时改沿线段遍历）。"""
+        cx0 = int(math.floor((min(x1, x2) - 0.05) / acute_cell))
+        cx1 = int(math.floor((max(x1, x2) + 0.05) / acute_cell))
+        cy0 = int(math.floor((min(y1, y2) - 0.05) / acute_cell))
+        cy1 = int(math.floor((max(y1, y2) + 0.05) / acute_cell))
+        if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= 256:
+            return [(cx, cy) for cx in range(cx0, cx1 + 1) for cy in range(cy0, cy1 + 1)]
+        cells = set()
+        steps = max(1, int(math.hypot(x2 - x1, y2 - y1) / (acute_cell * 0.25)))
+        for k in range(steps + 1):
+            t = k / steps
+            cells.add(
+                (
+                    int(math.floor((x1 + (x2 - x1) * t) / acute_cell)),
+                    int(math.floor((y1 + (y2 - y1) * t) / acute_cell)),
+                )
+            )
+        return list(cells)
+
     for net_name, net_trs in tracks_by_net.items():
-        if not str(net_name or '').strip():
+        if not str(net_name or '').strip() or len(net_trs) < 2:
             continue
-        for i in range(len(net_trs)):
-            for j in range(i + 1, len(net_trs)):
-                t1, t2 = net_trs[i], net_trs[j]
-                if t1.get('from_arc') and t2.get('from_arc'):
-                    continue
-                if t1.get('layer') != t2.get('layer'):
-                    continue
-                p1a, p1b = (t1['x1_mm'], t1['y1_mm']), (t1['x2_mm'], t1['y2_mm'])
-                p2a, p2b = (t2['x1_mm'], t2['y1_mm']), (t2['x2_mm'], t2['y2_mm'])
-                triples = []
-                for a, b in ((p1a, p1b), (p1b, p1a)):
-                    for c, d in ((p2a, p2b), (p2b, p2a)):
-                        if math.hypot(a[0] - c[0], a[1] - c[1]) < 0.05:
-                            triples.append((a, b, d))
-                            break
-                    if triples:
+        buckets = defaultdict(list)
+        for idx, tr in enumerate(net_trs):
+            for cell_xy in _bucket_cells(
+                float(tr['x1_mm']), float(tr['y1_mm']), float(tr['x2_mm']), float(tr['y2_mm'])
+            ):
+                buckets[(tr.get('layer'), *cell_xy)].append(idx)
+        pairs = set()
+        for i, t1 in enumerate(net_trs):
+            layer = t1.get('layer')
+            for px, py in ((t1['x1_mm'], t1['y1_mm']), (t1['x2_mm'], t1['y2_mm'])):
+                cx = int(math.floor(float(px) / acute_cell))
+                cy = int(math.floor(float(py) / acute_cell))
+                for ax in (cx - 1, cx, cx + 1):
+                    for ay in (cy - 1, cy, cy + 1):
+                        for j in buckets.get((layer, ax, ay), ()):
+                            if j != i:
+                                pairs.add((i, j) if i < j else (j, i))
+        for i, j in sorted(pairs):
+            t1 = net_trs[i]
+            t2 = net_trs[j]
+            if t1.get('from_arc') and t2.get('from_arc'):
+                continue
+            if t1.get('layer') != t2.get('layer'):
+                continue
+            p1a, p1b = (t1['x1_mm'], t1['y1_mm']), (t1['x2_mm'], t1['y2_mm'])
+            p2a, p2b = (t2['x1_mm'], t2['y1_mm']), (t2['x2_mm'], t2['y2_mm'])
+            triples = []
+            for a, b in ((p1a, p1b), (p1b, p1a)):
+                for c, d in ((p2a, p2b), (p2b, p2a)):
+                    if math.hypot(a[0] - c[0], a[1] - c[1]) < 0.05:
+                        triples.append((a, b, d))
                         break
-                if not triples:
-                    # T/Y 型中段分支：检查任一线段端点是否落在另一线段内部
-                    for pt, other_end, seg_a, seg_b in (
-                        (p2a, p2b, p1a, p1b),
-                        (p2b, p2a, p1a, p1b),
-                        (p1a, p1b, p2a, p2b),
-                        (p1b, p1a, p2a, p2b),
-                    ):
-                        if _point_to_seg_dist(pt, seg_a, seg_b) < 0.05:
-                            triples.append((pt, other_end, seg_a))
-                            triples.append((pt, other_end, seg_b))
-                            break
-                for s, e1, e2 in triples:
-                    v1 = (e1[0] - s[0], e1[1] - s[1])
-                    v2 = (e2[0] - s[0], e2[1] - s[1])
-                    l1, l2 = math.hypot(*v1), math.hypot(*v2)
-                    if l1 > 0.2 and l2 > 0.2:
-                        cos_ang = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2)))
-                        deg = math.degrees(math.acos(cos_ang))
-                        if 1.0 < deg < 44.9:
-                            add(
-                                '建议',
-                                t1.get('layer', 'Top'),
-                                [],
-                                [net_name],
-                                f'同网走线 {net_name} 存在锐角夹角 {deg:.1f}°（<45°）',
-                                '锐角拐角易产生蚀刻酸液残留陷阱与高频反射',
-                                '改为 45°/圆弧走线',
-                                '脚本判',
-                                'PCB_ACUTE_ANGLE',
-                                list(s),
-                            )
-                            break
+                if triples:
+                    break
+            if not triples:
+                # T/Y 型中段分支：检查任一线段端点是否落在另一线段内部
+                for pt, other_end, seg_a, seg_b in (
+                    (p2a, p2b, p1a, p1b),
+                    (p2b, p2a, p1a, p1b),
+                    (p1a, p1b, p2a, p2b),
+                    (p1b, p1a, p2a, p2b),
+                ):
+                    if _point_to_seg_dist(pt, seg_a, seg_b) < 0.05:
+                        triples.append((pt, other_end, seg_a))
+                        triples.append((pt, other_end, seg_b))
+                        break
+            for s, e1, e2 in triples:
+                v1 = (e1[0] - s[0], e1[1] - s[1])
+                v2 = (e2[0] - s[0], e2[1] - s[1])
+                l1, l2 = math.hypot(*v1), math.hypot(*v2)
+                if l1 > 0.2 and l2 > 0.2:
+                    cos_ang = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2)))
+                    deg = math.degrees(math.acos(cos_ang))
+                    if 1.0 < deg < 44.9:
+                        add(
+                            '建议',
+                            t1.get('layer', 'Top'),
+                            [],
+                            [net_name],
+                            f'同网走线 {net_name} 存在锐角夹角 {deg:.1f}°（<45°）',
+                            '锐角拐角易产生蚀刻酸液残留陷阱与高频反射',
+                            '改为 45°/圆弧走线',
+                            '脚本判',
+                            'PCB_ACUTE_ANGLE',
+                            list(s),
+                        )
+                        break
 
     # 11b. 原生 DRC 违规（有则计入必改，避免 passed 假通过）
     drc_violations = pcb_ir.get('drc_violations') or []

@@ -241,6 +241,7 @@ def merge_reports(reports):
     info = {
         'bundled_font': bundled,
         'font_source': '+'.join(sources) if sources else None,
+        'checked': bool(reports) and all(bool(report.get('checked')) for report in reports),
         'missing_chars': missing,
         'missing_count': len(missing),
     }

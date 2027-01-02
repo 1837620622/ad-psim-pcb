@@ -205,20 +205,37 @@ function applySkills(action, options) {
             if (present) remove(target);
             fs.symlinkSync(source, target, process.platform === 'win32' ? 'junction' : 'dir');
           } else {
-            const staging = path.join(dir, `.${name}.tmp-${process.pid}-${Date.now()}`);
+            const suffix = `${process.pid}-${Date.now()}`;
+            const staging = path.join(dir, `.${name}.tmp-${suffix}`);
+            const backup = path.join(dir, `.${name}.old-${suffix}`);
+            let movedOld = false;
             try {
               fs.cpSync(source, staging, {
                 recursive: true,
                 filter: (item) => !excluded(path.relative(source, item)),
               });
               fs.writeFileSync(path.join(staging, MARKER), `${ROOT}\n`);
-              if (present) remove(target);
+              if (present) {
+                if (exists(backup)) remove(backup);
+                fs.renameSync(target, backup);
+                movedOld = true;
+              }
               fs.renameSync(staging, target);
             } catch (copyErr) {
+              if (movedOld && exists(backup)) {
+                try {
+                  fs.renameSync(backup, target);
+                } catch { /* ignore rollback error */ }
+              }
               try {
                 fs.rmSync(staging, { recursive: true, force: true });
               } catch { /* ignore cleanup error */ }
               throw copyErr;
+            }
+            if (exists(backup)) {
+              try {
+                remove(backup);
+              } catch { /* ignore backup cleanup error */ }
             }
           }
           record.status = 'installed';

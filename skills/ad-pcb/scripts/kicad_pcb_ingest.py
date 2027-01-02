@@ -430,7 +430,9 @@ def ingest_kicad_pcb(path):
                     if long_d >= 4.0 and short_d <= 8.0:
                         prot = float(pat[3]) if len(pat) >= 4 else 0.0
                         w_center = _fp_to_world(float(pat[1]), float(pat[2]))
-                        ang = math.radians(-(frot + prot) + (0.0 if dw >= dh else 90.0))
+                        # KiCad 6+ 的 pad `at` 角度是板坐标绝对角（已含封装旋转），只取 -prot；
+                        # 位置仍由 _fp_to_world 按封装 frot 换算。
+                        ang = math.radians(-prot + (0.0 if dw >= dh else 90.0))
                         half = long_d * 0.5
                         dx, dy = math.cos(ang) * half, math.sin(ang) * half
                         npth_oval_slots.append(

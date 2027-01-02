@@ -1,5 +1,22 @@
 # 更新记录 / Changelog
 
+## [2.7.1] - 2027-01-02
+
+### 第二轮深审修复（PCB 审板性能与边界 / 渲染上限 / 网名回填 / 安装器回滚 / 参数解析）
+
+- **PCB 审板 `skills/ad-pcb/scripts/pcb_review.py`**：
+  - 隔离间距检查（维 2）加空间剪枝：每个走线/过孔/覆铜边预存含线宽 bbox，覆铜 `zone_ref` 另存整体多边形 bbox；按 `pair_key` 取 `need = max(间隙, 爬电)`，`minx` 排序 + 前缀最大 `maxx` 扫描线只枚举 bbox 间距 ≤ `need` 的候选；覆铜内部重叠（0mm）按 `zone_ref` 级判断并按 `(id(zone_ref), id(obj))` 缓存点入多边形结果，远处的覆铜边不再导致漏报；`_slot_separates` 判定与 finding 文案/排序不变。合成板（800 顶点覆铜 + 60 LV + 60 HV + 3000 段单网）`review_pcb` 从约 53 s 降到约 0.5 s；120 块随机板与旧实现逐条 finding 一致（除本次有意修改的覆铜板边 `location`）。
+  - 同网锐角检查（维 11）改 0.5mm 网格索引：线段按 bbox 扩 0.05mm 入桶（跨格过多时沿线段采样），每段两端点查 3×3 邻桶收集候选对并去重；沿用原 `triples`、阈值与 `PCB_ACUTE_ANGLE` 判定（4000 段单网约 0.07 s）。
+  - `DEFAULT_PCB_CONFIG` 新增 `high_current_net_aliases: {'AC_L': ['AC_L_IN', 'AC_L_FUSED']}`，高流循环按 `[net_name, *aliases]` 先原样再规范化匹配，finding 报实际匹配网名；某配置键完全没匹配到但板上存在以其为前缀的网络时发一条 `提示` 级 `PCB_HIGH_CURRENT_NET_UNMATCHED`（不改变 `passed`）。
+  - 覆铜板边距（维 9）：有 `polygons` 时按全部顶点求真实最小边距（`loc` 取最近顶点），无 `polygons` 才回退 bbox 与中心点；`all_copper_zones` 收纳仅带 `polygons` 无 `bbox_mm` 的 `zones`。
+- **原理图域表回填 `skills/ad-pcb/scripts/native_pcb.py`**：`review --sch-ir` 读到计划 JSON（或 design-ir）时，把 `net_domains`/`net_isolation`（含 `meta` 与 `sheets[]`）按 `AC_IN→AC_IN`、`PFC_BUS→PRI_HV`、`SEC_OUT→SEC_HV`、`LV_CTRL→LV_CTRL`、`PE→PE` 合并进 `ir['net_zones']`（`net_isolation` 覆盖优先，PCB 已有键优先）；计划 `pin_map` 中未列入域表的 `DRV_<位号>_*` 驱动网络，在受控器件其余引脚恰好只属同一 PCB 域时按该域回填（跨域不猜）。7kW `good-plan.json + charger-7kw-sample.kicad_pcb` 回填后 `DRV_Q1_G`/`DRV_Q1_KS`/`VCC_5V_ISO` 均为 `PRI_HV`，样品审板 `must_fix: 0`；`skills/ad-pcb/assets/charger-7kw/pcb-good.json` 的 `net_zones` 补 `VCC_5V_ISO: PRI_HV`（与原理图 `net_isolation` 一致）。
+- **渲染像素上限（三份 `canvas.py` 逐字节同步 + `pcb_render.py`）**：`Raster.__init__` 先按最终尺寸 `_check_canvas_pixels`，2× 超采样缓冲超 `MAX_PNG_SIDE_PX`/`MAX_PNG_PIXELS` 时自动降为 1 倍（A4 竖版 4K 3840×5811、A3 默认 6200×4440、A2 默认均正常出图，A4 横版 4K 仍 `ss=2`）；`Resvg.__init__` 补同一校验；`pcb_render.render_pcb_png` 缩放后校验并删除死代码 `_fourk_scene`。
+- **KiCad 导入 `kicad_pcb_ingest.py`**：旋转封装 NPTH 椭圆槽角度改为 `math.radians(-prot + (0.0 if dw >= dh else 90.0))`（KiCad 6+ pad `at` 角度为板坐标绝对角，不再叠加封装旋转）；`_fp_to_world` 与封装 bbox 的 `pad_rot - rot` 未动。12 组旋转矩阵与手算端点一致。
+- **共享脚本（三份同步逐字节一致）**：`font_support.merge_reports()` 补 `checked`（全部报告都检查过才为 `true`，空列表仍返回 `None`）；`params_sync.parse_si()` float 分支拒绝 NaN/Inf，`split('/', 1)` 前剥离前导 `AC/DC`、`AC`、`DC` token（`'AC/DC 100V'` → `100.0`）；`compare_params_with_design()` 三处 `params` 取值改 `(… or {})`，`params: null` 不再抛 `AttributeError`。
+- **安装器回滚**：`scripts/install_skills.py` 与 `bin/cli.mjs` 的 copy 模式先把旧 `target` 改名到同级 `.{name}.old-{pid}`，再把 `staging` 替换到 `target`；第二步失败时把 backup 恢复回 `target` 后抛出，成功后删除 backup；link 模式不变。
+- **测试与文档**：新增 `tests/test_audit_fixes_v271.py` 15 项（隔离剪枝基准与 0mm 漏报反例、有效隔离槽降距、4000 段锐角基准与 30°/90°/T 型、Pillow/resvg/PCB 像素上限与超采样回退、AC_L_IN 别名/未匹配提示/域表回填与 DRV 归类、NPTH 12 组旋转矩阵、`merge_reports` 三种情形、凹形 L 与多岛覆铜板边距、安装器 `os.replace` 失败回滚、`params: null` 与 `parse_si` 边界）。版本统一升 **`2.7.1`**（`package.json`、`.claude-plugin/plugin.json`、3 份 `mcp_server.py`、3 份 `SKILL.md`、中英文 `README`、`docs/VALIDATION.md`）。
+- **工程红线声明**：保留全部 `LICENSE`、`THIRD_PARTY_NOTICES.md` 与历史章节；审板通过不等于可直接下单制板或通过安规认证。
+
 ## [2.7.0] - 2027-01-02
 
 ### 全仓第六轮深度审计修复（字体 / 渲染 / AD / PCB / PSIM / 交付 / CLI / CI）

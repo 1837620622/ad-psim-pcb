@@ -231,6 +231,7 @@ class Resvg(Svg):
 
     def __init__(self, *args, font_files=(), font_dirs=(), skip_system_fonts=False, **kwargs):
         super().__init__(*args, **kwargs)
+        _check_canvas_pixels(*self.size)
         self.renderer = 'resvg'
         self.font_files = [str(Path(p).resolve()) for p in font_files]
         self.font_dirs = [str(Path(p).resolve()) for p in font_dirs]
@@ -301,9 +302,15 @@ class Raster(Svg):
     def __init__(self, width, height, scale, flip, background, supersample=2, y_up=True):
         from PIL import Image, ImageDraw
 
-        super().__init__(width, height, scale * supersample, flip, y_up)
-        _check_canvas_pixels(*self.size)
-        self.final = (math.ceil(width * scale), math.ceil(height * scale))
+        # 上限按最终输出尺寸校验；超采样缓冲放不下时降为 1 倍（如 A4 竖版 4K、A3/A2 默认尺度），
+        # 仍超过最终尺寸上限的极长页才报错，口径与 Gdi 一致。
+        final = (math.ceil(width * scale), math.ceil(height * scale))
+        _check_canvas_pixels(*final)
+        ss = supersample
+        if max(final) * ss > MAX_PNG_SIDE_PX or final[0] * final[1] * ss * ss > MAX_PNG_PIXELS:
+            ss = 1
+        super().__init__(width, height, scale * ss, flip, y_up)
+        self.final = final
         self.image = Image.new('RGB', self.size, background)
         self.draw = ImageDraw.Draw(self.image)
         self.fonts = {}

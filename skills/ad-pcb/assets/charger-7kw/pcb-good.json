@@ -81,6 +81,7 @@
     "DRV_Q2_KS": "PRI_HV",
     "VOUT_P": "SEC_HV",
     "VOUT_N": "SEC_HV",
+    "VCC_5V_ISO": "PRI_HV",
     "VCC_3V3": "LV_CTRL",
     "VCC_5V": "LV_CTRL",
     "DGND": "LV_CTRL",

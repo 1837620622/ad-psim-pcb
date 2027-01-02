@@ -5,6 +5,7 @@
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -165,8 +166,12 @@ def install(base, mode, check=False, uninstall=False):
                     link(target, source)
                 else:
                     staging = base / f'.{name}.tmp-{os.getpid()}'
+                    backup = base / f'.{name}.old-{os.getpid()}'
                     if os.path.lexists(staging):
                         remove(staging)
+                    if os.path.lexists(backup):
+                        remove(backup)
+                    moved_old = False
                     try:
                         shutil.copytree(
                             source,
@@ -177,12 +182,20 @@ def install(base, mode, check=False, uninstall=False):
                         )
                         (staging / MARKER).write_text(f'{ROOT}\n', encoding='utf-8')
                         if exists:
-                            remove(target)
+                            os.replace(target, backup)
+                            moved_old = True
                         os.replace(staging, target)
                     except BaseException:
+                        if moved_old and os.path.lexists(backup):
+                            with contextlib.suppress(OSError):
+                                os.replace(backup, target)
                         if os.path.lexists(staging):
                             shutil.rmtree(staging, ignore_errors=True)
                         raise
+                    else:
+                        if os.path.lexists(backup):
+                            with contextlib.suppress(OSError):
+                                remove(backup)
                 record['status'] = 'installed'
             record['passed'] = True
         except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
